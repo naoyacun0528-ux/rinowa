@@ -1,0 +1,20 @@
+[
+  {
+    "origin": "Web production sealBackup 3.2.0",
+    "password": "Synthetic123!",
+    "plain": "相互検証用の架空データ",
+    "sealed": "TE9XQU5CSwEACSfAu45ZHB0XEBkGJIla3ZMrJQ+yRd729+5CQEPfoa7MmuExhim5BwzAEq0X5s9sMxgd7hf/x/miZkW7jf0jK46k6iMbIh1JIJIiWmtDbvI="
+  },
+  {
+    "origin": "Legacy Web 44-byte authenticated header",
+    "password": "Synthetic123!",
+    "plain": "相互検証用の架空データ",
+    "sealed": "TE9XQU5CSwEACSfAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHAAAAAABbwPyt37B2aVFlCSwplgCyTAMm8Yi4AXc6dS7V1N9wiiYphrchm6+1Myp2dSRGz88"
+  },
+  {
+    "password": "Synthetic123!",
+    "plain": "書庫の相互確認・synthetic",
+    "sealed": "TE9XQU5CSwEACSfAAoHSi7CD4ESnlktMUSuqJANxwSKAasEiXSu6nSAw1XUZRLF6E7GlcwqJEkpwHFPZtUAMU8aMoGNZJF1FeawjQWqCm/z6/pnz1+Rrass=",
+    "origin": "Android production BackupCipher.seal 0.23.0"
+  }
+]

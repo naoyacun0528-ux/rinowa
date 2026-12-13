@@ -1,0 +1,62 @@
+[
+  {
+    "name": "short",
+    "id": "ABCDEFGHIJKLMNOPQRST",
+    "sender": "ABCDEFGHIJKLMNOPQRSTUVWXYZab",
+    "timestamp": 1791400000000,
+    "content": {
+      "t": "text",
+      "b": "おはよう"
+    },
+    "frame": "AQGA9Iq+kTQACVVuZUoBKyP9k9FyaqP/AAc9e0TnMssMkjAylO9XwiZFfbH7AAEKDOOBiuOBr+OCiOOBhgA="
+  },
+  {
+    "name": "emoji",
+    "id": "ABCDEFGHIJKLMNOPQRST",
+    "sender": "ABCDEFGHIJKLMNOPQRSTUVWXYZab",
+    "timestamp": 1791400000000,
+    "content": {
+      "t": "text",
+      "b": "ありがとう😊👍"
+    },
+    "frame": "AQGA9Iq+kTQACVVuZUoBKyP9k9FyaqP/AAc9e0TnMssMkjAylO9XwiZFfbH7AAEKF+OBguOCiuOBjOOBqOOBhvCfmIrwn5GNAA=="
+  },
+  {
+    "name": "long",
+    "id": "ABCDEFGHIJKLMNOPQRST",
+    "sender": "ABCDEFGHIJKLMNOPQRSTUVWXYZab",
+    "timestamp": 1791400000000,
+    "content": {
+      "t": "text",
+      "b": "合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。合成データの計測用です。"
+    },
+    "frame": "AQGA9Iq+kTQACVVuZUoBKyP9k9FyaqP/AAc9e0TnMssMkjAylO9XwiZFfbH7AAEKkBzlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgILlkIjmiJDjg4fjg7zjgr/jga7oqIjmuKznlKjjgafjgZnjgIIA"
+  },
+  {
+    "name": "sticker",
+    "id": "ABCDEFGHIJKLMNOPQRST",
+    "sender": "ABCDEFGHIJKLMNOPQRSTUVWXYZab",
+    "timestamp": 1791400000000,
+    "content": {
+      "t": "sticker",
+      "s": "fixture-sticker"
+    },
+    "frame": "AQGA9Iq+kTQACVVuZUoBKyP9k9FyaqP/AAc9e0TnMssMkjAylO9XwiZFfbH7AAESD2ZpeHR1cmUtc3RpY2tlcgA="
+  },
+  {
+    "name": "reply",
+    "id": "ABCDEFGHIJKLMNOPQRST",
+    "sender": "ABCDEFGHIJKLMNOPQRSTUVWXYZab",
+    "timestamp": 1791400000000,
+    "content": {
+      "t": "text",
+      "b": "了解しました",
+      "r": {
+        "id": "ZYXWVUTSRQPONMLKJIHG",
+        "name": "Fixture",
+        "excerpt": "合成メッセージ"
+      }
+    },
+    "frame": "AQGA9Iq+kTQACVVuZUoBKyP9k9FyaqP/AAc9e0TnMssMkjAylO9XwiZFfbH7AAEKEuS6huino+OBl+OBvuOBl+OBnx0tN5CVMvyO9NJBk/rdItRQB0ZpeHR1cmUV5ZCI5oiQ44Oh44OD44K744O844K4AA=="
+  }
+]

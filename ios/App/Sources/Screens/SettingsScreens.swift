@@ -163,6 +163,8 @@ struct BackupScreen: View {
     @Environment(\.rinowaColors) private var colors
     @Environment(\.haptics) private var haptics
     @State private var enabled = false
+    @State private var backupPassword = ""
+    @State private var confirmation = ""
 
     var body: some View {
         ZStack {
@@ -170,12 +172,20 @@ struct BackupScreen: View {
             ScrollView {
                 VStack(spacing: RinowaDimens.gap) {
                     SettingsCard(heading: nil) {
+                        SecureField("バックアップパスワード", text: $backupPassword)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("バックアップパスワード（確認）", text: $confirmation)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Text(BackupPassword.hint).rinowaType(RinowaType.labelSmall)
                         Toggle(isOn: $enabled) {
                             Text("バックアップを取る")
                                 .rinowaType(RinowaType.label)
                                 .foregroundStyle(colors.textPrimary)
                         }
                         .tint(colors.accent)
+                        .disabled(!BackupPassword.valid(backupPassword) || backupPassword != confirmation)
                         .onChange(of: enabled) { _ in haptics.fire(.softConfirm) }
                     }
 
@@ -194,10 +204,10 @@ struct BackupScreen: View {
 
                     SettingsCard(heading: nil) {
                         // **合鍵は作らない。**
-                        Text("暗証番号を忘れたら、二度と開きません。")
+                        Text("バックアップの復元に使うパスワードを設定します。")
                             .rinowaType(RinowaType.label)
                             .foregroundStyle(colors.danger)
-                        Text("復旧手段を用意しないことが、「あなたにしか開けない」ということです。")
+                        Text("ログイン用のパスワードとは別です。忘れるとバックアップを復元できません。")
                             .rinowaType(RinowaType.labelSmall)
                             .foregroundStyle(colors.textSecondary)
                     }
