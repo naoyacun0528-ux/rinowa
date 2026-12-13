@@ -1,84 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    端末を移すとき、何を持っていくか。
-
-    **何も持っていかない。**
-
-    アプリの専用領域に残るのは、封を開けたあとのものと、封を開けるための鍵。
-    Android の移行はいったんクラウドを経由するので、載せればそれが Google の
-    サーバーへ行く。それは Rinowa が「作った本人にも読めない」と言っていることと、
-    正面からぶつかる。
-
-    マニフェストは android:allowBackup="false" なので、いまはそもそも何も
-    載らない。それでもここに書くのは、**設定は誰かがいつか変えるから。**
-    allowBackup を true にした人が、鍵まで一緒に持っていくつもりだったとは
-    限らない。二重に止めておく。
-
-    会話は復元できないわけではない。バックアップの画面から、本人の暗証番号で
-    開くドライブの控えを使う（docs/SYNC_AND_BACKUP.md）。そちらは端末を出る
-    前に封をしてある。
-
-    **一覧は腐る。** ここには長いあいだ rinowa_messages.db の4行だけが並んで
-    いたが、当時あの表を作るコードは一度も呼ばれておらず、守っているつもりの行は
-    何も守っていなかった。その隣で、鍵も本文も写真も素通しだった。
-    （その表は 2026-09-05 から実際に使われている。）
-    下に並べたのは**実際に書かれている場所**であって、書かれていそうな場所では
-    ない。filesDir や設定ファイルに何かを置くクラスを足したら、ここにも足す。
+    本文・暗号ストア・端末識別子はOSのバックアップと端末移行へ出さない。
+    新しい保存先の列挙漏れを防ぐため、アプリ専用の全ファイル・DB・設定を除外する。
+    本人が作成する暗号化バックアップは、このルールとは別にGoogleドライブへ保存する。
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- 鍵そのもの。ここが出ていったら、あとの行は全部ただの飾り。 -->
-        <exclude domain="file" path="crypto" />
-
-        <!-- 控えから戻した本文。名前のとおり平文で置いてある（RestoredMessages）。 -->
-        <exclude domain="file" path="restored-history.json" />
-
-        <!-- 復号して手元に置いた写真と動画。 -->
-        <exclude domain="file" path="media" />
-
-        <!-- スタンプと相手の顔。正本は向こうにあり、次に開いたとき取り直す。 -->
-        <exclude domain="file" path="stickers" />
-        <exclude domain="file" path="avatars" />
-
-        <!--
-            設定ファイル。触覚の好みだけが入っているわけではない。端末 id と
-            push の登録がここにあり、これが複製された端末は、鍵の持ち主を
-            名乗る2台目になる。
-        -->
-        <exclude domain="sharedpref" path="rinowa_crypto.xml" />
-        <exclude domain="sharedpref" path="rinowa_known_devices.xml" />
-        <exclude domain="sharedpref" path="rinowa_push.xml" />
-        <exclude domain="sharedpref" path="rinowa_settings.xml" />
-        <exclude domain="sharedpref" path="rinowa.todevice.xml" />
-
-        <!--
-            メッセージの表。2026-09-05 から実際に書かれている（MessageCache）。
-            中身は**開いた本文**で、一覧の1行をそのまま持つ。ここが出ていくと、
-            全会話の最新の1行——たいてい一番大事な行——がクラウドへ行く。
-        -->
-        <exclude domain="database" path="rinowa_messages.db" />
-        <exclude domain="database" path="rinowa_messages.db-journal" />
-        <exclude domain="database" path="rinowa_messages.db-wal" />
-        <exclude domain="database" path="rinowa_messages.db-shm" />
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
     </cloud-backup>
-
-    <!-- 上と同じ並び。理由も同じなので、片方だけに足さない。 -->
     <device-transfer>
-        <exclude domain="file" path="crypto" />
-        <exclude domain="file" path="restored-history.json" />
-        <exclude domain="file" path="media" />
-        <exclude domain="file" path="stickers" />
-        <exclude domain="file" path="avatars" />
-
-        <exclude domain="sharedpref" path="rinowa_crypto.xml" />
-        <exclude domain="sharedpref" path="rinowa_known_devices.xml" />
-        <exclude domain="sharedpref" path="rinowa_push.xml" />
-        <exclude domain="sharedpref" path="rinowa_settings.xml" />
-        <exclude domain="sharedpref" path="rinowa.todevice.xml" />
-
-        <exclude domain="database" path="rinowa_messages.db" />
-        <exclude domain="database" path="rinowa_messages.db-journal" />
-        <exclude domain="database" path="rinowa_messages.db-wal" />
-        <exclude domain="database" path="rinowa_messages.db-shm" />
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
     </device-transfer>
 </data-extraction-rules>

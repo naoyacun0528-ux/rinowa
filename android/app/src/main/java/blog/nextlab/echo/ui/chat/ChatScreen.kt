@@ -1,5 +1,6 @@
-﻿package blog.nextlab.echo.ui.chat
+package blog.nextlab.echo.ui.chat
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,6 +14,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,33 +34,34 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import blog.nextlab.echo.calls.CallId
+import blog.nextlab.echo.R
 import blog.nextlab.echo.calls.CallKind
-import blog.nextlab.echo.calls.CallState
-import blog.nextlab.echo.calls.IncomingCallService
-import blog.nextlab.echo.calls.PendingCall
 import blog.nextlab.echo.core.analytics.AnalyticsEvent
 import blog.nextlab.echo.core.analytics.AttachmentType
 import blog.nextlab.echo.core.analytics.ConversationType
@@ -75,29 +78,20 @@ import blog.nextlab.echo.core.designsystem.preferHighFrameRate
 import blog.nextlab.echo.core.designsystem.rememberBackdropState
 import blog.nextlab.echo.core.haptics.HapticToken
 import blog.nextlab.echo.core.haptics.LocalRinowaHaptics
-import blog.nextlab.echo.data.ProfilePhotos
 import blog.nextlab.echo.core.model.Conversation
 import blog.nextlab.echo.core.model.Message
 import blog.nextlab.echo.core.model.MessageContent
 import blog.nextlab.echo.core.model.MessageId
+import blog.nextlab.echo.core.model.MessageStatus
 import blog.nextlab.echo.core.model.StickerId
 import blog.nextlab.echo.core.model.StickerOrigin
-import blog.nextlab.echo.notifications.ActiveConversation
+import blog.nextlab.echo.data.EntryTiming
+import blog.nextlab.echo.data.ProfilePhotos
 import blog.nextlab.echo.notifications.RinowaMessagingService
 import blog.nextlab.echo.ui.LocalAnalytics
 import blog.nextlab.echo.ui.LocalCalls
 import blog.nextlab.echo.ui.LocalStickers
-import blog.nextlab.echo.ui.calls.CallOverlay
 import kotlinx.coroutines.launch
-
-
-/**
- * どこまでを「一番下にいる」とみなすか。
- *
- * リストは反転していて 0 が最新。1〜2件の余裕があると、少しだけずらした人は
- * ついていき、本当に遡った人はその場に留まる。
- */
-private const val NEAR_BOTTOM_ITEMS = 2
 
 @Composable
 fun ChatScreen(
@@ -112,48 +106,57 @@ fun ChatScreen(
     val analytics = LocalAnalytics.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val entryTiming = remember(conversation.id) { EntryTiming.current() }
+    androidx.compose.runtime.SideEffect { entryTiming?.mark(EntryTiming.Stage.COMPOSE) }
 
     // スレッドは Firestore から来る。送信はまずローカルキャッシュに書くので、
     // 新しい吹き出しはタップしたフレームでこの流れに乗って現れる。ChatViewModel を参照。
     val messages by viewModel.messages.collectAsStateWithLifecycle()
+    val hasOlder by viewModel.pagination.showMore.collectAsStateWithLifecycle()
+    val loadingOlder by viewModel.pagination.loading.collectAsStateWithLifecycle()
+    val olderError by viewModel.pagination.error.collectAsStateWithLifecycle()
+    val animationStart = remember(conversation.id) { System.currentTimeMillis() }
+    val animatedMessages = remember(conversation.id) { mutableSetOf<MessageId>() }
     var composerText by remember(conversation.id) { mutableStateOf("") }
     var replyingTo by remember(conversation.id) { mutableStateOf<Message?>(null) }
 
     // 選ばれた Uri は一時的な許可。結果を受け取った context から読むことで、
     // 端末ごとの許可の切り方に依存しない（プロフィール切り抜きで痛い目を見た）。
     val pickerContext = LocalContext.current
-    val photoPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        haptics.perform(HapticToken.SoftConfirm)
-        // 写真か動画かはファイル名ではなくシステムが答える型で判定する。
-        // ピッカーの結果は拡張子の無い content:// のこともある。
-        val kind = pickerContext.contentResolver.getType(uri).orEmpty()
-        if (kind.startsWith("video/")) {
-            viewModel.sendVideo(uri, pickerContext, replyingTo)
-        } else {
-            viewModel.sendPhoto(uri, pickerContext, replyingTo)
+    val photoPicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            haptics.perform(HapticToken.SoftConfirm)
+            // 写真か動画かはファイル名ではなくシステムが答える型で判定する。
+            // ピッカーの結果は拡張子の無い content:// のこともある。
+            val kind = pickerContext.contentResolver.getType(uri).orEmpty()
+            if (kind.startsWith("video/")) {
+                viewModel.sendVideo(uri, pickerContext, replyingTo)
+            } else {
+                viewModel.sendPhoto(uri, pickerContext, replyingTo)
+            }
+            replyingTo = null
         }
-        replyingTo = null
-    }
 
     // 開いている会話の通知は消す。開いたときと、開いたまま次が届いたとき。
     // 読んでいる相手に「未読があります」と言い続けないため。
     LaunchedEffect(conversation.id, messages.size) {
-        RinowaMessagingService
-            .dismiss(pickerContext, conversation.id.value)
+        RinowaMessagingService.dismiss(pickerContext, conversation.id.value)
     }
 
     var viewingPhoto by remember(conversation.id) { mutableStateOf<Message?>(null) }
+    var viewingProfile by
+        remember(conversation.id) { mutableStateOf<blog.nextlab.echo.core.model.UserId?>(null) }
 
     // 通話。コントローラはこの画面より上にあるので、会話を離れても通話は続く。
     // ここは開始と表示だけ。
     val calls = LocalCalls.current
-    val callPeer = remember(conversation.id) {
-        conversation.memberIds.firstOrNull { it != viewModel.meId }.takeIf { !conversation.isGroup }
-    }
-    val incomingCall by viewModel.incomingCall.collectAsStateWithLifecycle()
+    val callPeer =
+        remember(conversation.id) {
+            conversation.memberIds
+                .firstOrNull { it != viewModel.meId }
+                .takeIf { !conversation.isGroup }
+        }
 
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
@@ -162,65 +165,79 @@ fun ChatScreen(
     /** 確認を出している通話の種類。null なら出ていない。 */
     var askCall by remember(conversation.id) { mutableStateOf<CallKind?>(null) }
 
-    // ロック画面から応答・拒否した場合。この画面が存在する前に押されている。
-    //
-    // 着信のフローではなく通知が持っていた id を鍵にする。通知が起こしたプロセスでは
-    // フローがまだ何も流していないし、リスナーの調子次第では流れないこともある。
-    LaunchedEffect(calls, conversation.id) {
-        val controller = calls ?: return@LaunchedEffect
-        val answered = PendingCall.consumeAnswer()
-        val declined = PendingCall.consumeDecline()
-
-        if (answered != null) {
-            val record = viewModel.callById(CallId(answered))
-            if (record != null && record.state != CallState.Ended) {
-                callPermissions.then(record.kind) { controller.accept(record) }
-            }
-        } else if (declined != null) {
-            viewModel.callById(CallId(declined))?.let(controller::decline)
-        }
-    }
-
-    // 通話がどこかで処理された瞬間に着信通知を止める（アプリ内で応答した場合も含む）。
-    // 画面で出たのに鳴り続けるのは、通話アプリとして一番あからさまに壊れて見える。
-    LaunchedEffect(incomingCall, calls?.active) {
-        if (incomingCall == null || calls?.active != null) {
-            IncomingCallService.stop(pickerContext)
-        }
-    }
-
-    // 送ったものが読まれた。最初のコンポーズは飛ばす（昨日読まれた分で震えないように）。
-    // ChatViewModel.readPulse を参照。
-    LaunchedEffect(viewModel.readPulse) {
-        if (viewModel.readPulse > 0) haptics.perform(HapticToken.ReadReceipt)
+    // ViewModel は一覧へ戻っても残る。入室時の回数を基準にして、過去の既読通知を再生しない。
+    // この画面が開いてから増えた分だけを鳴らす。
+    var consumedReadPulse by
+        remember(viewModel, conversation.id) { mutableIntStateOf(viewModel.readPulse) }
+    val currentReadPulse = viewModel.readPulse
+    LaunchedEffect(viewModel, conversation.id, currentReadPulse) {
+        if (currentReadPulse > consumedReadPulse) haptics.perform(HapticToken.ReadReceipt)
+        consumedReadPulse = currentReadPulse
     }
 
     val stickerStore = LocalStickers.current
-    var stickerPanelOpen by remember(conversation.id) { mutableStateOf(false) }
-    var stickerPanelOpenedAt by remember { mutableLongStateOf(0L) }
-    var stickerBrowsedIndex by remember { mutableIntStateOf(0) }
+    val stickerPanel = remember(conversation.id) { StickerPanelState(haptics, analytics) }
 
     val listState = rememberLazyListState()
+    val bottomSlopPx = with(density) { 80.dp.roundToPx() }
+    val scrollPolicy = remember(conversation.id) { LatestScrollPolicy() }
+    val dragging = listState.interactionSource.collectIsDraggedAsState()
+    var followLatest by remember(conversation.id) { mutableStateOf(true) }
+    LaunchedEffect(listState, conversation.id, bottomSlopPx) {
+        snapshotFlow {
+            Triple(
+                dragging.value,
+                listState.isScrollInProgress,
+                listState.firstVisibleItemIndex == 0 &&
+                    listState.firstVisibleItemScrollOffset < bottomSlopPx,
+            )
+        }
+            .collect { (dragged, scrolling, nearLatest) ->
+                followLatest = scrollPolicy.onScroll(dragged, scrolling, nearLatest)
+            }
+    }
+    val showLatest by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 ||
+                listState.firstVisibleItemScrollOffset >= bottomSlopPx
+        }
+    }
+    // 既読にする前に覚えておく。この境目は、開いている間（キャッシュの履歴も含めて）保つ。
+    var entryReadAt by remember(conversation.id) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(conversation.id) { entryReadAt = viewModel.readPosition() }
+    val firstUnread =
+        remember(messages, entryReadAt) {
+            entryReadAt?.let { through ->
+                messages
+                    .firstOrNull {
+                        !it.isOutgoing &&
+                            it.timestampMs > through &&
+                            it.timestampMs <= animationStart &&
+                            it.content !is MessageContent.Retracted
+                    }
+                    ?.id
+            }
+        }
 
-    // この画面が前面にある間、そこ宛のメッセージは見られている＝通知しない。
-    // ActiveConversation を参照。
-    //
-    // コンポーズではなくライフサイクルに結び付ける。ホーム画面の裏で開きっぱなしの
-    // チャットは読まれていないので、また通知する必要がある。
+    val beforeUnread = messages.getOrNull(messages.indexOfFirst { it.id == firstUnread } - 1)?.id
+
+    // 前面復帰時にプロフィールを更新する。通知の抑止はルートで管理する。
     val lifecycleOwner = LocalLifecycleOwner.current
+    var resumed by
+        remember(lifecycleOwner) {
+            mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        }
     DisposableEffect(lifecycleOwner, conversation.id) {
-        val id = conversation.id.value
         val observer = LifecycleEventObserver { _, event ->
+            resumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
             when (event) {
-                Lifecycle.Event.ON_RESUME -> ActiveConversation.enter(id)
-                Lifecycle.Event.ON_PAUSE -> ActiveConversation.leave(id)
+                Lifecycle.Event.ON_RESUME -> viewModel.refreshProfiles()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            ActiveConversation.leave(id)
         }
     }
 
@@ -231,20 +248,39 @@ fun ChatScreen(
     //
     // 追いかけるのは元々下端付近にいたときだけ。遡って読んでいる人を最新まで引っ張ると、
     // 読んでいる途中で画面を奪うことになる。
-    var seenCount by remember(conversation.id) { mutableIntStateOf(-1) }
-    LaunchedEffect(messages.size) {
+    LaunchedEffect(
+        entryReadAt,
+        resumed,
+        followLatest,
+        messages
+            .lastOrNull {
+                it.content !is MessageContent.Locked &&
+                    it.status != MessageStatus.Sending &&
+                    it.status != MessageStatus.Failed
+            }
+            ?.let { it.id to it.timestampMs },
+    ) {
+        // 過去を読んでいる間や背面にある画面から、未表示の新着を既読にしない。
+        if (entryReadAt == null || !resumed || !followLatest) {
+            blog.nextlab.echo.data.StartupClock.mark("READ_GATE entry=${entryReadAt != null} resumed=$resumed follow=$followLatest")
+            return@LaunchedEffect
+        }
         viewModel.markRead()
-        val previous = seenCount
-        seenCount = messages.size
-        if (previous < 0 || messages.size <= previous) return@LaunchedEffect
-
-        // 自分のメッセージは常に追う。送信時にもスクロールしているが、その時点では
-        // まだメッセージが存在せず（Firestore が返すのは少しあと）、1つ前の最新で止まる。
-        // 実際にメッセージがあるのはここ。
-        //
-        // 相手のメッセージは、下端にいるときだけ追う。
+    }
+    var initialPositioned by remember(conversation.id) { mutableStateOf(false) }
+    // 復号で同じ行の高さが変わった場合も追う。既読取得・メッセージ数には依存しない。
+    LaunchedEffect(conversation.id, messages.lastOrNull()?.let { it.id to it.content }) {
         val newest = messages.lastOrNull() ?: return@LaunchedEffect
-        if (newest.isOutgoing || listState.firstVisibleItemIndex <= NEAR_BOTTOM_ITEMS) {
+        if (!initialPositioned) {
+            listState.scrollToItem(0)
+            initialPositioned = true
+            return@LaunchedEffect
+        }
+        if (newest.isOutgoing) {
+            scrollPolicy.follow()
+            followLatest = true
+        }
+        if (newest.isOutgoing || followLatest) {
             listState.animateScrollToItem(0)
         }
     }
@@ -257,41 +293,34 @@ fun ChatScreen(
 
     // ---- リアクションの選択 ------------------------------------------------------
     val bubbleBounds = remember { mutableMapOf<MessageId, Rect>() }
-    var picker by remember { mutableStateOf<ReactionPickerState?>(null) }
+    LaunchedEffect(messages) { bubbleBounds.keys.retainAll(messages.map { it.id }.toSet()) }
 
     // 実行前に確認する。取り消しは戻せないし、既読のメッセージでは相手の会話に跡が残る。
     var retracting by remember { mutableStateOf<Message?>(null) }
 
     retracting?.let { target ->
         RinowaConfirmDialog(
-            title = "送信を取り消しますか",
+            title = stringResource(R.string.retract_media_confirm_title),
             // このあと何が起きるかは説明しない。結果は2通りあるが、ここで選んでいるのは
             // 「取り消すかどうか」だけで、跡が残る話は読み物であって判断材料ではない。
             message = "",
-            confirmLabel = "取り消す",
+            confirmLabel = stringResource(R.string.retract_confirm),
             destructive = true,
             onDismiss = { retracting = null },
             onConfirm = {
                 retracting = null
                 viewModel.retract(target.id) { leftMark ->
                     // 別々の出来事なので手触りも分ける。丸ごと消えたのか、跡に置き換わったのか。
-                    haptics.perform(
-                        if (leftMark) HapticToken.Warning else HapticToken.Destructive,
-                    )
+                    haptics.perform(if (leftMark) HapticToken.Warning else HapticToken.Destructive)
                 }
             },
         )
     }
-    var hoveredIndices by remember { mutableStateOf(setOf<Int>()) }
-    var pickerOpenedAt by remember { mutableLongStateOf(0L) }
-
-    // 長押しが落ちた場所と、そこから意図といえる距離だけ動いたか。指は選択列の真下の
-    // 吹き出しの上にあるので、近さだけで判定すると出た瞬間に選ばれてしまう。
-    // 意図は「押した場所」ではなく「動き」で表す。
-    var pickerOrigin by remember { mutableStateOf(Offset.Zero) }
-    var pickerEngaged by remember { mutableStateOf(false) }
-
     val geometry = rememberPickerGeometry()
+    val picking =
+        remember(conversation.id) {
+            ReactionPicking(bubbleBounds, haptics, analytics, conversationType, viewModel::react)
+        }
 
     // ---- すりガラスのバー --------------------------------------------------------
     val backdrop = rememberBackdropState()
@@ -310,8 +339,9 @@ fun ChatScreen(
     // ように、ぼけが引き終わるまで撮り続ける。
     val frost = remember { Animatable(1f) }
     var capturingBackdrop by remember { mutableStateOf(true) }
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
+    val simplifyBlur = rememberSimplifyChatBlur(listState.isScrollInProgress)
+    LaunchedEffect(simplifyBlur) {
+        if (simplifyBlur) {
             frost.animateTo(0f, tween(130, easing = RinowaMotion.exitEasing))
             capturingBackdrop = false
         } else {
@@ -320,107 +350,6 @@ fun ChatScreen(
         }
     }
     val frostAmount: () -> Float = { frost.value }
-
-    fun closePicker(committedIndex: Int) {
-        val state = picker ?: return
-        val openMs = System.currentTimeMillis() - pickerOpenedAt
-        if (committedIndex >= 0) {
-            haptics.perform(HapticToken.Reaction)
-            // 一人1つと、押し直しで外す動作は ViewModel 側にある。同じ規則は
-            // firestore.rules でも効いていて、自分のキー以外は触れない。
-            viewModel.react(state.messageId, committedIndex)
-            analytics.log(AnalyticsEvent.ReactionSelected(committedIndex, openMs))
-            analytics.log(AnalyticsEvent.ReactionAdded(committedIndex, conversationType))
-        } else {
-            analytics.log(AnalyticsEvent.ReactionPickerDismissed(openMs, hoveredIndices.size))
-        }
-        picker = null
-        hoveredIndices = emptySet()
-    }
-
-    /**
-     * @param local 指の位置（長押しのとき）。リアクションを押して開いたときは null で、
-     *   滑らせる指が無いので最初から選べる状態で出る。
-     */
-    fun showPicker(message: Message, local: Offset?, holdMs: Long?) {
-        val bounds = bubbleBounds[message.id] ?: return
-        haptics.perform(HapticToken.SoftConfirm)
-
-        pickerOrigin = local?.let { Offset(bounds.left + it.x, bounds.top + it.y) } ?: Offset.Zero
-        pickerEngaged = false
-
-        val left = ReactionPickerMetrics.leftPx(
-            anchorCenterX = bounds.center.x,
-            widthPx = geometry.pillWidthPx,
-            screenWidthPx = geometry.screenWidthPx,
-            marginPx = geometry.marginPx,
-        )
-        val above = bounds.top - geometry.pillHeightPx - geometry.gapPx
-        // 上に余裕が無ければ吹き出しの下に出す。
-        val top = if (above < geometry.topLimitPx) bounds.bottom + geometry.gapPx else above
-
-        pickerOpenedAt = System.currentTimeMillis()
-        hoveredIndices = emptySet()
-        picker = ReactionPickerState(
-            messageId = message.id,
-            anchorBounds = bounds,
-            pillLeftPx = left,
-            pillTopPx = top,
-            highlightedIndex = -1,
-            alreadyReactedIndex = message.reactions.firstOrNull { it.mine }?.paletteIndex,
-            latched = local == null,
-        )
-        holdMs?.let { analytics.log(AnalyticsEvent.MessageLongPressed(it)) }
-        analytics.log(AnalyticsEvent.ReactionPickerOpened)
-    }
-
-    fun trackPicker(message: Message, local: Offset) {
-        val state = picker ?: return
-        if (state.latched) return
-        val bounds = bubbleBounds[message.id] ?: return
-        val root = Offset(bounds.left + local.x, bounds.top + local.y)
-
-        // 意図といえる距離を動くまで何も選ばない。置いたままの指（誰の指も少し震える）で
-        // 選ばれてはいけない。
-        if (!pickerEngaged) {
-            if ((root - pickerOrigin).getDistance() < geometry.engageSlopPx) return
-            pickerEngaged = true
-        }
-
-        val index = ReactionPickerMetrics.indexFor(
-            pointer = root,
-            pillLeftPx = state.pillLeftPx,
-            pillTopPx = state.pillTopPx,
-            pillHeightPx = geometry.pillHeightPx,
-            itemSizePx = geometry.itemSizePx,
-            itemGapPx = geometry.itemGapPx,
-            innerPaddingPx = geometry.innerPaddingPx,
-            toleranceAbovePx = geometry.toleranceAbovePx,
-            toleranceBelowPx = geometry.toleranceBelowPx,
-        )
-        if (index != state.highlightedIndex) {
-            if (index >= 0) {
-                // 弱く、間隔を空けて。指はまだ動いている。
-                haptics.perform(HapticToken.Selection)
-                hoveredIndices = hoveredIndices + index
-            }
-            picker = state.copy(highlightedIndex = index)
-        }
-    }
-
-    /**
-     * 指が離れた。リアクションの上なら確定、そうでなければ開いたままにして、押して
-     * 選べるようにする。離しただけで取り消さない — 押しながら滑らせるのは近道であって
-     * 必須ではない。
-     */
-    fun releasePicker() {
-        val state = picker ?: return
-        if (state.highlightedIndex >= 0) {
-            closePicker(state.highlightedIndex)
-        } else {
-            picker = state.copy(latched = true)
-        }
-    }
 
     fun sendMessage() {
         val body = composerText.trim()
@@ -445,7 +374,7 @@ fun ChatScreen(
                 attachmentType = AttachmentType.None,
                 deliveryLatencyMs = System.currentTimeMillis() - startedAt,
                 sendSuccess = true,
-            ),
+            )
         )
         if (wasReply) analytics.log(AnalyticsEvent.ReplySent(conversationType))
 
@@ -470,105 +399,111 @@ fun ChatScreen(
                 attachmentType = AttachmentType.None,
                 deliveryLatencyMs = System.currentTimeMillis() - startedAt,
                 sendSuccess = true,
-            ),
+            )
         )
         // 種類だけ。スタンプの id は渡さない。
         analytics.log(
             AnalyticsEvent.StickerSent(
-                stickerKind = if (stickerStore.asset(stickerId)?.origin == StickerOrigin.BuiltIn) {
-                    StickerKind.BuiltIn
-                } else {
-                    StickerKind.Custom
-                },
+                stickerKind =
+                    if (stickerStore.asset(stickerId)?.origin == StickerOrigin.BuiltIn) {
+                        StickerKind.BuiltIn
+                    } else {
+                        StickerKind.Custom
+                    },
                 conversationType = conversationType,
                 isReply = wasReply,
-            ),
+            )
         )
         if (wasReply) analytics.log(AnalyticsEvent.ReplySent(conversationType))
 
-        analytics.log(
-            AnalyticsEvent.StickerPickerDismissed(
-                openMs = System.currentTimeMillis() - stickerPanelOpenedAt,
-                browsedCount = stickerBrowsedIndex,
-                sentSticker = true,
-            ),
-        )
-        stickerPanelOpen = false
+        stickerPanel.sent()
     }
 
-    fun toggleStickerPanel() {
-        haptics.perform(HapticToken.SoftConfirm)
-        if (stickerPanelOpen) {
-            analytics.log(
-                AnalyticsEvent.StickerPickerDismissed(
-                    openMs = System.currentTimeMillis() - stickerPanelOpenedAt,
-                    browsedCount = stickerBrowsedIndex,
-                    sentSticker = false,
-                ),
-            )
-            stickerPanelOpen = false
-        } else {
-            stickerPanelOpen = true
-            stickerPanelOpenedAt = System.currentTimeMillis()
-            stickerBrowsedIndex = 0
-            analytics.log(AnalyticsEvent.StickerPickerOpened)
-        }
-    }
+    BackHandler(enabled = stickerPanel.open) { stickerPanel.close() }
 
     // 鍵はリスト自体。Firestore が流したときだけ変わり、入力のたびには変わらない。
     val chatItems = remember(messages) { buildChatItems(messages) }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(colors.background),
-    ) {
+    Box(Modifier.fillMaxSize().background(colors.chatBackground)) {
         // スレッドは画面いっぱいで、上下のバーの下にも潜り込む（だからぼかす意味がある）。
         // 端まで届くように contentPadding で逃がす。
         LazyColumn(
             state = listState,
             reverseLayout = true,
-            modifier = Modifier
-                .fillMaxSize()
-                // 実際に動いている間だけ高リフレッシュレートを要求する。
-                .preferHighFrameRate(listState.isScrollInProgress)
-                // 選択列は常にすりガラスなので、開いている間は撮り続ける。
-                .backdropSource(backdrop, capture = capturingBackdrop || picker != null),
-            contentPadding = PaddingValues(
-                start = RinowaDimens.screenPadding,
-                end = RinowaDimens.screenPadding,
-                top = topBarHeight + 8.dp,
-                bottom = bottomBarHeight + 8.dp,
-            ),
+            modifier =
+                Modifier.fillMaxSize()
+                    // 実際に動いている間だけ高リフレッシュレートを要求する。
+                    .preferHighFrameRate(listState.isScrollInProgress)
+                    // 選択列は常にすりガラスなので、開いている間は撮り続ける。
+                    .backdropSource(backdrop, capture = capturingBackdrop || picking.state != null),
+            contentPadding =
+                PaddingValues(
+                    start = RinowaDimens.screenPadding,
+                    end = RinowaDimens.screenPadding,
+                    top = topBarHeight + 8.dp,
+                    bottom = bottomBarHeight + 8.dp,
+                ),
         ) {
-                items(chatItems.asReversed(), key = { it.message.id.value }) { item ->
-                    val message = item.message
+            items(chatItems.asReversed(), key = { it.message.id.value }) { item ->
+                val message = item.message
 
-                    Column {
-                        item.dayHeader?.let { DaySeparator(it) }
+                Column {
+                    item.dayHeader?.let { DaySeparator(it) }
+                    if (message.id == firstUnread) {
+                        Text(
+                            stringResource(R.string.chat_unread_divider),
+                            style = RinowaTheme.type.messageMeta,
+                            color = colors.textPrimary,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .padding(vertical = 10.dp)
+                                    .background(colors.bubbleIncoming, RoundedCornerShape(8.dp))
+                                    .padding(8.dp),
+                        )
+                    }
 
-                        MessageRow(
-                            message = message,
-                            isFirstOfGroup = item.isFirstOfGroup,
-                            isLastOfGroup = item.isLastOfGroup,
-                            dimmed = picker != null && picker?.messageId != message.id,
-                            raised = picker?.messageId == message.id,
-                            thresholdPx = thresholdPx,
-                            maxPx = maxSwipePx,
-                            // ここで mediaRevision を読むから、あとから届いた写真が出る。
-                            // 取得は非同期で、コンポーズ内で state を読まないと再描画されない。
-                            mediaProvider = { id, key ->
-                                @Suppress("UNUSED_EXPRESSION") viewModel.mediaRevision
-                                viewModel.cachedMedia(id)
-                                    ?: null.also { viewModel.requestMedia(id, key) }
+                    MessageRow(
+                        modifier =
+                            if (entryTiming == null) Modifier
+                            else
+                                Modifier.drawWithContent {
+                                    drawContent()
+                                    if (message.content !is MessageContent.Locked)
+                                        entryTiming?.mark(EntryTiming.Stage.BODY_DRAW)
+                                },
+                        message = message,
+                        animateArrival =
+                            remember(message.id) {
+                                message.timestampMs >= animationStart &&
+                                    animatedMessages.add(message.id)
                             },
-                            // 通話の記録はタップしてもかけ直さない。
-                            //
-                            // 以前はかけ直していたが、行はスクロールの途中にあって
-                            // 押し間違いの代償が「相手の電話が鳴る」。会話の中で1タップ
-                            // でそこまで外に出る操作は他に無い。発信はヘッダーに置く。
-                            callbacks = MessageRowCallbacks(
+                        isFirstOfGroup = item.isFirstOfGroup || message.id == firstUnread,
+                        isLastOfGroup = item.showMeta || message.id == beforeUnread,
+                        dimmed = picking.state != null && picking.state?.messageId != message.id,
+                        raised = picking.state?.messageId == message.id,
+                        thresholdPx = thresholdPx,
+                        maxPx = maxSwipePx,
+                        // ここで mediaRevision を読むから、あとから届いた写真が出る。
+                        // 取得は非同期で、コンポーズ内で state を読まないと再描画されない。
+                        mediaProvider = { id, key ->
+                            @Suppress("UNUSED_EXPRESSION") viewModel.mediaRevision
+                            viewModel.cachedMedia(id)
+                                ?: null.also { viewModel.requestMedia(id, key) }
+                        },
+                        // 通話の記録はタップしてもかけ直さない。
+                        //
+                        // 以前はかけ直していたが、行はスクロールの途中にあって
+                        // 押し間違いの代償が「相手の電話が鳴る」。会話の中で1タップ
+                        // でそこまで外に出る操作は他に無い。発信はヘッダーに置く。
+                        callbacks =
+                            MessageRowCallbacks(
                                 onReply = { replyingTo = message },
+                                onProfileClick = {
+                                    viewingProfile = message.senderId
+                                    viewModel.refreshProfiles()
+                                },
+                                onRetryOpen = viewModel::retryOpening,
                                 onSwipeStarted = {
                                     analytics.log(AnalyticsEvent.ReplySwipeStarted)
                                 },
@@ -577,52 +512,100 @@ fun ChatScreen(
                                 },
                                 onSwipeCancelled = { percent, everPast ->
                                     analytics.log(
-                                        AnalyticsEvent.ReplySwipeCancelled(percent, everPast),
+                                        AnalyticsEvent.ReplySwipeCancelled(percent, everPast)
                                     )
                                 },
                                 onSwipeCompleted = { ms ->
                                     analytics.log(AnalyticsEvent.ReplySwipeCompleted(ms))
                                 },
                                 onLongPressStart = { local, holdMs ->
-                                    showPicker(message, local, holdMs)
+                                    picking.show(message, local, holdMs, geometry)
                                 },
-                                onLongPressMove = { local -> trackPicker(message, local) },
-                                onLongPressFinish = { releasePicker() },
+                                onLongPressMove = { local -> picking.track(message, local, geometry) },
+                                onLongPressFinish = { picking.release() },
                                 onBoundsChanged = { bounds -> bubbleBounds[message.id] = bounds },
                                 onPhotoClick = { viewingPhoto = message },
                                 onVideoClick = { viewingPhoto = message },
-                                onReactionChipClick = { showPicker(message, null, null) },
+                                onReactionChipClick = { picking.show(message, null, null, geometry) },
                             ),
-                            senderPhoto = viewModel.senderProfiles[message.senderId]?.let {
+                        senderPhoto =
+                            viewModel.senderProfiles[message.senderId]?.let {
                                 // revision を読むことで、描いたあとに届いた画像も出る。
                                 // ProfilePhotos.revision を参照。
                                 photos?.revision
                                 photos?.photo(it.id, it.photoHash)
                             },
-                            senderName = viewModel.senderProfiles[message.senderId]
-                                ?.displayName.orEmpty(),
+                        senderName =
+                            viewModel.senderProfiles[message.senderId]?.displayName.orEmpty(),
+                    )
+                    if (message.isOutgoing && message.status == MessageStatus.Failed) {
+                        Text(
+                            stringResource(R.string.chat_unsent_retry),
+                            modifier =
+                                Modifier.clickable { viewModel.retry(message) }.padding(12.dp),
                         )
                     }
                 }
             }
+            if (
+                initialPositioned &&
+                    messages.any { it.content !is MessageContent.Locked } &&
+                    (hasOlder || olderError)
+            )
+                item(key = "load-older") {
+                    androidx.compose.material3.TextButton(
+                        onClick = viewModel.pagination::loadMore,
+                        enabled = !loadingOlder,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            if (loadingOlder) "読み込み中…"
+                            else if (olderError) "再読み込み" else "以前のメッセージを表示"
+                        )
+                    }
+                }
+        }
+
+        AnimatedVisibility(
+            visible = showLatest,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier =
+                Modifier.align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = bottomBarHeight + 14.dp),
+        ) {
+            androidx.compose.material3.Surface(
+                onClick = {
+                    scrollPolicy.follow()
+                    followLatest = true
+                    scope.launch { listState.animateScrollToItem(0) }
+                },
+                shape = RoundedCornerShape(10.dp),
+                color = colors.bubbleIncoming,
+                shadowElevation = 2.dp,
+                modifier = Modifier.size(48.dp).semantics { contentDescription = "最新のメッセージへ" },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        stringResource(R.string.chat_jump_to_latest),
+                        style = RinowaTheme.type.screenTitle,
+                        color = colors.textPrimary,
+                    )
+                }
+            }
+        }
 
         FrostedBar(
             state = backdrop,
             tint = colors.barGlassTint,
             frostAmount = frostAmount,
             invalidateOn = backdropInvalidation,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .onGloballyPositioned {
+            modifier =
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().onGloballyPositioned {
                     bottomBarHeight = with(density) { it.size.height.toDp() }
                 },
         ) {
-            Column(
-                Modifier
-                    .navigationBarsPadding()
-                    .imePadding(),
-            ) {
+            Column(Modifier.navigationBarsPadding().imePadding()) {
                 if (!viewModel.accepted) {
                     // 上のスレッドは読める。何に招かれたのか見えない招待は意味が無い。
                     // 制限しているのは、承諾するまで返信できないことだけ。
@@ -642,45 +625,48 @@ fun ChatScreen(
                 //
                 // 文言はプラットフォームの言葉のまま出す。プロフィール写真のときに、
                 // 握り潰した例外を「画像を読めません」に置き換えたせいで3件誤診した。
-                if (viewModel.preparingPhoto || viewModel.uploadingPhoto ||
-                    viewModel.videoProgress != null ||
-                    viewModel.photoError != null || viewModel.callError != null
+                if (
+                    viewModel.preparingPhoto ||
+                        viewModel.uploadingPhoto ||
+                        viewModel.videoProgress != null ||
+                        viewModel.photoError != null
                 ) {
-                    val failed = viewModel.photoError ?: viewModel.callError
+                    val failed = viewModel.photoError
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (failed != null) colors.danger.copy(alpha = 0.14f)
-                                else colors.surfaceSunken,
-                            )
-                            .clickable(enabled = failed != null) {
-                                viewModel.dismissPhotoError()
-                                viewModel.dismissCallError()
-                            }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (failed != null) colors.danger.copy(alpha = 0.14f)
+                                    else colors.surfaceSunken
+                                )
+                                .clickable(enabled = failed != null) {
+                                    viewModel.dismissPhotoError()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
                     ) {
                         // ぐるぐるではなく％。動画は数十秒かかり、止まって見える円は
                         // ハングと区別が付かず、ハングだと思った人はもう一度送信を押す。
                         val video = viewModel.videoProgress
                         Text(
-                            text = failed
-                                ?: when {
-                                    video != null && video < 50 -> "動画を変換しています… " + (video * 2) + "%"
-                                    video != null -> "動画を送っています… " + ((video - 50) * 2) + "%"
-                                    viewModel.uploadingPhoto -> "写真を送っています…"
-                                    else -> "写真を準備しています…"
-                                },
+                            text =
+                                failed
+                                    ?: when {
+                                        video != null && video < 50 ->
+                                            "動画を変換しています… " + (video * 2) + "%"
+                                        video != null -> "動画を送っています… " + ((video - 50) * 2) + "%"
+                                        viewModel.uploadingPhoto -> "写真を送っています…"
+                                        else -> "写真を準備しています…"
+                                    },
                             style = RinowaTheme.type.labelSmall,
                             color = if (failed != null) colors.danger else colors.textSecondary,
                             modifier = Modifier.weight(1f),
                         )
                         if (failed != null) {
                             Text(
-                                text = "閉じる",
+                                text = stringResource(R.string.action_close),
                                 style = RinowaTheme.type.labelSmall,
                                 color = colors.textSecondary,
                             )
@@ -702,23 +688,23 @@ fun ChatScreen(
                         analytics.log(AnalyticsEvent.AttachmentPickerOpened)
                         photoPicker.launch(
                             PickVisualMediaRequest(
-                                ActivityResultContracts.PickVisualMedia.ImageAndVideo,
-                            ),
+                                ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                            )
                         )
                     },
-                    stickerPickerOpen = stickerPanelOpen,
-                    onToggleStickerPicker = { toggleStickerPanel() },
+                    stickerPickerOpen = stickerPanel.open,
+                    onToggleStickerPicker = { stickerPanel.toggle() },
                 )
 
                 AnimatedVisibility(
-                    visible = stickerPanelOpen,
+                    visible = stickerPanel.open,
                     enter = expandVertically(animationSpec = RinowaMotion.settleSpring()),
                     exit = shrinkVertically(animationSpec = RinowaMotion.settleSpring()),
                 ) {
                     StickerPanel(
                         store = stickerStore,
                         onSelect = { id -> sendSticker(id) },
-                        onBrowsed = { index -> stickerBrowsedIndex = maxOf(stickerBrowsedIndex, index) },
+                        onBrowsed = stickerPanel::browsed,
                     )
                 }
             }
@@ -729,10 +715,8 @@ fun ChatScreen(
             tint = colors.barGlassTint,
             frostAmount = frostAmount,
             invalidateOn = backdropInvalidation,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .onGloballyPositioned {
+            modifier =
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().onGloballyPositioned {
                     topBarHeight = with(density) { it.size.height.toDp() }
                 },
         ) {
@@ -740,41 +724,73 @@ fun ChatScreen(
                 conversation = conversation,
                 onBack = {
                     haptics.perform(HapticToken.Navigation)
-                    onBack()
+                    if (stickerPanel.open) stickerPanel.close() else onBack()
                 },
-                onOpenSafety = {
-                    haptics.perform(HapticToken.Selection)
-                    onOpenSafety()
-                },
+                onOpenProfile =
+                    callPeer?.let { peer ->
+                        {
+                            viewingProfile = peer
+                            viewModel.refreshProfiles()
+                        }
+                    },
+                photo =
+                    callPeer
+                        ?.let { viewModel.senderProfiles[it] }
+                        ?.let { profile ->
+                            photos?.revision
+                            photos?.photo(profile.id, profile.photoHash)
+                        },
+                displayName =
+                    callPeer?.let { viewModel.senderProfiles[it]?.displayName }
+                        ?: conversation.title,
                 // いまは1対1だけ。グループ通話は接続の形が別で、たまに何もしない
                 // ボタンを置くより出さないほうがよい。
                 //
                 // 押しても発信しない。相手の端末を鳴らすのは取り消せないので、一度
                 // 訊く。入力中に押されることもあるので、キーボードもここで閉じる
                 // （残っていると、確認の文面が半分隠れる）。
-                onCall = if (callPeer != null && calls != null) {
-                    {
-                        haptics.perform(HapticToken.SoftConfirm)
-                        keyboard?.hide()
-                        focus.clearFocus()
-                        askCall = CallKind.Audio
-                    }
-                } else {
-                    null
-                },
-                onVideoCall = if (callPeer != null && calls != null) {
-                    {
-                        haptics.perform(HapticToken.SoftConfirm)
-                        keyboard?.hide()
-                        focus.clearFocus()
-                        askCall = CallKind.Video
-                    }
-                } else {
-                    null
-                },
+                onCall =
+                    if (callPeer != null && calls != null) {
+                        {
+                            haptics.perform(HapticToken.SoftConfirm)
+                            keyboard?.hide()
+                            focus.clearFocus()
+                            askCall = CallKind.Audio
+                        }
+                    } else {
+                        null
+                    },
+                onVideoCall =
+                    if (callPeer != null && calls != null) {
+                        {
+                            haptics.perform(HapticToken.SoftConfirm)
+                            keyboard?.hide()
+                            focus.clearFocus()
+                            askCall = CallKind.Video
+                        }
+                    } else {
+                        null
+                    },
             )
         }
 
+        viewingProfile?.let { id ->
+            val profile = viewModel.senderProfiles[id]
+            photos?.revision
+            blog.nextlab.echo.ui.profile.PeerProfile(
+                profile = profile,
+                fallbackName = if (id == callPeer) conversation.title else "読み込み中…",
+                photo = profile?.let { photos?.photo(it.id, it.photoHash) },
+                onBack = { viewingProfile = null },
+                onSafety =
+                    if (id == callPeer)
+                        ({
+                            viewingProfile = null
+                            onOpenSafety()
+                        })
+                    else null,
+            )
+        }
         viewingPhoto?.let { message ->
             ChatPhotoViewer(
                 opened = message,
@@ -785,32 +801,15 @@ fun ChatScreen(
             )
         }
 
-        // 何よりも上。鳴っている電話は、そのとき画面に出ていたものより優先される。
-        if (calls != null) {
-            CallOverlay(
-                controller = calls,
-                peerName = conversation.title,
-                incoming = incomingCall,
-                onRequestMicrophone = {
-                    val controller = calls
-                    val record = incomingCall
-                    if (record != null) {
-                        callPermissions.then(record.kind) { controller.accept(record) }
-                    }
-                },
-            )
-        }
-
         AnimatedVisibility(
-            visible = picker != null,
+            visible = picking.state != null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
         ) {
-            val latched = picker?.latched == true
+            val latched = picking.state?.latched == true
             Box(
-                Modifier
-                    .fillMaxSize()
+                Modifier.fillMaxSize()
                     .background(colors.scrim)
                     .then(
                         // 選べる状態になってからだけ押せる。指が下りている間は
@@ -819,11 +818,13 @@ fun ChatScreen(
                             Modifier.clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                            ) { closePicker(-1) }
+                            ) {
+                                picking.close(-1)
+                            }
                         } else {
                             Modifier
-                        },
-                    ),
+                        }
+                    )
             )
         }
 
@@ -833,37 +834,44 @@ fun ChatScreen(
             RinowaConfirmDialog(
                 title = if (kind == CallKind.Video) "ビデオ通話を発信しますか" else "音声通話を発信しますか",
                 message = conversation.title + " の端末が鳴ります。",
-                confirmLabel = "発信する",
+                confirmLabel = stringResource(R.string.chat_start_call),
                 onConfirm = {
                     askCall = null
                     haptics.perform(HapticToken.SoftConfirm)
                     if (controller != null && target != null) {
-                        callPermissions.then(kind) { controller.place(conversation.id, target, kind) }
+                        controller.peerLabel = conversation.title
+                        callPermissions.then(
+                            kind,
+                            onDenied = { controller.reportFailure("通話にはマイクの許可が必要です") },
+                        ) {
+                            controller.place(conversation.id, target, kind)
+                        }
                     }
                 },
                 onDismiss = { askCall = null },
             )
         }
 
-        picker?.let { state ->
+        picking.state?.let { state ->
             val target = messages.firstOrNull { it.id == state.messageId }
             ReactionPickerOverlay(
                 state = state,
                 backdrop = backdrop,
-                onSelect = { index -> closePicker(index) },
+                onSelect = { index -> picking.close(index) },
                 // 自分のもので、まだ残っているものだけ。他人のメッセージにはリアクションだけ。
-                onRetract = if (
-                    target != null &&
-                    target.isOutgoing &&
-                    target.content !is MessageContent.Retracted
-                ) {
-                    {
-                        closePicker(-1)
-                        retracting = target
-                    }
-                } else {
-                    null
-                },
+                onRetract =
+                    if (
+                        target != null &&
+                            target.isOutgoing &&
+                            target.content !is MessageContent.Retracted
+                    ) {
+                        {
+                            picking.close(-1)
+                            retracting = target
+                        }
+                    } else {
+                        null
+                    },
             )
         }
     }

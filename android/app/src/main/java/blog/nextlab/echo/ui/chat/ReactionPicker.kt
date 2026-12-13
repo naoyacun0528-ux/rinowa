@@ -1,4 +1,4 @@
-﻿package blog.nextlab.echo.ui.chat
+package blog.nextlab.echo.ui.chat
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -24,24 +24,25 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import blog.nextlab.echo.core.model.MessageId
+import blog.nextlab.echo.R
 import blog.nextlab.echo.core.designsystem.BackdropState
+import blog.nextlab.echo.core.designsystem.FrostedBar
 import blog.nextlab.echo.core.designsystem.RinowaMotion
 import blog.nextlab.echo.core.designsystem.RinowaTheme
-import blog.nextlab.echo.core.designsystem.FrostedBar
 import blog.nextlab.echo.core.designsystem.preferHighFrameRate
+import blog.nextlab.echo.core.model.MessageId
 import blog.nextlab.echo.core.model.ReactionPalette
 import kotlin.math.roundToInt
 
 /**
  * リアクション選択の座標計算。
  *
- * 測るのではなく計算する。選択が出る時点で指はもう下りていて、当たり判定はレイアウトを
- * 待てない。描画と「指の位置→添字」の対応の両方がここを読むので、2つがずれない。
+ * 測るのではなく計算する。選択が出る時点で指はもう下りていて、当たり判定はレイアウトを 待てない。描画と「指の位置→添字」の対応の両方がここを読むので、2つがずれない。
  */
 object ReactionPickerMetrics {
     val itemSize: Dp = 40.dp
@@ -51,7 +52,8 @@ object ReactionPickerMetrics {
     val gapAboveAnchor: Dp = 10.dp
     val screenMargin: Dp = 12.dp
 
-    val count: Int get() = ReactionPalette.emoji.size
+    val count: Int
+        get() = ReactionPalette.emoji.size
 
     fun width(): Dp = innerPadding * 2 + itemSize * count + itemGap * (count - 1)
 
@@ -94,10 +96,8 @@ data class ReactionPickerState(
     /**
      * 何も選ばずに指を離したら true。
      *
-     * 離さずに滑らせて選ぶのが速い道だが、それは見つけにくい（「押したままで」と
-     * 画面のどこにも書いていない）。なので離しても消さない。開いたまま留まり、
-     * 押して選べるようになる。どちらでも動き、速いほうは見つけてもらうためにあって、
-     * 必須ではない。
+     * 離さずに滑らせて選ぶのが速い道だが、それは見つけにくい（「押したままで」と 画面のどこにも書いていない）。なので離しても消さない。開いたまま留まり、
+     * 押して選べるようになる。どちらでも動き、速いほうは見つけてもらうためにあって、 必須ではない。
      */
     val latched: Boolean = false,
 )
@@ -117,8 +117,7 @@ fun ReactionPickerOverlay(
     /**
      * 取り消し。リアクションの上に置く。
      *
-     * 同じ長押しに入れているのは、同じ問い（このメッセージをどうしたいか）だから。
-     * 2つのジェスチャーに分けると、どちらがどちらかを覚える必要が出る。下ではなく上に
+     * 同じ長押しに入れているのは、同じ問い（このメッセージをどうしたいか）だから。 2つのジェスチャーに分けると、どちらがどちらかを覚える必要が出る。下ではなく上に
      * 置くのは、稀で重いほうだから。リアクションへ滑る指が通り抜ける場所に置かない。
      */
     if (onRetract != null) {
@@ -127,22 +126,26 @@ fun ReactionPickerOverlay(
         val liftPx = with(LocalDensity.current) { (RETRACT_HEIGHT + RETRACT_GAP).toPx() }
 
         Box(
-            modifier = Modifier
-                .offset {
-                    IntOffset(
-                        state.pillLeftPx.roundToInt(),
-                        (state.pillTopPx - liftPx).roundToInt(),
-                    )
-                }
-                .height(RETRACT_HEIGHT)
-                .shadow(10.dp, RoundedCornerShape(14.dp), clip = false)
-                .clip(RoundedCornerShape(14.dp))
-                .background(colors.surfaceRaised)
-                .clickable(onClick = onRetract)
-                .padding(horizontal = 16.dp),
+            modifier =
+                Modifier.offset {
+                        IntOffset(
+                            state.pillLeftPx.roundToInt(),
+                            (state.pillTopPx - liftPx).roundToInt(),
+                        )
+                    }
+                    .height(RETRACT_HEIGHT)
+                    .shadow(10.dp, RoundedCornerShape(14.dp), clip = false)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.surfaceRaised)
+                    .clickable(onClick = onRetract)
+                    .padding(horizontal = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(text = "送信を取り消す", style = type.label, color = colors.danger)
+            Text(
+                text = stringResource(R.string.reaction_retract_message),
+                style = type.label,
+                color = colors.danger,
+            )
         }
     }
 
@@ -155,19 +158,20 @@ fun ReactionPickerOverlay(
         blurRadius = 22.dp,
         frostAmount = { 1f },
         invalidateOn = { state.highlightedIndex },
-        modifier = Modifier
-            // 指が選んでいる間だけ画面にあり、その間ずっと動いている。
-            .preferHighFrameRate(true)
-            .offset { IntOffset(state.pillLeftPx.roundToInt(), state.pillTopPx.roundToInt()) }
-            .height(ReactionPickerMetrics.height)
-            .width(ReactionPickerMetrics.width())
-            .shadow(14.dp, pill, clip = false),
+        modifier =
+            Modifier
+                // 指を離してメニューを固定した後は、高い更新頻度を要求しない。
+                .preferHighFrameRate(!state.latched)
+                .offset { IntOffset(state.pillLeftPx.roundToInt(), state.pillTopPx.roundToInt()) }
+                .height(ReactionPickerMetrics.height)
+                .width(ReactionPickerMetrics.width())
+                .shadow(14.dp, pill, clip = false),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(horizontal = ReactionPickerMetrics.innerPadding),
+            modifier =
+                Modifier.align(Alignment.CenterStart)
+                    .padding(horizontal = ReactionPickerMetrics.innerPadding),
         ) {
             ReactionPalette.emoji.forEachIndexed { index, emoji ->
                 if (index > 0) Spacer(Modifier.width(ReactionPickerMetrics.itemGap))
@@ -175,11 +179,12 @@ fun ReactionPickerOverlay(
                     emoji = emoji,
                     highlighted = index == state.highlightedIndex,
                     alreadyChosen = index == state.alreadyReactedIndex,
-                    onClick = if (state.latched) {
-                        { onSelect(index) }
-                    } else {
-                        null
-                    },
+                    onClick =
+                        if (state.latched) {
+                            { onSelect(index) }
+                        } else {
+                            null
+                        },
                 )
             }
         }
@@ -194,24 +199,26 @@ private fun ReactionPickerItem(
     onClick: (() -> Unit)?,
 ) {
     val colors = RinowaTheme.colors
-    val scale by animateFloatAsState(
-        targetValue = if (highlighted) 1.45f else 1f,
-        animationSpec = RinowaMotion.popSpring(),
-        label = "reactionScale",
-    )
-    val lift by animateFloatAsState(
-        targetValue = if (highlighted) -10f else 0f,
-        animationSpec = RinowaMotion.popSpring(),
-        label = "reactionLift",
-    )
+    val scale by
+        animateFloatAsState(
+            targetValue = if (highlighted) 1.45f else 1f,
+            animationSpec = RinowaMotion.popSpring(),
+            label = "reactionScale",
+        )
+    val lift by
+        animateFloatAsState(
+            targetValue = if (highlighted) -10f else 0f,
+            animationSpec = RinowaMotion.popSpring(),
+            label = "reactionLift",
+        )
 
     Box(
-        modifier = Modifier
-            .size(ReactionPickerMetrics.itemSize)
-            .offset { IntOffset(0, lift.roundToInt()) }
-            .clip(RoundedCornerShape(percent = 50))
-            .then(if (alreadyChosen) Modifier.background(colors.accentSoft) else Modifier)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        modifier =
+            Modifier.size(ReactionPickerMetrics.itemSize)
+                .offset { IntOffset(0, lift.roundToInt()) }
+                .clip(RoundedCornerShape(percent = 50))
+                .then(if (alreadyChosen) Modifier.background(colors.accentSoft) else Modifier)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         Text(text = emoji, fontSize = 24.sp, modifier = Modifier.scale(scale))

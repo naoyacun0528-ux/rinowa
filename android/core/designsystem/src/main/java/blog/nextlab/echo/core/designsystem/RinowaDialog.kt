@@ -1,5 +1,6 @@
 package blog.nextlab.echo.core.designsystem
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -20,7 +21,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,11 +36,9 @@ import androidx.compose.ui.window.Dialog
  * 指では取り消せないことの前に出す、はい／いいえの問い。
  *
  * Material の `AlertDialog` は使わない。別の設計体系の部品を Rinowa の上に落とすことに
- * なるうえ、それが出る瞬間こそ、アプリが一番アプリらしく見えるべきとき。カードは
- * 他の場所と同じ、浮いた面。
+ * なるうえ、それが出る瞬間こそ、アプリが一番アプリらしく見えるべきとき。カードは 他の場所と同じ、浮いた面。
  *
- * @param destructive 確定側の操作を危険の色で塗る。取り消せない操作にだけ使うこと。
- *   ただ面倒なだけの操作に使うと、人はこの色を無視するようになる。
+ * @param destructive 確定側の操作を危険の色で塗る。取り消せない操作にだけ使うこと。 ただ面倒なだけの操作に使うと、人はこの色を無視するようになる。
  */
 @Composable
 fun RinowaConfirmDialog(
@@ -51,16 +49,17 @@ fun RinowaConfirmDialog(
     onDismiss: () -> Unit,
     cancelLabel: String = "キャンセル",
     destructive: Boolean = false,
+    onCancel: () -> Unit = onDismiss,
 ) {
     val colors = RinowaTheme.colors
     val type = RinowaTheme.type
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .glassFace(shape = RoundedCornerShape(24.dp), elevation = 8.dp)
-                .padding(horizontal = 22.dp, vertical = 20.dp),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .glassFace(shape = RoundedCornerShape(24.dp), elevation = 8.dp)
+                    .padding(horizontal = 22.dp, vertical = 20.dp)
         ) {
             Text(
                 text = title,
@@ -87,7 +86,7 @@ fun RinowaConfirmDialog(
                     label = cancelLabel,
                     fill = null,
                     contentColor = colors.textSecondary,
-                    onClick = onDismiss,
+                    onClick = onCancel,
                 )
                 Spacer(Modifier.width(8.dp))
                 DialogButton(
@@ -112,49 +111,56 @@ private fun DialogButton(
     val type = RinowaTheme.type
 
     var pressed by remember { mutableStateOf(false) }
-    val swell by animateFloatAsState(
-        targetValue = if (pressed) 1.05f else 1f,
-        animationSpec = RinowaMotion.popSpring(),
-        label = "dialogButton",
-    )
+    val swell by
+        animateFloatAsState(
+            targetValue = if (pressed) 1.05f else 1f,
+            animationSpec = RinowaMotion.popSpring(),
+            label = "dialogButton",
+        )
 
     Box(
-        modifier = Modifier
-            .heightIn(min = 44.dp)
-            .scale(swell)
-            .clip(RoundedCornerShape(14.dp))
-            .then(
-                if (fill != null) {
-                    // 他の塗りつぶしの操作と同じく不透明に。半透明を影の上に置くと、
-                    // 影のシルエットが透けて見える。
-                    Modifier
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(fill, androidx.compose.ui.graphics.lerp(fill, Color.Black, 0.08f)),
-                            ),
-                        )
-                        .border(
-                            width = 1.dp,
-                            brush = Brush.verticalGradient(
-                                listOf(colors.glassEdge.copy(alpha = 0.35f), Color.Transparent),
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                        )
-                } else {
-                    Modifier
-                },
-            )
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onPress = {
-                        pressed = true
-                        tryAwaitRelease()
-                        pressed = false
-                    },
-                    onTap = { onClick() },
+        modifier =
+            Modifier.heightIn(min = 44.dp)
+                .scale(swell)
+                .clip(RoundedCornerShape(14.dp))
+                .then(
+                    if (fill != null) {
+                        // 他の塗りつぶしの操作と同じく不透明に。半透明を影の上に置くと、
+                        // 影のシルエットが透けて見える。
+                        Modifier.background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        fill,
+                                        androidx.compose.ui.graphics.lerp(fill, Color.Black, 0.08f),
+                                    )
+                                )
+                            )
+                            .border(
+                                width = 1.dp,
+                                brush =
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            colors.glassEdge.copy(alpha = 0.35f),
+                                            Color.Transparent,
+                                        )
+                                    ),
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                    } else {
+                        Modifier
+                    }
                 )
-            }
-            .padding(horizontal = 18.dp),
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onPress = {
+                            pressed = true
+                            tryAwaitRelease()
+                            pressed = false
+                        },
+                        onTap = { onClick() },
+                    )
+                }
+                .padding(horizontal = 18.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

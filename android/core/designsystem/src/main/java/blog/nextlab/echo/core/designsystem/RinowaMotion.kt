@@ -1,4 +1,4 @@
-﻿package blog.nextlab.echo.core.designsystem
+package blog.nextlab.echo.core.designsystem
 
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
@@ -7,41 +7,42 @@ import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 
 /**
  * 動きの定義。
  *
- * 触覚はこれに合わせて鳴らすので、アニメーションの時間は画面ごとの判断にしない。
- * ここの時間を変えれば、対応する触覚の感じも一緒に変わる。その連動が狙い。
+ * 触覚はこれに合わせて鳴らすので、アニメーションの時間は画面ごとの判断にしない。 ここの時間を変えれば、対応する触覚の感じも一緒に変わる。その連動が狙い。
  */
 object RinowaMotion {
 
-    /**
-     * 指に追従して、揺り戻さずに落ち着く動き。
-     * 返信スワイプと吹き出しのドラッグで使う。
-     */
-    fun <T> followSpring(): SpringSpec<T> = spring(
-        dampingRatio = 1f,
-        stiffness = 1400f,
-    )
+    /** 指に追従して、揺り戻さずに落ち着く動き。 返信スワイプと吹き出しのドラッグで使う。 */
+    fun <T> followSpring(): SpringSpec<T> =
+        spring(
+            dampingRatio = 1f,
+            stiffness = 1400f,
+        )
 
     /** 決然と見えるべき確定。速く、ごくわずかに行き過ぎる。 */
-    fun <T> commitSpring(): SpringSpec<T> = spring(
-        dampingRatio = 0.72f,
-        stiffness = 900f,
-    )
+    fun <T> commitSpring(): SpringSpec<T> =
+        spring(
+            dampingRatio = 0.72f,
+            stiffness = 900f,
+        )
 
     /** 指の下に現れるもの。リアクションの選択、コンテキストのシート。 */
-    fun <T> popSpring(): SpringSpec<T> = spring(
-        dampingRatio = 0.68f,
-        stiffness = 700f,
-    )
+    fun <T> popSpring(): SpringSpec<T> =
+        spring(
+            dampingRatio = 0.68f,
+            stiffness = 700f,
+        )
 
     /** 大きい面が落ち着く動き。ゆっくり、跳ねない。 */
-    fun <T> settleSpring(): SpringSpec<T> = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow,
-    )
+    fun <T> settleSpring(): SpringSpec<T> =
+        spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        )
 
     /** フェードや色の変化の標準。 */
     val standardEasing: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
@@ -51,6 +52,9 @@ object RinowaMotion {
 
     const val DURATION_INSTANT = 90
     const val DURATION_QUICK = 160
+    /** Shared with the web chat: a new message settles upward by 5dp in 160ms. */
+    const val MESSAGE_ARRIVAL_MS = 160
+    val MessageArrivalDistance = 5.dp
     const val DURATION_STANDARD = 260
     const val DURATION_SLOW = 420
 }

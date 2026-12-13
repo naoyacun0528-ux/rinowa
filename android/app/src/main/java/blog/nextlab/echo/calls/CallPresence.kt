@@ -25,6 +25,18 @@ package blog.nextlab.echo.calls
  */
 object CallPresence {
 
+    /**
+     * 通知の「終了」から来た印。プロセスごとに作り直す乱数。
+     *
+     * MainActivity は他のアプリからも起動できる（ランチャーのために公開している）。action だけを見ていると、
+     * 入れた別のアプリが同じ action の intent を送るだけで、通話中の通話を切れた。通知の PendingIntent は
+     * 他のアプリから中身が見えない（変更不可）ので、ここにだけ合言葉を入れれば、通知からの操作だけが通る。
+     */
+    val hangUpToken: String = java.util.UUID.randomUUID().toString()
+
+    /** 合言葉が合うときだけ、通知からの終了として扱う。 */
+    fun acceptsHangUp(token: String?): Boolean = token != null && token == hangUpToken
+
     /** ビデオ通話のセッションが開いている間 true。PiP に入るかを Activity が判断する。 */
     @Volatile
     var videoActive: Boolean = false

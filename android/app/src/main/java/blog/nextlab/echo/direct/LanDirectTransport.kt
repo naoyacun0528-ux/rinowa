@@ -1,9 +1,9 @@
 package blog.nextlab.echo.direct
 
-import blog.nextlab.echo.bestEffort
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import blog.nextlab.echo.bestEffort
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetSocketAddress
@@ -29,36 +29,31 @@ import kotlinx.coroutines.withContext
 /**
  * 同じ Wi-Fi 上の Rinowa Direct — プラットフォームをまたぐ段。
  *
- * 相手探しは Network Service Discovery（mDNS/Bonjour）、運ぶのは素の TCP ソケット。
- * どちらも Android 固有ではない。iPhone なら `NWBrowser` / `NWListener` で同じ2つを
- * 使う。この段があるのは、まさにそのため。
+ * 相手探しは Network Service Discovery（mDNS/Bonjour）、運ぶのは素の TCP ソケット。 どちらも Android 固有ではない。iPhone なら
+ * `NWBrowser` / `NWListener` で同じ2つを 使う。この段があるのは、まさにそのため。
  *
- * Android どうしなら Nearby のほうが良い段（回線が要らず、確立も速い）。こちらの
- * 存在理由は別で、**iPhone への唯一の道**だから。Nearby の iOS SDK は Wi-Fi LAN しか
- * 持たず、iOS は背面のアプリを Bluetooth で Android に見つけさせない。
+ * Android どうしなら Nearby のほうが良い段（回線が要らず、確立も速い）。こちらの 存在理由は別で、**iPhone への唯一の道**だから。Nearby の iOS SDK は
+ * Wi-Fi LAN しか 持たず、iOS は背面のアプリを Bluetooth で Android に見つけさせない。
  *
- * Android どうしでも動くおかげで、いま試せる。iPhone が絡む前に、同じ引き出しの
- * 2台でこの経路を証明し、測り、直せる。
+ * Android どうしでも動くおかげで、いま試せる。iPhone が絡む前に、同じ引き出しの 2台でこの経路を証明し、測り、直せる。
  *
- * 最初に必ずぶつかる失敗: 公共 Wi-Fi の多くと一部の家庭用ルータは**AP 隔離**をしていて、
- * 同じアクセスポイントの端末どうしの通信を止める。探索は何も見つけず、どの説明も
- * このファイルのバグのように聞こえるが、そうではない。ここから見た姿が
- * [DirectFailure.Unsupported] で、検証画面はそれを言葉で出す。
+ * 最初に必ずぶつかる失敗: 公共 Wi-Fi の多くと一部の家庭用ルータは**AP 隔離**をしていて、 同じアクセスポイントの端末どうしの通信を止める。探索は何も見つけず、どの説明も
+ * このファイルのバグのように聞こえるが、そうではない。ここから見た姿が [DirectFailure.Unsupported] で、検証画面はそれを言葉で出す。
  */
 class LanDirectTransport(context: Context) : DirectTransport {
 
-    private val nsd = context.applicationContext
-        .getSystemService(Context.NSD_SERVICE) as NsdManager
+    private val nsd = context.applicationContext.getSystemService(Context.NSD_SERVICE) as NsdManager
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    override val capabilities = TransportCapabilities(
-        tier = DirectTier.Lan,
-        // 共有された回線も回線には違いない。これはモバイルの電波が消えたら
-        // 生き残らない段。
-        worksOffline = false,
-        crossPlatform = true,
-    )
+    override val capabilities =
+        TransportCapabilities(
+            tier = DirectTier.Lan,
+            // 共有された回線も回線には違いない。これはモバイルの電波が消えたら
+            // 生き残らない段。
+            worksOffline = false,
+            crossPlatform = true,
+        )
 
     private val _connectionState = MutableStateFlow<Map<String, DirectConnectionState>>(emptyMap())
     override val connectionState: StateFlow<Map<String, DirectConnectionState>> =
@@ -96,21 +91,36 @@ class LanDirectTransport(context: Context) : DirectTransport {
                 // 閉じることがこのループの止め方。例外そのものが停止の合図。
                 val socket = runCatching { server.accept() }.getOrNull() ?: break
                 val endpointId = socket.remoteSocketAddress.toString()
-                sockets[endpointId] = socket
+                val accepted =
+                    synchronized(sockets) {
+                        if (sockets.size >= 8) false
+                        else {
+                            sockets[endpointId] = socket
+                            true
+                        }
+                    }
+                if (!accepted) {
+                    socket.close()
+                    continue
+                }
+                socket.soTimeout = 15_000
                 setState(endpointId, DirectConnectionState.Connected)
-                readLoop(endpointId, socket)
+                scope.launch { readLoop(endpointId, socket) }
             }
         }
 
-        val registrationListener = object : NsdManager.RegistrationListener {
-            override fun onServiceRegistered(info: NsdServiceInfo) = Unit
-            override fun onRegistrationFailed(info: NsdServiceInfo, errorCode: Int) {
-                close(DirectException(DirectFailure.Unsupported))
-            }
+        val registrationListener =
+            object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(info: NsdServiceInfo) = Unit
 
-            override fun onServiceUnregistered(info: NsdServiceInfo) = Unit
-            override fun onUnregistrationFailed(info: NsdServiceInfo, errorCode: Int) = Unit
-        }
+                override fun onRegistrationFailed(info: NsdServiceInfo, errorCode: Int) {
+                    close(DirectException(DirectFailure.Unsupported))
+                }
+
+                override fun onServiceUnregistered(info: NsdServiceInfo) = Unit
+
+                override fun onUnregistrationFailed(info: NsdServiceInfo, errorCode: Int) = Unit
+            }
         registration = registrationListener
 
         nsd.registerService(
@@ -126,49 +136,52 @@ class LanDirectTransport(context: Context) : DirectTransport {
             registrationListener,
         )
 
-        val discoveryListener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(serviceType: String) = Unit
+        val discoveryListener =
+            object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(serviceType: String) = Unit
 
-            override fun onServiceFound(info: NsdServiceInfo) {
-                if (!info.serviceName.startsWith(SERVICE_PREFIX)) return
-                // 自分の広告が自分に返ってくる。自分を相手として扱うと、検証画面が
-                // 端末を自分自身に接続できてしまう。
-                if (info.serviceName == "$SERVICE_PREFIX$label") return
+                override fun onServiceFound(info: NsdServiceInfo) {
+                    if (!info.serviceName.startsWith(SERVICE_PREFIX)) return
+                    // 自分の広告が自分に返ってくる。自分を相手として扱うと、検証画面が
+                    // 端末を自分自身に接続できてしまう。
+                    if (info.serviceName == "$SERVICE_PREFIX$label") return
 
-                @Suppress("DEPRECATION")
-                nsd.resolveService(
-                    info,
-                    object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
+                    @Suppress("DEPRECATION")
+                    nsd.resolveService(
+                        info,
+                        object : NsdManager.ResolveListener {
+                            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) =
+                                Unit
 
-                        override fun onServiceResolved(info: NsdServiceInfo) {
-                            val endpointId = info.serviceName
-                            resolved[endpointId] = info
-                            setState(endpointId, DirectConnectionState.Discovered)
-                            trySend(
-                                DiscoveredPeer(
-                                    endpointId = endpointId,
-                                    advertisedLabel = info.serviceName.removePrefix(SERVICE_PREFIX),
-                                    tier = DirectTier.Lan,
-                                ),
-                            )
-                        }
-                    },
-                )
+                            override fun onServiceResolved(info: NsdServiceInfo) {
+                                val endpointId = info.serviceName
+                                resolved[endpointId] = info
+                                setState(endpointId, DirectConnectionState.Discovered)
+                                trySend(
+                                    DiscoveredPeer(
+                                        endpointId = endpointId,
+                                        advertisedLabel =
+                                            info.serviceName.removePrefix(SERVICE_PREFIX),
+                                        tier = DirectTier.Lan,
+                                    )
+                                )
+                            }
+                        },
+                    )
+                }
+
+                override fun onServiceLost(info: NsdServiceInfo) {
+                    setState(info.serviceName, DirectConnectionState.Lost)
+                }
+
+                override fun onDiscoveryStopped(serviceType: String) = Unit
+
+                override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                    close(DirectException(DirectFailure.Unsupported))
+                }
+
+                override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
             }
-
-            override fun onServiceLost(info: NsdServiceInfo) {
-                setState(info.serviceName, DirectConnectionState.Lost)
-            }
-
-            override fun onDiscoveryStopped(serviceType: String) = Unit
-
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                close(DirectException(DirectFailure.Unsupported))
-            }
-
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
-        }
         discovery = discoveryListener
 
         nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
@@ -184,21 +197,37 @@ class LanDirectTransport(context: Context) : DirectTransport {
         acceptJob?.cancel()
         bestEffort("close server socket") { serverSocket?.close() }
         serverSocket = null
+        for (socket in sockets.values) bestEffort("close discovery peer") { socket.close() }
+        sockets.clear()
+        resolved.clear()
+        _connectionState.value = emptyMap()
     }
 
     override suspend fun connect(peer: DiscoveredPeer): Result<PeerLink> = runCatching {
-        val info = resolved[peer.endpointId]
-            ?: throw DirectException(DirectFailure.Unknown)
+        val info = resolved[peer.endpointId] ?: throw DirectException(DirectFailure.Unknown)
 
         setState(peer.endpointId, DirectConnectionState.Connecting)
 
-        val socket = withContext(Dispatchers.IO) {
-            Socket().apply {
-                @Suppress("DEPRECATION")
-                connect(InetSocketAddress(info.host, info.port), CONNECT_TIMEOUT_MS)
+        val socket =
+            withContext(Dispatchers.IO) {
+                Socket().apply {
+                    @Suppress("DEPRECATION")
+                    try {
+                        connect(InetSocketAddress(info.host, info.port), CONNECT_TIMEOUT_MS)
+                        soTimeout = 15_000
+                    } catch (failure: Exception) {
+                        close()
+                        throw failure
+                    }
+                }
             }
+        synchronized(sockets) {
+            if (sockets.size >= 8) {
+                socket.close()
+                throw DirectException(DirectFailure.Unknown)
+            }
+            sockets.put(peer.endpointId, socket)?.close()
         }
-        sockets[peer.endpointId] = socket
         setState(peer.endpointId, DirectConnectionState.Connected)
         scope.launch { readLoop(peer.endpointId, socket) }
 
@@ -216,10 +245,13 @@ class LanDirectTransport(context: Context) : DirectTransport {
             withContext(Dispatchers.IO) {
                 // 長さを前に付ける。TCP はストリームであってメッセージの列ではないので、
                 // 枠が無いと立て続けに送った2つが1つになって届く。
-                DataOutputStream(socket.getOutputStream()).run {
-                    writeInt(payload.size)
-                    write(payload)
-                    flush()
+                require(payload.size in 1..MAX_PAYLOAD_BYTES)
+                synchronized(socket) {
+                    DataOutputStream(socket.getOutputStream()).run {
+                        writeInt(payload.size)
+                        write(payload)
+                        flush()
+                    }
                 }
             }
         }
@@ -238,8 +270,7 @@ class LanDirectTransport(context: Context) : DirectTransport {
                     incoming.tryEmit(DirectPayload(endpointId, buffer))
                 }
             }
-            setState(endpointId, DirectConnectionState.Lost)
-            sockets.remove(endpointId)
+            if (sockets.remove(endpointId, socket)) setState(endpointId, DirectConnectionState.Lost)
             bestEffort("close socket") { socket.close() }
         }
     }

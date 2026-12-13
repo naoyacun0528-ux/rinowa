@@ -32,24 +32,25 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import blog.nextlab.echo.R
 import blog.nextlab.echo.auth.AuthViewModel
-import blog.nextlab.echo.ui.common.ScreenHeader
 import blog.nextlab.echo.core.designsystem.RinowaMotion
 import blog.nextlab.echo.core.designsystem.RinowaTheme
 import blog.nextlab.echo.core.designsystem.glassFace
 import blog.nextlab.echo.core.haptics.HapticToken
 import blog.nextlab.echo.core.haptics.LocalRinowaHaptics
+import blog.nextlab.echo.ui.common.ScreenHeader
 import kotlinx.coroutines.launch
 
 /**
  * アドレスを聞いて、再設定のリンクを送る。
  *
- * 独立したページにしてある。独立した作業だから。パスワード欄の下のリンクだと、
- * 打った内容に対して何かするように見えたし、確認もしていないアドレスへメールが
+ * 独立したページにしてある。独立した作業だから。パスワード欄の下のリンクだと、 打った内容に対して何かするように見えたし、確認もしていないアドレスへメールが
  * 送られようとしていることが何も示されなかった。
  */
 @Composable
@@ -60,16 +61,16 @@ fun PasswordResetScreen(viewModel: AuthViewModel, onBack: () -> Unit) {
     val keyboard = LocalSoftwareKeyboardController.current
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding()
-            .imePadding(),
+        modifier =
+            Modifier.fillMaxSize().background(colors.background).statusBarsPadding().imePadding()
     ) {
-        ScreenHeader(title = "パスワードの再設定", onBack = {
-            keyboard?.hide()
-            onBack()
-        })
+        ScreenHeader(
+            title = stringResource(R.string.password_reset_title),
+            onBack = {
+                keyboard?.hide()
+                onBack()
+            },
+        )
 
         AnimatedContent(
             targetState = viewModel.resetSent,
@@ -110,14 +111,12 @@ private fun ResetRequestBody(viewModel: AuthViewModel, onSend: () -> Unit) {
     val canSend = !busy && viewModel.resetEmail.isNotBlank()
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp),
+        modifier =
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)
     ) {
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "登録したメールアドレスを入力してください。\n再設定用のリンクをそのアドレスに送ります。",
+            text = stringResource(R.string.password_reset_instructions),
             style = type.listPreview,
             color = colors.textSecondary,
         )
@@ -127,12 +126,13 @@ private fun ResetRequestBody(viewModel: AuthViewModel, onSend: () -> Unit) {
         RinowaField(
             value = viewModel.resetEmail,
             onValueChange = viewModel::updateResetEmail,
-            placeholder = "メールアドレス",
+            placeholder = stringResource(R.string.email_label),
             enabled = !busy,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Email,
-                imeAction = ImeAction.Done,
-            ),
+            keyboardOptions =
+                KeyboardOptions(
+                    keyboardType = KeyboardType.Email,
+                    imeAction = ImeAction.Done,
+                ),
             keyboardActions = KeyboardActions(onDone = { if (canSend) onSend() }),
         )
 
@@ -158,16 +158,14 @@ private fun ResetSentBody(email: String, onBack: () -> Unit) {
     val type = RinowaTheme.type
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(40.dp))
         SentMark()
         Spacer(Modifier.height(22.dp))
         Text(
-            text = "メールを送りました",
+            text = stringResource(R.string.password_reset_sent),
             style = type.screenTitle,
             color = colors.textPrimary,
         )
@@ -176,8 +174,7 @@ private fun ResetSentBody(email: String, onBack: () -> Unit) {
             // アカウントがあってもなくても本当になる書き方にしてある。
             // 「そのアドレスは登録されていません」と出すと、このフォームが
             // 誰が Rinowa を使っているか調べる道具になる。
-            text = "$email 宛に、そのアドレスで登録されていれば再設定用のリンクが届きます。" +
-                "\n届かない場合は迷惑メールもご確認ください。",
+            text = "$email 宛に、そのアドレスで登録されていれば再設定用のリンクが届きます。" + "\n届かない場合は迷惑メールもご確認ください。",
             style = type.listPreview,
             color = colors.textSecondary,
             textAlign = TextAlign.Center,
@@ -198,24 +195,24 @@ private fun ResetSentBody(email: String, onBack: () -> Unit) {
 private fun SentMark() {
     val colors = RinowaTheme.colors
     Box(
-        modifier = Modifier
-            .size(72.dp)
-            .glassFace(shape = CircleShape, elevation = 4.dp),
+        modifier = Modifier.size(72.dp).glassFace(shape = CircleShape, elevation = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(32.dp)) {
-            val stroke = Stroke(
-                width = 2.4.dp.toPx(),
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            )
+            val stroke =
+                Stroke(
+                    width = 2.4.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                )
             val w = size.width
             val h = size.height
-            val check = Path().apply {
-                moveTo(w * 0.18f, h * 0.52f)
-                lineTo(w * 0.42f, h * 0.74f)
-                lineTo(w * 0.82f, h * 0.26f)
-            }
+            val check =
+                Path().apply {
+                    moveTo(w * 0.18f, h * 0.52f)
+                    lineTo(w * 0.42f, h * 0.74f)
+                    lineTo(w * 0.82f, h * 0.26f)
+                }
             drawPath(check, colors.success, style = stroke)
         }
     }

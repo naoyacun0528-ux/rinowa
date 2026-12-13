@@ -1,4 +1,4 @@
-﻿package blog.nextlab.echo.core.designsystem
+package blog.nextlab.echo.core.designsystem
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -29,29 +29,21 @@ import androidx.compose.ui.unit.dp
 /**
  * 指の下でふくらんで光る、浮いた面。
  *
- * **これはガラスではない。** ガラスは半透明で、裏にあるものが柔らかく見える。これには
- * それが無い。影で紙から浮かせた不透明な板で、上の縁が光り、触れたところが明るくなる。
+ * **これはガラスではない。** ガラスは半透明で、裏にあるものが柔らかく見える。これには それが無い。影で紙から浮かせた不透明な板で、上の縁が光り、触れたところが明るくなる。
  * 名前は目標として残してあるが、ぼかしが無いことに戸惑わないよう先に書いておく。
  *
- * 0.3.2 でむしろガラスから遠ざかった。半透明をやめる必要があったため（半透明の面だと、
- * 影のシルエットの多角形が透けて八角形に見えた）。影と透明は重ねられない。
+ * 0.3.2 でむしろガラスから遠ざかった。半透明をやめる必要があったため（半透明の面だと、 影のシルエットの多角形が透けて八角形に見えた）。影と透明は重ねられない。
  *
- * 本物のすりガラスには、板ごとに裏を写してぼかす必要がある。Android では API 31 の
- * `RenderEffect` を使い、板ごとに背景を描き直すかウィンドウ全体をぼかすことになる。
- * どちらも面ごとに実測できる GPU 時間を食うので、リストに近づける前にスクロールの
- * 予算と突き合わせる必要がある。それは後の段階の話で、このファイルの調整ではない。
+ * 本物のすりガラスには、板ごとに裏を写してぼかす必要がある。Android では API 31 の `RenderEffect` を使い、板ごとに背景を描き直すかウィンドウ全体をぼかすことになる。
+ * どちらも面ごとに実測できる GPU 時間を食うので、リストに近づける前にスクロールの 予算と突き合わせる必要がある。それは後の段階の話で、このファイルの調整ではない。
  *
- * 屈折はわざと入れていない。ガラスらしさを一番売るのは屈折だが、API 33 と AGSL の
- * シェーダが要り、そして決定的なことに、板の裏に曲げる価値のあるものが要る。
- * このアプリの背景はほぼ均一な温かい紙色なので、屈折させてもクリーム色の上に
- * クリーム色が出るだけ。高くついて何も見えない。
+ * 屈折はわざと入れていない。ガラスらしさを一番売るのは屈折だが、API 33 と AGSL の シェーダが要り、そして決定的なことに、板の裏に曲げる価値のあるものが要る。
+ * このアプリの背景はほぼ均一な温かい紙色なので、屈折させてもクリーム色の上に クリーム色が出るだけ。高くついて何も見えない。
  *
- * 明るい背景でガラスに見えるのはもっと単純で安いもの。上の縁が光を拾い、面が
- * 完全には平らでなく、柔らかい影で紙から浮き、そして一番効くのが、触れたことに
+ * 明るい背景でガラスに見えるのはもっと単純で安いもの。上の縁が光を拾い、面が 完全には平らでなく、柔らかい影で紙から浮き、そして一番効くのが、触れたことに
  * 応えること。押すとふくらみ、**指のある場所が**光る（全体ではなく）。
  *
- * シェーダを使わないので minSdk 24 から同じように動き、GPU 時間はミリ秒未満。
- * 屈折の処理なら数ミリ秒かかる。
+ * シェーダを使わないので minSdk 24 から同じように動き、GPU 時間はミリ秒未満。 屈折の処理なら数ミリ秒かかる。
  */
 enum class GlassTone {
     /** 大きい面。会話のカードやパネル。 */
@@ -64,9 +56,7 @@ enum class GlassTone {
 /**
  * 押したときの反応が無い、見た目だけのガラス。
  *
- * ガラスではあるが触れてふくらむべきでない面のため（入力欄は焦点が当たるだけで
- * 応えない、他の操作の裏にあるパネルには自分の押下が無い）。[GlassSurface] は
- * これに反応を足したもの。
+ * ガラスではあるが触れてふくらむべきでない面のため（入力欄は焦点が当たるだけで 応えない、他の操作の裏にあるパネルには自分の押下が無い）。[GlassSurface] は これに反応を足したもの。
  */
 @Composable
 fun Modifier.glassFace(
@@ -74,8 +64,7 @@ fun Modifier.glassFace(
     elevation: Dp = 3.dp,
 ): Modifier {
     val colors = RinowaTheme.colors
-    return this
-        .shadow(
+    return this.shadow(
             elevation = elevation,
             shape = shape,
             clip = false,
@@ -109,76 +98,83 @@ fun GlassSurface(
 
     // 縮むのではなくふくらむ。縮む操作は押しのけられたように読め、
     // ふくらむ操作は応えたように読める。
-    val swell by animateFloatAsState(
-        targetValue = if (pressed) tone.pressedScale else 1f,
-        animationSpec = RinowaMotion.popSpring(),
-        label = "glassSwell",
-    )
-    val glow by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = RinowaMotion.commitSpring(),
-        label = "glassGlow",
-    )
+    val swell by
+        animateFloatAsState(
+            targetValue = if (pressed) tone.pressedScale else 1f,
+            animationSpec = RinowaMotion.popSpring(),
+            label = "glassSwell",
+        )
+    val glow by
+        animateFloatAsState(
+            targetValue = if (pressed) 1f else 0f,
+            animationSpec = RinowaMotion.commitSpring(),
+            label = "glassGlow",
+        )
 
     Box(
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = swell
-                scaleY = swell
-            }
-            .glassFace(shape, tone.elevation)
-            // 縁のあと。面と一緒に縁も光るように。
-            .drawBehind {
-                if (glow <= 0f || pressPoint == Offset.Unspecified) return@drawBehind
-                // 指のある場所を光らせる。全体を明るくすると状態の切り替えに見え、
-                // 局所的に光ると材質が接触に反応したように見える。
-                val reach = size.maxDimension * (0.45f + 0.35f * glow)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            colors.glassGlow.copy(alpha = 0.34f * glow),
-                            colors.glassGlow.copy(alpha = 0.10f * glow),
-                            Color.Transparent,
-                        ),
-                        center = pressPoint,
+        modifier =
+            modifier
+                .graphicsLayer {
+                    scaleX = swell
+                    scaleY = swell
+                }
+                .glassFace(shape, tone.elevation)
+                // 縁のあと。面と一緒に縁も光るように。
+                .drawBehind {
+                    if (glow <= 0f || pressPoint == Offset.Unspecified) return@drawBehind
+                    // 指のある場所を光らせる。全体を明るくすると状態の切り替えに見え、
+                    // 局所的に光ると材質が接触に反応したように見える。
+                    val reach = size.maxDimension * (0.45f + 0.35f * glow)
+                    drawCircle(
+                        brush =
+                            Brush.radialGradient(
+                                colors =
+                                    listOf(
+                                        colors.glassGlow.copy(alpha = 0.34f * glow),
+                                        colors.glassGlow.copy(alpha = 0.10f * glow),
+                                        Color.Transparent,
+                                    ),
+                                center = pressPoint,
+                                radius = reach,
+                            ),
                         radius = reach,
-                    ),
-                    radius = reach,
-                    center = pressPoint,
-                )
-            }
-            .then(
-                if (enabled && (onClick != null || onLongClick != null)) {
-                    Modifier.pointerInput(onClick, onLongClick) {
-                        detectTapGestures(
-                            onPress = { offset ->
-                                pressPoint = offset
-                                pressed = true
-                                tryAwaitRelease()
-                                pressed = false
-                            },
-                            onTap = { onClick?.invoke() },
-                            onLongPress = { onLongClick?.invoke() },
-                        )
+                        center = pressPoint,
+                    )
+                }
+                .then(
+                    if (enabled && (onClick != null || onLongClick != null)) {
+                        Modifier.pointerInput(onClick, onLongClick) {
+                            detectTapGestures(
+                                onPress = { offset ->
+                                    pressPoint = offset
+                                    pressed = true
+                                    tryAwaitRelease()
+                                    pressed = false
+                                },
+                                onTap = { onClick?.invoke() },
+                                onLongPress = { onLongClick?.invoke() },
+                            )
+                        }
+                    } else {
+                        Modifier
                     }
-                } else {
-                    Modifier
-                },
-            ),
+                ),
         contentAlignment = contentAlignment,
         content = content,
     )
 }
 
 private val GlassTone.pressedScale: Float
-    get() = when (this) {
-        // カードは大きいので、割合が小さくても実際の移動量は大きい。
-        GlassTone.Panel -> 1.018f
-        GlassTone.Control -> 1.075f
-    }
+    get() =
+        when (this) {
+            // カードは大きいので、割合が小さくても実際の移動量は大きい。
+            GlassTone.Panel -> 1.018f
+            GlassTone.Control -> 1.075f
+        }
 
 private val GlassTone.elevation: Dp
-    get() = when (this) {
-        GlassTone.Panel -> 5.dp
-        GlassTone.Control -> 3.dp
-    }
+    get() =
+        when (this) {
+            GlassTone.Panel -> 2.dp
+            GlassTone.Control -> 3.dp
+        }

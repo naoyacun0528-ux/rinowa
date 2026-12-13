@@ -3,6 +3,7 @@ package blog.nextlab.echo.ui.auth
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,27 +32,28 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import blog.nextlab.echo.R
 import blog.nextlab.echo.auth.AuthProvider
 import blog.nextlab.echo.auth.RinowaUser
-import blog.nextlab.echo.ui.common.ScreenHeader
 import blog.nextlab.echo.core.designsystem.RinowaConfirmDialog
 import blog.nextlab.echo.core.designsystem.RinowaDimens
 import blog.nextlab.echo.core.designsystem.RinowaTheme
 import blog.nextlab.echo.core.designsystem.glassFace
-import androidx.compose.foundation.layout.Arrangement
 import blog.nextlab.echo.core.haptics.HapticIntensity
 import blog.nextlab.echo.core.haptics.HapticToken
 import blog.nextlab.echo.core.haptics.LocalRinowaHaptics
 import blog.nextlab.echo.data.UserRepository
 import blog.nextlab.echo.ui.common.Avatar
+import blog.nextlab.echo.ui.common.ScreenHeader
+import kotlinx.coroutines.launch
 
 /**
  * いま誰としてサインインしているかと、そこから出る方法。
  *
- * わざと薄い。設定画面ではなく、サインアウトに手が届くようにするためのもの。
- * 実際に必要だし、サインインの流れを2回試す唯一の方法でもある。
+ * わざと薄い。設定画面ではなく、サインアウトに手が届くようにするためのもの。 実際に必要だし、サインインの流れを2回試す唯一の方法でもある。
  */
 @Composable
 fun AccountScreen(
@@ -63,29 +65,34 @@ fun AccountScreen(
     onOpenProfile: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenBackup: () -> Unit,
+    onOpenDevices: () -> Unit,
+    onOpenUpdate: () -> Unit,
     onOpenDirectLab: () -> Unit,
     /** いまの触覚の強さ。実験室と同じ値を見る。 */
     hapticIntensity: HapticIntensity,
     /**
      * 強さを変えたときの保存。
      *
-     * ここに出すのは、**弱いモーターの端末では既定が届かない**から。強さを測る
-     * 手立てが Android に無いので、持ち主に決めてもらうしかない。
+     * ここに出すのは、**弱いモーターの端末では既定が届かない**から。強さを測る 手立てが Android に無いので、持ち主に決めてもらうしかない。
      * docs/HAPTIC_STRENGTH.md。
      */
     onHapticIntensity: (HapticIntensity) -> Unit,
     onBack: () -> Unit,
+    authViewModel: blog.nextlab.echo.auth.AuthViewModel? = null,
 ) {
     val colors = RinowaTheme.colors
     val type = RinowaTheme.type
     val haptics = LocalRinowaHaptics.current
     var confirmingSignOut by remember { mutableStateOf(false) }
+    val host = androidx.activity.compose.LocalActivity.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val application = androidx.compose.ui.platform.LocalContext.current.applicationContext
 
     if (confirmingSignOut) {
         RinowaConfirmDialog(
-            title = "ログアウトしますか",
-            message = "この端末から出るだけで、アカウントは残ります。同じアカウントでいつでも戻れます。",
-            confirmLabel = "ログアウト",
+            title = stringResource(R.string.sign_out_confirm_title),
+            message = stringResource(R.string.sign_out_confirm_body),
+            confirmLabel = stringResource(R.string.sign_out),
             onDismiss = {
                 haptics.perform(HapticToken.Selection)
                 confirmingSignOut = false
@@ -100,32 +107,23 @@ fun AccountScreen(
         )
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding(),
-    ) {
-        ScreenHeader(title = "アカウント", onBack = onBack)
+    Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
+        ScreenHeader(title = stringResource(R.string.account_title), onBack = onBack)
 
         // 画面の低い端末や、文字を大きくした端末では、下2つのボタンが画面の外に出て
         // 押せなくなっていた。ヘッダーは兄弟の画面と同じで動かさず、その下だけを流す。
         // fillMaxSize で高さが決まってから verticalScroll に渡しているので、下の weight は
         // 画面が余っているときだけ伸び、あふれたら 0 になってそのまま下へ続く。
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-        ) {
+        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Spacer(Modifier.height(12.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = RinowaDimens.glassCardMargin)
-                    .glassFace(shape = RoundedCornerShape(RinowaDimens.glassCorner))
-                    .padding(RinowaDimens.listItemPadding),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .padding(horizontal = RinowaDimens.glassCardMargin)
+                        .glassFace(shape = RoundedCornerShape(RinowaDimens.glassCorner))
+                        .padding(RinowaDimens.listItemPadding),
             ) {
                 Avatar(
                     title = user.displayName ?: user.email ?: "?",
@@ -150,12 +148,15 @@ fun AccountScreen(
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = user.providers.joinToString(" ・ ") { provider ->
-                            when (provider) {
-                                AuthProvider.Google -> "Google"
-                                AuthProvider.Password -> "メールアドレス"
-                            }
-                        },
+                        text =
+                            user.providers.joinToString(" ・ ") { provider ->
+                                when (provider) {
+                                    AuthProvider.Google -> "Google"
+                                    AuthProvider.Password -> "メールアドレス"
+                                    AuthProvider.Apple -> "Apple"
+                                    AuthProvider.Line -> "LINE"
+                                }
+                            },
                         style = type.labelSmall,
                         color = colors.textTertiary,
                     )
@@ -166,14 +167,18 @@ fun AccountScreen(
                 Spacer(Modifier.height(10.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = RinowaDimens.glassCardMargin)
-                        .glassFace(shape = RoundedCornerShape(RinowaDimens.glassCorner))
-                        .padding(RinowaDimens.listItemPadding),
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .padding(horizontal = RinowaDimens.glassCardMargin)
+                            .glassFace(shape = RoundedCornerShape(RinowaDimens.glassCorner))
+                            .padding(RinowaDimens.listItemPadding),
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(text = "招待コード", style = type.labelSmall, color = colors.textTertiary)
+                        Text(
+                            text = stringResource(R.string.invite_code),
+                            style = type.labelSmall,
+                            color = colors.textTertiary,
+                        )
                         Spacer(Modifier.height(3.dp))
                         Text(
                             text = UserRepository.format(inviteCode),
@@ -185,6 +190,32 @@ fun AccountScreen(
             }
 
             Spacer(Modifier.height(14.dp))
+            if (authViewModel != null && host != null) {
+                val options = authViewModel.loginOptions
+                listOf(AuthProvider.Google, AuthProvider.Apple, AuthProvider.Line).forEach {
+                    provider ->
+                    val offered =
+                        provider == AuthProvider.Google ||
+                            (provider == AuthProvider.Apple && options.apple) ||
+                            (provider == AuthProvider.Line && options.line)
+                    if (offered && provider !in user.providers)
+                        LinkRow(
+                            when (provider) {
+                                AuthProvider.Google -> "Googleでのログインを追加"
+                                AuthProvider.Apple -> "Appleでのログインを追加"
+                                else -> "LINEでのログインを追加"
+                            }
+                        ) {
+                            if (!authViewModel.form.busy)
+                                scope.launch { authViewModel.addLogin(host, provider) }
+                        }
+                }
+                NoticeBanner(
+                    text = authViewModel.notice?.text(),
+                    isError = authViewModel.notice?.isError() == true,
+                )
+            }
+            AppearanceSettings()
             LinkRow("プロフィールを編集") {
                 haptics.perform(HapticToken.Navigation)
                 onOpenProfile()
@@ -201,24 +232,35 @@ fun AccountScreen(
                 haptics.perform(HapticToken.Navigation)
                 onOpenBackup()
             }
+            LinkRow(stringResource(R.string.devices_title)) {
+                haptics.perform(HapticToken.Navigation)
+                onOpenDevices()
+            }
+            if (blog.nextlab.echo.BuildConfig.IN_APP_UPDATE)
+                LinkRow(stringResource(R.string.update_title)) {
+                    haptics.perform(HapticToken.Navigation)
+                    onOpenUpdate()
+                }
             // Direct-1 の開発用。Rinowa Direct が自分で経路を選ぶようになり、誰も押さなく
             // なった時点でここから外す。
-            LinkRow("Rinowa Direct（検証中）") {
-                haptics.perform(HapticToken.Navigation)
-                onOpenDirectLab()
-            }
+            if (blog.nextlab.echo.BuildConfig.DEBUG)
+                LinkRow("Rinowa Direct（検証中）") {
+                    haptics.perform(HapticToken.Navigation)
+                    onOpenDirectLab()
+                }
 
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "振動の強さ",
+                text = stringResource(R.string.haptic_strength_title),
                 style = type.labelSmall,
                 color = colors.textTertiary,
-                modifier = Modifier.padding(
-                    start = RinowaDimens.screenPadding,
-                    end = RinowaDimens.screenPadding,
-                    top = 8.dp,
-                    bottom = 6.dp,
-                ),
+                modifier =
+                    Modifier.padding(
+                        start = RinowaDimens.screenPadding,
+                        end = RinowaDimens.screenPadding,
+                        top = 8.dp,
+                        bottom = 6.dp,
+                    ),
             )
             IntensityRow(
                 selected = hapticIntensity,
@@ -236,11 +278,7 @@ fun AccountScreen(
             Spacer(Modifier.height(16.dp))
             Spacer(Modifier.weight(1f))
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-            ) {
+            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
                 QuietButton(
                     enabled = true,
                     onClick = {
@@ -248,18 +286,16 @@ fun AccountScreen(
                         confirmingSignOut = true
                     },
                     modifier = Modifier.align(Alignment.Center),
-                ) { color -> QuietButtonLabel("ログアウト", color) }
+                ) { color ->
+                    QuietButtonLabel("ログアウト", color)
+                }
             }
 
             Spacer(Modifier.height(4.dp))
 
             // サインアウトから離して、危険の色で、直接実行せずページへ進ませる。
             // どれも、2つが混同されないようにするためにある。
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-            ) {
+            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
                 QuietButton(
                     enabled = true,
                     onClick = {
@@ -267,7 +303,9 @@ fun AccountScreen(
                         onDeleteAccount()
                     },
                     modifier = Modifier.align(Alignment.Center),
-                ) { _ -> QuietButtonLabel("アカウントを削除", colors.danger) }
+                ) { _ ->
+                    QuietButtonLabel("アカウントを削除", colors.danger)
+                }
             }
 
             Spacer(Modifier.height(20.dp))
@@ -282,21 +320,28 @@ private fun LinkRow(label: String, onClick: () -> Unit) {
     val type = RinowaTheme.type
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = RinowaDimens.screenPadding, vertical = 15.dp),
+        modifier =
+            Modifier.fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = RinowaDimens.screenPadding, vertical = 15.dp),
     ) {
-        Text(text = label, style = type.label, color = colors.textPrimary, modifier = Modifier.weight(1f))
+        Text(
+            text = label,
+            style = type.label,
+            color = colors.textPrimary,
+            modifier = Modifier.weight(1f),
+        )
         Canvas(Modifier.size(16.dp)) {
-            val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val stroke =
+                Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             val w = size.width
             val h = size.height
-            val path = Path().apply {
-                moveTo(w * 0.38f, h * 0.20f)
-                lineTo(w * 0.68f, h * 0.5f)
-                lineTo(w * 0.38f, h * 0.80f)
-            }
+            val path =
+                Path().apply {
+                    moveTo(w * 0.38f, h * 0.20f)
+                    lineTo(w * 0.68f, h * 0.5f)
+                    lineTo(w * 0.38f, h * 0.80f)
+                }
             drawPath(path, colors.textTertiary, style = stroke)
         }
     }
@@ -305,29 +350,26 @@ private fun LinkRow(label: String, onClick: () -> Unit) {
 /**
  * 強さの4段。
  *
- * 実験室と同じ選択肢を、普通の画面にも出す。**設定そのものは前からあったのに、
- * 触れる場所が実験室だけだった**ので、誰も届かなかった。
+ * 実験室と同じ選択肢を、普通の画面にも出す。**設定そのものは前からあったのに、 触れる場所が実験室だけだった**ので、誰も届かなかった。
  */
 @Composable
 private fun IntensityRow(selected: HapticIntensity, onSelect: (HapticIntensity) -> Unit) {
     val colors = RinowaTheme.colors
     val type = RinowaTheme.type
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = RinowaDimens.screenPadding),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = RinowaDimens.screenPadding),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         HapticIntensity.entries.forEach { intensity ->
             val active = intensity == selected
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (active) colors.accent else colors.surfaceRaised)
-                    .clickable { onSelect(intensity) }
-                    .padding(vertical = 11.dp),
+                modifier =
+                    Modifier.weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (active) colors.accent else colors.surfaceRaised)
+                        .clickable { onSelect(intensity) }
+                        .padding(vertical = 11.dp),
             ) {
                 Text(
                     text = intensityLabel(intensity),
@@ -339,9 +381,10 @@ private fun IntensityRow(selected: HapticIntensity, onSelect: (HapticIntensity) 
     }
 }
 
-private fun intensityLabel(intensity: HapticIntensity): String = when (intensity) {
-    HapticIntensity.Off -> "なし"
-    HapticIntensity.Subtle -> "弱"
-    HapticIntensity.Normal -> "標準"
-    HapticIntensity.Strong -> "強"
-}
+private fun intensityLabel(intensity: HapticIntensity): String =
+    when (intensity) {
+        HapticIntensity.Off -> "なし"
+        HapticIntensity.Subtle -> "弱"
+        HapticIntensity.Normal -> "標準"
+        HapticIntensity.Strong -> "強"
+    }

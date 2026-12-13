@@ -40,40 +40,41 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import blog.nextlab.echo.R
 import blog.nextlab.echo.core.analytics.FeedbackCategory
-import blog.nextlab.echo.ui.common.ScreenHeader
+import blog.nextlab.echo.core.designsystem.GlassSurface
 import blog.nextlab.echo.core.designsystem.RinowaDimens
 import blog.nextlab.echo.core.designsystem.RinowaTheme
-import blog.nextlab.echo.core.designsystem.GlassSurface
 import blog.nextlab.echo.core.designsystem.glassFace
 import blog.nextlab.echo.core.haptics.HapticToken
 import blog.nextlab.echo.core.haptics.LocalRinowaHaptics
 import blog.nextlab.echo.data.FeedbackItem
-import blog.nextlab.echo.ui.auth.RinowaField
 import blog.nextlab.echo.ui.auth.NoticeBanner
 import blog.nextlab.echo.ui.auth.PrimaryButton
 import blog.nextlab.echo.ui.auth.PrimaryButtonLabel
 import blog.nextlab.echo.ui.auth.QuietButton
 import blog.nextlab.echo.ui.auth.QuietButtonLabel
+import blog.nextlab.echo.ui.auth.RinowaField
+import blog.nextlab.echo.ui.common.ScreenHeader
 
-private val categories = listOf(
-    FeedbackCategory.Bug to "不具合",
-    FeedbackCategory.Feature to "ほしい機能",
-    FeedbackCategory.Ui to "画面・操作",
-    FeedbackCategory.Haptic to "触覚",
-    FeedbackCategory.Other to "その他",
-)
+private val categories =
+    listOf(
+        FeedbackCategory.Bug to "不具合",
+        FeedbackCategory.Feature to "ほしい機能",
+        FeedbackCategory.Ui to "画面・操作",
+        FeedbackCategory.Haptic to "触覚",
+        FeedbackCategory.Other to "その他",
+    )
 
 /**
  * フィードバックと、他の人が求めていること。
  *
- * 一覧はサインインしている全員から見える。意図的にそうしている。「利用者の声を
- * 開発の中心に置く」はこの企画の原則の1つで、私書箱に消えていくフィードバックは、
- * 誰にも信じる理由を与えない。他の人の要望が見え、そこに1票足せることが、
- * これをフォームではなく会話にする。
+ * 一覧はサインインしている全員から見える。意図的にそうしている。「利用者の声を 開発の中心に置く」はこの企画の原則の1つで、私書箱に消えていくフィードバックは、
+ * 誰にも信じる理由を与えない。他の人の要望が見え、そこに1票足せることが、 これをフォームではなく会話にする。
  */
 @Composable
 fun FeedbackScreen(viewModel: FeedbackViewModel, onBack: () -> Unit) {
@@ -88,14 +89,11 @@ fun FeedbackScreen(viewModel: FeedbackViewModel, onBack: () -> Unit) {
     var category by remember { mutableStateOf(FeedbackCategory.Feature) }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding()
-            .imePadding(),
+        modifier =
+            Modifier.fillMaxSize().background(colors.background).statusBarsPadding().imePadding()
     ) {
         ScreenHeader(
-            title = "フィードバック",
+            title = stringResource(R.string.feedback_title),
             onBack = {
                 keyboard?.hide()
                 onBack()
@@ -134,20 +132,24 @@ fun FeedbackScreen(viewModel: FeedbackViewModel, onBack: () -> Unit) {
                 RinowaField(
                     value = title,
                     onValueChange = { title = it.take(120) },
-                    placeholder = "ひとことで言うと",
+                    placeholder = stringResource(R.string.feedback_summary_label),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     keyboardActions = KeyboardActions(),
                 )
                 Spacer(Modifier.height(8.dp))
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 110.dp)
-                        .glassFace(shape = RoundedCornerShape(16.dp), elevation = 2.dp)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .heightIn(min = 110.dp)
+                            .glassFace(shape = RoundedCornerShape(16.dp), elevation = 2.dp)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     if (body.isEmpty()) {
-                        Text("くわしく（任意）", style = type.composer, color = colors.textTertiary)
+                        Text(
+                            stringResource(R.string.feedback_details_label),
+                            style = type.composer,
+                            color = colors.textTertiary,
+                        )
                     }
                     BasicTextField(
                         value = body,
@@ -188,7 +190,7 @@ fun FeedbackScreen(viewModel: FeedbackViewModel, onBack: () -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     // 誰も開かない規約ではなく、ここに書く。
-                    text = "ここに書いた内容は開発者が読みます。メッセージの本文とは別の扱いです。",
+                    text = stringResource(R.string.feedback_read_by_developer),
                     style = type.labelSmall,
                     color = colors.textTertiary,
                 )
@@ -197,9 +199,7 @@ fun FeedbackScreen(viewModel: FeedbackViewModel, onBack: () -> Unit) {
         }
 
         LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
         ) {
             items(viewModel.items, key = { it.id }) { item ->
@@ -227,12 +227,12 @@ private fun FeedbackRow(item: FeedbackItem, onVote: () -> Unit, onWithdraw: () -
     val type = RinowaTheme.type
 
     GlassSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                horizontal = RinowaDimens.glassCardMargin,
-                vertical = RinowaDimens.glassCardGap / 2,
-            ),
+        modifier =
+            Modifier.fillMaxWidth()
+                .padding(
+                    horizontal = RinowaDimens.glassCardMargin,
+                    vertical = RinowaDimens.glassCardGap / 2,
+                ),
         onClick = onVote,
         onLongClick = if (item.mine) onWithdraw else null,
     ) {
@@ -262,7 +262,7 @@ private fun FeedbackRow(item: FeedbackItem, onVote: () -> Unit, onWithdraw: () -
                 if (item.mine) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "あなたの投稿 ・ 長押しで取り下げ",
+                        text = stringResource(R.string.feedback_my_posts),
                         style = type.labelSmall,
                         color = colors.textTertiary,
                     )
@@ -278,21 +278,22 @@ private fun VoteBadge(count: Int, voted: Boolean) {
     val type = RinowaTheme.type
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .width(44.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (voted) colors.accentSoft else colors.surfaceSunken)
-            .padding(vertical = 8.dp),
+        modifier =
+            Modifier.width(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (voted) colors.accentSoft else colors.surfaceSunken)
+                .padding(vertical = 8.dp),
     ) {
         Canvas(Modifier.size(14.dp)) {
             val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             val w = size.width
             val h = size.height
-            val path = Path().apply {
-                moveTo(w * 0.15f, h * 0.65f)
-                lineTo(w * 0.5f, h * 0.25f)
-                lineTo(w * 0.85f, h * 0.65f)
-            }
+            val path =
+                Path().apply {
+                    moveTo(w * 0.15f, h * 0.65f)
+                    lineTo(w * 0.5f, h * 0.25f)
+                    lineTo(w * 0.85f, h * 0.65f)
+                }
             drawPath(path, if (voted) colors.accent else colors.textSecondary, style = stroke)
         }
         Spacer(Modifier.height(3.dp))
@@ -314,11 +315,12 @@ private fun CategoryChip(
     val colors = RinowaTheme.colors
     val type = RinowaTheme.type
     Box(
-        modifier = modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) colors.accentSoft else colors.surfaceSunken)
-            .clickable(onClick = onClick),
+        modifier =
+            modifier
+                .height(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (selected) colors.accentSoft else colors.surfaceSunken)
+                .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(

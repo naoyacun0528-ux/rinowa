@@ -26,11 +26,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import blog.nextlab.echo.R
 import blog.nextlab.echo.auth.AuthState
 import blog.nextlab.echo.auth.AuthViewModel
 import blog.nextlab.echo.auth.RinowaUser
@@ -42,12 +44,12 @@ import blog.nextlab.echo.core.designsystem.RinowaTheme
 import blog.nextlab.echo.core.haptics.HapticIntensity
 import blog.nextlab.echo.core.haptics.LocalRinowaHaptics
 import blog.nextlab.echo.core.haptics.RinowaHaptics
-import blog.nextlab.echo.data.LocalStickerStore
-import blog.nextlab.echo.data.RinowaServices
 import blog.nextlab.echo.core.model.Conversation
 import blog.nextlab.echo.core.model.ConversationId
 import blog.nextlab.echo.core.model.MessageText
 import blog.nextlab.echo.core.model.UserId
+import blog.nextlab.echo.data.LocalStickerStore
+import blog.nextlab.echo.data.RinowaServices
 import blog.nextlab.echo.ui.auth.AccountScreen
 import blog.nextlab.echo.ui.auth.DeleteAccountScreen
 import blog.nextlab.echo.ui.auth.SignInScreen
@@ -66,8 +68,8 @@ import blog.nextlab.echo.ui.feedback.FeedbackViewModel
 import blog.nextlab.echo.ui.lab.HapticLabScreen
 import blog.nextlab.echo.ui.privacy.PrivacyScreen
 import blog.nextlab.echo.ui.profile.ProfileScreen
-import blog.nextlab.echo.ui.security.SafetyScreen
 import blog.nextlab.echo.ui.profile.ProfileViewModel
+import blog.nextlab.echo.ui.security.SafetyScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -80,15 +82,21 @@ fun RinowaApp(
     /**
      * このコンポジションより長く生きるスコープ。通話はこの中で動く。
      *
-     * 通話がコンポジションのスコープを使ってはいけない理由は RinowaApplication.appScope。
-     * Activity が作り直されると、相手に終了を伝えるコルーチンごと消える。
+     * 通話がコンポジションのスコープを使ってはいけない理由は RinowaApplication.appScope。 Activity
+     * が作り直されると、相手に終了を伝えるコルーチンごと消える。
      */
     appScope: kotlinx.coroutines.CoroutineScope,
     /** 通知がタップされたときに入る。[onConversationOpened] で消す。 */
     openConversationId: String? = null,
     onConversationOpened: () -> Unit = {},
 ) {
-    RinowaTheme {
+    val (appearance, _) = blog.nextlab.echo.ui.auth.rememberAppearance()
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    RinowaTheme(
+        darkTheme =
+            appearance == blog.nextlab.echo.ui.auth.Appearance.Dark ||
+                appearance == blog.nextlab.echo.ui.auth.Appearance.System && systemDark
+    ) {
         // コントローラは全画面より上でここに持つ。会話を離れても通話が続く必要があるため。
         // スコープを Application から取るのも同じ理由の一段強い版で、コンポジションの
         // スコープは Activity の作り直しで死ぬ。
@@ -105,73 +113,84 @@ fun RinowaApp(
         // 誰にも部屋の鍵を配らない。エラーはどこにも出ず、メッセージだけが開かない。
         val application = LocalContext.current.applicationContext
         LaunchedEffect(callerId) {
-            val uid = callerId ?: return@LaunchedEffect
-            (application as? blog.nextlab.echo.RinowaApplication)
-                ?.cryptoEngine(UserId(uid))
-        }
-        val callController = remember(services?.calls, callerId) {
-            val signaling = services?.calls
-            if (signaling != null && callerId != null) {
-                CallController(
-                    context = callContext,
-                    signaling = signaling,
-                    scope = callScope,
-                    me = UserId(callerId),
-                    push = services.push?.let { sender ->
-                        { conversationId, callId, kind ->
-                            sender.notify(
-                                conversationId = conversationId,
-                                senderName = signedIn.user.displayName.orEmpty(),
-                                body = MessageText(
-                                    if (kind == CallKind.Video) {
-                                        "ビデオ通話"
-                                    } else {
-                                        "音声通話"
-                                    },
-                                ),
-                                type = "call",
-                                callId = callId.value,
-                            )
-                        }
-                    },
-                    // SDP と ICE 候補を、会話の鍵（メッセージ用に両端がすでに持っている
-                    // もの）で封をする。これより前は何が読めたかは CallController.seal。
-                    seal = { conversationId, members, value ->
-                        (application as? blog.nextlab.echo.RinowaApplication)
-                            ?.cryptoEngine(UserId(callerId))
-                            ?.encrypt(conversationId, members, value)
-                    },
-                    open = { conversationId, sender, ciphertext ->
-                        val engine = (application as? blog.nextlab.echo.RinowaApplication)
-                            ?.cryptoEngine(UserId(callerId))
-                        // メッセージと同じく、開く鍵より先に信号が着くことがある。
-                        // 外れたら受信箱を空にしてもう一度だけ試す。
-                        engine?.decrypt(conversationId, sender, ciphertext)
-                            ?: engine?.let {
-                                it.receive()
-                                it.decrypt(conversationId, sender, ciphertext)
-                            }
-                    },
-                    // スレッドに残す1行。待たずにアプリのスコープへ投げる。終わった通話が
-                    // 書き込みの完了を待ってマイクを握り続けてはいけない。
-                    recordCall = { conversationId, members, call ->
-                        callScope.launch {
-                            services.messages.send(
-                                conversationId = conversationId,
-                                sender = UserId(callerId),
-                                content = call,
-                                replyTo = null,
-                                // 渡さないと既定の「送信者だけ」になり、相手の端末では
-                                // 復号できない記録がスレッドに1行増えるだけになる。
-                                members = members,
-                            )
-                        }
-                    },
-                )
-            } else {
-                null
+            val app = application as? blog.nextlab.echo.RinowaApplication
+            val uid = callerId
+            if (uid == null) {
+                app?.releaseDeviceGate()
+                return@LaunchedEffect
             }
+            // 同期と鍵変更の購読はApplicationが所有し、Activity再作成で切断しない。
+            // 新しい端末は、ここで確認待ちになる（deviceGate）。
+            app?.cryptoEngine(UserId(uid))
         }
+        val callController =
+            remember(services?.calls, callerId) {
+                val signaling = services?.calls
+                if (signaling != null && callerId != null) {
+                    CallController(
+                        context = callContext,
+                        signaling = signaling,
+                        scope = callScope,
+                        me = UserId(callerId),
+                        push =
+                            services.push?.let { sender ->
+                                { conversationId, callId, kind ->
+                                    sender.notify(
+                                        conversationId = conversationId,
+                                        senderName = signedIn.user.displayName.orEmpty(),
+                                        body =
+                                            MessageText(
+                                                if (kind == CallKind.Video) {
+                                                    "ビデオ通話"
+                                                } else {
+                                                    "音声通話"
+                                                }
+                                            ),
+                                        type = "call",
+                                        callId = callId.value,
+                                    )
+                                }
+                            },
+                        // SDP と ICE 候補を、会話の鍵（メッセージ用に両端がすでに持っている
+                        // もの）で封をする。これより前は何が読めたかは CallController.seal。
+                        seal = { conversationId, members, value ->
+                            (application as? blog.nextlab.echo.RinowaApplication)
+                                ?.cryptoEngine(UserId(callerId))
+                                ?.encrypt(conversationId, members, value)
+                        },
+                        open = { conversationId, sender, ciphertext ->
+                            val engine =
+                                (application as? blog.nextlab.echo.RinowaApplication)?.cryptoEngine(
+                                    UserId(callerId)
+                                )
+                            // メッセージと同じく、開く鍵より先に信号が着くことがある。
+                            // 外れたら受信箱を空にしてもう一度だけ試す。
+                            engine?.decrypt(conversationId, sender, ciphertext)
+                                ?: engine?.let {
+                                    it.receive()
+                                    it.decrypt(conversationId, sender, ciphertext)
+                                }
+                        },
+                        // スレッドに残す1行。待たずにアプリのスコープへ投げる。終わった通話が
+                        // 書き込みの完了を待ってマイクを握り続けてはいけない。
+                        recordCall = { conversationId, members, call ->
+                            callScope.launch {
+                                services.messages.send(
+                                    conversationId = conversationId,
+                                    sender = UserId(callerId),
+                                    content = call,
+                                    replyTo = null,
+                                    // 渡さないと既定の「送信者だけ」になり、相手の端末では
+                                    // 復号できない記録がスレッドに1行増えるだけになる。
+                                    members = members,
+                                )
+                            }
+                        },
+                    )
+                } else {
+                    null
+                }
+            }
 
         CompositionLocalProvider(
             LocalRinowaHaptics provides haptics,
@@ -183,11 +202,7 @@ fun RinowaApp(
 
             RequestNotificationPermission()
 
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(colors.background),
-            ) {
+            Box(Modifier.fillMaxSize().background(colors.background)) {
                 if (services == null) {
                     // このビルドには Firebase が無い。RinowaApplication.services を参照。
                     MainNavigation(
@@ -216,8 +231,7 @@ fun RinowaApp(
 /**
  * 起動時に1回だけ通知の許可を求める。
  *
- * 理由の画面を先に出さずに求める唯一の権限。通知できないメッセンジャーは仕事をして
- * いないので、アプリ自体が理由になる。Rinowa Direct に要るものは、理由を説明できる
+ * 理由の画面を先に出さずに求める唯一の権限。通知できないメッセンジャーは仕事をして いないので、アプリ自体が理由になる。Rinowa Direct に要るものは、理由を説明できる
  * 画面で求める。docs/DIRECT_ARCHITECTURE.md §16。
  *
  * 断っても他に影響は無い。メッセージは届き、開けば見える。
@@ -227,15 +241,17 @@ private fun RequestNotificationPermission() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
 
     val context = LocalContext.current
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { /* Either answer is fine. */ }
+    val launcher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+            /* どちらの答えでもよい。 */
+        }
 
     LaunchedEffect(Unit) {
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
+        val granted =
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
         if (!granted) launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 }
@@ -243,8 +259,7 @@ private fun RequestNotificationPermission() {
 /**
  * アプリに入れる状態かどうかを決める。
  *
- * 真偽値にまとめず3状態のままにする。[AuthState.NeedsVerification] は実際に
- * 留まる場所だから（Firebase から見ればサインイン済みで、まだ通していない）。
+ * 真偽値にまとめず3状態のままにする。[AuthState.NeedsVerification] は実際に 留まる場所だから（Firebase から見ればサインイン済みで、まだ通していない）。
  */
 @Composable
 private fun AuthGate(
@@ -254,22 +269,27 @@ private fun AuthGate(
     openConversationId: String?,
     onConversationOpened: () -> Unit,
 ) {
-    val viewModel: AuthViewModel = viewModel(
-        factory = viewModelFactory {
-            initializer {
-                AuthViewModel(
-                    services.auth,
-                    services.googleCredentials,
-                    // 出ていく前に、この端末を相手の端末一覧から外す。ここで渡さないと
-                    // 登録が残り、サインアウト済みの端末に前のアカウント宛の通知が届く。
-                    { services.unregisterPushToken(it) },
-                    // 一覧に出していた1行の写しも捨てる。あれは開いた本文なので、
-                    // 残すと次にこの端末へ入った人に前の人の会話が見える。
-                    { services.messageCache?.clear() },
-                )
-            }
-        },
-    )
+    val viewModel: AuthViewModel =
+        viewModel(
+            factory =
+                viewModelFactory {
+                    initializer {
+                        AuthViewModel(
+                            services.auth,
+                            services.googleCredentials,
+                            // 出ていく前に、この端末を相手の端末一覧から外す。ここで渡さないと
+                            // 登録が残り、サインアウト済みの端末に前のアカウント宛の通知が届く。
+                            { services.unregisterPushToken(it) },
+                            // 一覧に出していた1行の写しも捨てる。あれは開いた本文なので、
+                            // 残すと次にこの端末へ入った人に前の人の会話が見える。
+                            { services.messageCache?.clear() },
+                            // 削除画面でドライブのバックアップを消すか選べるようにする。
+                            { services.driveBackups?.connectedEmail() },
+                            { services.driveBackups?.eraseAll() ?: Result.success(0) },
+                        )
+                    }
+                }
+        )
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     Crossfade(
@@ -286,15 +306,32 @@ private fun AuthGate(
 
             is AuthState.NeedsVerification -> VerifyEmailScreen(viewModel, current)
 
-            is AuthState.SignedIn -> MainNavigation(
-                services = services,
-                stickers = stickers,
-                analytics = analytics,
-                authViewModel = viewModel,
-                user = current.user,
-                openConversationId = openConversationId,
-                onConversationOpened = onConversationOpened,
-            )
+            is AuthState.SignedIn -> {
+                // 新しい端末は、メールの認証コードを確認するまでアプリに入れない。
+                val application =
+                    LocalContext.current.applicationContext as? blog.nextlab.echo.RinowaApplication
+                val gate = application?.deviceGate?.collectAsStateWithLifecycle()?.value
+                val gateScope = rememberCoroutineScope()
+                if (gate != null && gate.ownerId.value == current.user.uid) {
+                    blog.nextlab.echo.ui.security.DeviceVerificationScreen(
+                        engine = gate,
+                        onTrusted = {
+                            gateScope.launch { application.cryptoEngine(UserId(current.user.uid)) }
+                        },
+                        onSignOut = viewModel::signOut,
+                    )
+                } else {
+                    MainNavigation(
+                        services = services,
+                        stickers = stickers,
+                        analytics = analytics,
+                        authViewModel = viewModel,
+                        user = current.user,
+                        openConversationId = openConversationId,
+                        onConversationOpened = onConversationOpened,
+                    )
+                }
+            }
         }
     }
 }
@@ -310,28 +347,80 @@ private fun MainNavigation(
     onConversationOpened: () -> Unit,
 ) {
     var screen by remember { mutableStateOf<Screen>(Screen.ChatList) }
+    val notificationOwner = remember { Any() }
+    val notificationContext = LocalContext.current
+    androidx.compose.runtime.SideEffect {
+        val id = (screen as? Screen.Chat)?.conversation?.id?.value
+        val changed =
+            blog.nextlab.echo.notifications.ActiveConversation.select(notificationOwner, id)
+        if (
+            changed &&
+                services != null &&
+                id != null &&
+                blog.nextlab.echo.notifications.ActiveConversation.isOpen(id)
+        ) {
+            blog.nextlab.echo.notifications.RinowaMessagingService.dismiss(notificationContext, id)
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(notificationOwner) {
+        onDispose { blog.nextlab.echo.notifications.ActiveConversation.release(notificationOwner) }
+    }
+
+    val setupContext = LocalContext.current
+    // rename-ok: Introduced after the product rename; no former preference file exists.
+    val setupPrefs =
+        remember(setupContext) {
+            setupContext.getSharedPreferences(
+                "rinowa_onboarding",
+                android.content.Context.MODE_PRIVATE,
+            )
+        }
+    var showSetup by
+        remember(user?.uid) {
+            mutableStateOf(user != null && !setupPrefs.getBoolean(user.uid, false))
+        }
+    if (showSetup && user != null) {
+        fun finishSetup() {
+            blog.nextlab.echo.data.AccountRetirement(setupContext).writeIfActive(UserId(user.uid)) {
+                setupPrefs.edit().putBoolean(user.uid, true).apply()
+            }
+            showSetup = false
+        }
+        blog.nextlab.echo.core.designsystem.RinowaConfirmDialog(
+            title = stringResource(R.string.backup_prompt_title),
+            message = stringResource(R.string.backup_prompt_body),
+            confirmLabel = stringResource(R.string.backup_prompt_set_up),
+            cancelLabel = stringResource(R.string.backup_prompt_later),
+            onConfirm = {
+                finishSetup()
+                screen = Screen.Backup
+            },
+            onCancel = { finishSetup() },
+            onDismiss = { showSetup = false },
+        )
+    }
 
     val scope = rememberCoroutineScope()
 
     // 誰かが忘れずに書いた画面だけでなく、全部の画面がジェスチャーに応える。
-    val backPull = blog.nextlab.echo.ui.common.rememberBackPull(
-        enabled = screen !is Screen.ChatList,
-    ) {
-        screen = screen.parent()
-    }
+    val backPull =
+        blog.nextlab.echo.ui.common.rememberBackPull(enabled = screen !is Screen.ChatList) {
+            screen = screen.parent()
+        }
 
     val me = user?.let { UserId(it.uid) }
 
     // サインイン中のアカウントに紐付ける。別のアカウントで入り直したとき、前の
     // アカウントの会話を渡さないため。
-    val chatList: ChatListViewModel? = if (services != null && me != null) {
-        viewModel(
-            key = "chatList:${me.value}",
-            factory = viewModelFactory { initializer { ChatListViewModel(services, me) } },
-        )
-    } else {
-        null
-    }
+    val chatList: ChatListViewModel? =
+        if (services != null && me != null) {
+            viewModel(
+                key = "chatList:${me.value}",
+                factory = viewModelFactory { initializer { ChatListViewModel(services, me) } },
+            )
+        } else {
+            null
+        }
 
     LaunchedEffect(user) { if (user != null) chatList?.bind(user) }
     // その画面になるたびに一覧を作り直す。
@@ -351,12 +440,12 @@ private fun MainNavigation(
     /**
      * 通知が指していた会話を開く。
      *
-     * id だけでなく一覧も鍵にする。会話が読み込まれる前に通知が来ることがあり
-     * （多いのは冷えた起動＝まさに通知で開いたとき）、行が現れるのを待つ必要がある。
-     * タップの瞬間に飛ぶのではなく effect にしているのはそのため。
+     * id だけでなく一覧も鍵にする。会話が読み込まれる前に通知が来ることがあり （多いのは冷えた起動＝まさに通知で開いたとき）、行が現れるのを待つ必要がある。 タップの瞬間に飛ぶのではなく
+     * effect にしているのはそのため。
      */
-    val conversations by (chatList?.conversations ?: remember { MutableStateFlow(emptyList()) })
-        .collectAsStateWithLifecycle()
+    val conversations by
+        (chatList?.conversations ?: remember { MutableStateFlow(emptyList()) })
+            .collectAsStateWithLifecycle()
 
     // 触覚の強さ。起動時に読むところ（RinowaApplication）は前からあったが、
     // **書き戻す経路がどこにも無く、変えても再起動で戻っていた。**
@@ -364,17 +453,19 @@ private fun MainNavigation(
     val hapticsController = LocalRinowaHaptics.current
     val hapticPrefs by hapticsController.preferences.collectAsStateWithLifecycle()
     val applyHaptics: (HapticIntensity) -> Unit = { intensity ->
-        val next = hapticPrefs.copy(
-            intensity = intensity,
-            enabled = intensity != HapticIntensity.Off,
-        )
+        val next =
+            hapticPrefs.copy(
+                intensity = intensity,
+                enabled = intensity != HapticIntensity.Off,
+            )
         hapticsController.setPreferences(next)
         services?.settings?.putLocal(haptics = next)
     }
     LaunchedEffect(openConversationId, conversations) {
         val target = openConversationId ?: return@LaunchedEffect
-        val conversation = conversations.firstOrNull { it.id.value == target }
-            ?: return@LaunchedEffect
+        val conversation =
+            conversations.firstOrNull { it.id.value == target } ?: return@LaunchedEffect
+        blog.nextlab.echo.data.EntryTiming.begin()
         screen = Screen.Chat(conversation)
         onConversationOpened()
     }
@@ -388,18 +479,26 @@ private fun MainNavigation(
             val duration = RinowaMotion.DURATION_STANDARD
             if (forward) {
                 slideInHorizontally(
-                    animationSpec = tween(duration, easing = RinowaMotion.standardEasing),
-                ) { it / 3 } + fadeIn(tween(duration)) togetherWith
+                    animationSpec = tween(duration, easing = RinowaMotion.standardEasing)
+                ) {
+                    it / 3
+                } + fadeIn(tween(duration)) togetherWith
                     slideOutHorizontally(
-                        animationSpec = tween(duration, easing = RinowaMotion.standardEasing),
-                    ) { -it / 6 } + fadeOut(tween(RinowaMotion.DURATION_QUICK))
+                        animationSpec = tween(duration, easing = RinowaMotion.standardEasing)
+                    ) {
+                        -it / 6
+                    } + fadeOut(tween(RinowaMotion.DURATION_QUICK))
             } else {
                 slideInHorizontally(
-                    animationSpec = tween(duration, easing = RinowaMotion.standardEasing),
-                ) { -it / 6 } + fadeIn(tween(duration)) togetherWith
+                    animationSpec = tween(duration, easing = RinowaMotion.standardEasing)
+                ) {
+                    -it / 6
+                } + fadeIn(tween(duration)) togetherWith
                     slideOutHorizontally(
-                        animationSpec = tween(duration, easing = RinowaMotion.exitEasing),
-                    ) { it / 3 } + fadeOut(tween(RinowaMotion.DURATION_QUICK))
+                        animationSpec = tween(duration, easing = RinowaMotion.exitEasing)
+                    ) {
+                        it / 3
+                    } + fadeOut(tween(RinowaMotion.DURATION_QUICK))
             }
         },
         label = "screen",
@@ -409,36 +508,37 @@ private fun MainNavigation(
         modifier = Modifier.backPull(backPull),
     ) { current ->
         when (current) {
-            Screen.ChatList -> ChatListScreen(
-                viewModel = chatList,
-                onOpenConversation = { screen = Screen.Chat(it) },
-                onOpenHapticLab = { screen = Screen.HapticLab },
-                onNewConversation = { screen = Screen.NewConversation },
-                onNewGroup = { screen = Screen.NewGroup },
-                photos = services?.photos,
-                hasAccount = user != null,
-                onOpenAccount = { screen = Screen.Account },
-            )
-
-            is Screen.Chat -> if (services != null && me != null) {
-                ChatDestination(
-                    services = services,
-                    stickers = stickers,
-                    me = me,
-                    conversation = current.conversation,
-                    onBack = { screen = Screen.ChatList },
-                    onOpenSafety = { screen = Screen.Safety(current.conversation) },
+            Screen.ChatList ->
+                ChatListScreen(
+                    viewModel = chatList,
+                    onOpenConversation = { screen = Screen.Chat(it) },
+                    onOpenHapticLab = { screen = Screen.HapticLab },
+                    onNewConversation = { screen = Screen.NewConversation },
+                    onNewGroup = { screen = Screen.NewGroup },
+                    photos = services?.photos,
+                    hasAccount = user != null,
+                    onOpenAccount = { screen = Screen.Account },
                 )
-            }
+
+            is Screen.Chat ->
+                if (services != null && me != null) {
+                    ChatDestination(
+                        services = services,
+                        stickers = stickers,
+                        me = me,
+                        conversation = current.conversation,
+                        onBack = { screen = Screen.ChatList },
+                        onOpenSafety = { screen = Screen.Safety(current.conversation) },
+                    )
+                }
 
             is Screen.Safety -> {
                 val context = LocalContext.current
                 val conversation = current.conversation
                 // 1対1のときだけ相手が決まる。グループは全員ぶんの端末が並ぶので、
                 // 読み合わせの画面としては別の作りが要る。いまは出さない。
-                val peer = conversation.memberIds
-                    .firstOrNull { it != me }
-                    .takeIf { !conversation.isGroup }
+                val peer =
+                    conversation.memberIds.firstOrNull { it != me }.takeIf { !conversation.isGroup }
                 SafetyScreen(
                     peerName = conversation.title,
                     peerId = peer,
@@ -448,117 +548,158 @@ private fun MainNavigation(
                                 ?.cryptoEngine(user)
                         }
                     },
-                    known = remember(context) { blog.nextlab.echo.crypto.KnownDevices(context) },
+                    known =
+                        remember(context, me) {
+                            blog.nextlab.echo.crypto.KnownDevices(context, me)
+                        },
                     onBack = { screen = Screen.Chat(conversation) },
                 )
             }
 
-            Screen.NewConversation -> if (chatList != null) {
-                NewConversationScreen(
-                    viewModel = chatList,
-                    onOpened = { id -> screen = openConversation(chatList, id) },
+            Screen.NewConversation ->
+                if (chatList != null) {
+                    NewConversationScreen(
+                        viewModel = chatList,
+                        onOpened = { id -> screen = openConversation(chatList, id) },
+                        onBack = { screen = Screen.ChatList },
+                    )
+                }
+
+            Screen.NewGroup ->
+                if (chatList != null) {
+                    NewGroupScreen(
+                        viewModel = chatList,
+                        onCreated = { id -> screen = openConversation(chatList, id) },
+                        onBack = { screen = Screen.ChatList },
+                    )
+                }
+
+            Screen.HapticLab ->
+                HapticLabScreen(
                     onBack = { screen = Screen.ChatList },
+                    onPreferencesChanged = { services?.settings?.putLocal(haptics = it) },
                 )
-            }
 
-            Screen.NewGroup -> if (chatList != null) {
-                NewGroupScreen(
-                    viewModel = chatList,
-                    onCreated = { id -> screen = openConversation(chatList, id) },
-                    onBack = { screen = Screen.ChatList },
-                )
-            }
+            Screen.Account ->
+                if (user != null && authViewModel != null) {
+                    AccountScreen(
+                        authViewModel = authViewModel,
+                        user = user,
+                        inviteCode = chatList?.inviteCode,
+                        onSignOut = authViewModel::signOut,
+                        onDeleteAccount = {
+                            authViewModel.beginDeleteAccount()
+                            screen = Screen.DeleteAccount
+                        },
+                        onOpenFeedback = { screen = Screen.Feedback },
+                        onOpenProfile = { screen = Screen.Profile },
+                        onOpenPrivacy = { screen = Screen.Privacy },
+                        onOpenBackup = { screen = Screen.Backup },
+                        onOpenDevices = { screen = Screen.Devices },
+                        onOpenUpdate = { screen = Screen.Update },
+                        onOpenDirectLab = { screen = Screen.DirectLab },
+                        hapticIntensity = hapticPrefs.intensity,
+                        onHapticIntensity = { intensity -> applyHaptics(intensity) },
+                        onBack = { screen = Screen.ChatList },
+                    )
+                }
 
-            Screen.HapticLab -> HapticLabScreen(
-                onBack = { screen = Screen.ChatList },
-                onPreferencesChanged = { services?.settings?.putLocal(haptics = it) },
-            )
-
-            Screen.Account -> if (user != null && authViewModel != null) {
-                AccountScreen(
-                    user = user,
-                    inviteCode = chatList?.inviteCode,
-                    onSignOut = authViewModel::signOut,
-                    onDeleteAccount = {
-                        authViewModel.beginDeleteAccount()
-                        screen = Screen.DeleteAccount
-                    },
-                    onOpenFeedback = { screen = Screen.Feedback },
-                    onOpenProfile = { screen = Screen.Profile },
-                    onOpenPrivacy = { screen = Screen.Privacy },
-                    onOpenBackup = { screen = Screen.Backup },
-                    onOpenDirectLab = { screen = Screen.DirectLab },
-                    hapticIntensity = hapticPrefs.intensity,
-                    onHapticIntensity = { intensity -> applyHaptics(intensity) },
-                    onBack = { screen = Screen.ChatList },
-                )
-            }
-
-            Screen.Backup -> BackupRoute(
-                backup = services?.backup,
-                me = me,
-                onBack = { screen = Screen.Account },
-            )
-
-            Screen.DirectLab -> DirectLabScreen(onBack = { screen = Screen.Account })
-
-            Screen.Profile -> if (services != null && me != null) {
-                val profile: ProfileViewModel = viewModel(
-                    key = "profile:${me.value}",
-                    factory = viewModelFactory { initializer { ProfileViewModel(services, me) } },
-                )
-                ProfileScreen(
-                    viewModel = profile,
-                    photos = services.photos,
+            Screen.Backup ->
+                BackupRoute(
+                    backup = services?.backup,
                     me = me,
                     onBack = { screen = Screen.Account },
                 )
-            }
 
-            Screen.DeleteAccount -> if (user != null && authViewModel != null) {
-                DeleteAccountScreen(
-                    viewModel = authViewModel,
-                    user = user,
+            Screen.Devices -> {
+                val application = LocalContext.current.applicationContext as? blog.nextlab.echo.RinowaApplication
+                var engine by remember { mutableStateOf<blog.nextlab.echo.crypto.CryptoEngine?>(null) }
+                LaunchedEffect(me) { engine = me?.let { application?.cryptoEngine(it) } }
+                blog.nextlab.echo.ui.security.DevicesScreen(
+                    engine = engine,
                     onBack = { screen = Screen.Account },
                 )
             }
 
-            Screen.Feedback -> if (services != null && me != null) {
-                val feedback: FeedbackViewModel = viewModel(
-                    key = "feedback:${me.value}",
-                    factory = viewModelFactory {
-                        initializer { FeedbackViewModel(services, analytics, me) }
-                    },
-                )
-                FeedbackScreen(feedback, onBack = { screen = Screen.ChatList })
-            }
+            Screen.Update ->
+                if (blog.nextlab.echo.BuildConfig.IN_APP_UPDATE) {
+                    blog.nextlab.echo.ui.update.UpdateScreen(onBack = { screen = Screen.Account })
+                } else {
+                    LaunchedEffect(Unit) { screen = Screen.Account }
+                }
 
-            Screen.Privacy -> PrivacyScreen(
-                analytics = analytics,
-                settings = services?.settings,
-                onNotificationBodyChanged = { showsBody ->
-                    services?.settings?.putLocal(notificationShowsBody = showsBody)
-                    // すぐサーバーへ送る。通知に何を出すかはサーバーがこれを読んで
-                    // 決めるので、端末内だけの変更では「効いているように見えて効かない
-                    // 設定」になる。
-                    me?.let { owner -> scope.launch { services?.settings?.push(owner) } }
-                },
-                onBack = { screen = Screen.Account },
-            )
+            Screen.DirectLab ->
+                if (blog.nextlab.echo.BuildConfig.DEBUG) {
+                    DirectLabScreen(onBack = { screen = Screen.Account })
+                } else {
+                    LaunchedEffect(Unit) { screen = Screen.Account }
+                }
+
+            Screen.Profile ->
+                if (services != null && me != null) {
+                    val profile: ProfileViewModel =
+                        viewModel(
+                            key = "profile:${me.value}",
+                            factory =
+                                viewModelFactory { initializer { ProfileViewModel(services, me) } },
+                        )
+                    ProfileScreen(
+                        viewModel = profile,
+                        photos = services.photos,
+                        me = me,
+                        onBack = { screen = Screen.Account },
+                    )
+                }
+
+            Screen.DeleteAccount ->
+                if (user != null && authViewModel != null) {
+                    DeleteAccountScreen(
+                        viewModel = authViewModel,
+                        user = user,
+                        onBack = { screen = Screen.Account },
+                    )
+                }
+
+            Screen.Feedback ->
+                if (services != null && me != null) {
+                    val feedback: FeedbackViewModel =
+                        viewModel(
+                            key = "feedback:${me.value}",
+                            factory =
+                                viewModelFactory {
+                                    initializer { FeedbackViewModel(services, analytics, me) }
+                                },
+                        )
+                    FeedbackScreen(feedback, onBack = { screen = Screen.ChatList })
+                }
+
+            Screen.Privacy ->
+                PrivacyScreen(
+                    analytics = analytics,
+                    settings = services?.settings,
+                    onNotificationBodyChanged = { showsBody ->
+                        services?.settings?.putLocal(notificationShowsBody = showsBody)
+                        // すぐサーバーへ送る。通知に何を出すかはサーバーがこれを読んで
+                        // 決めるので、端末内だけの変更では「効いているように見えて効かない
+                        // 設定」になる。
+                        me?.let { owner -> scope.launch { services?.settings?.push(owner) } }
+                    },
+                    onBack = { screen = Screen.Account },
+                )
         }
+    }
+    if (services != null && me != null) {
+        blog.nextlab.echo.ui.calls.AppCallHost(services, me, conversations)
     }
 }
 
 /**
  * 作ったばかりの会話へそのまま入る。
  *
- * 一覧がまだサーバーから受け取っていないことがあり、行が一瞬無い。
- * 会話の無い画面を開くより、一覧に落とすほうがまし。
+ * 一覧がまだサーバーから受け取っていないことがあり、行が一瞬無い。 会話の無い画面を開くより、一覧に落とすほうがまし。
  */
 private fun openConversation(viewModel: ChatListViewModel, id: ConversationId): Screen =
-    viewModel.conversations.value
-        .firstOrNull { it.id == id }
-        ?.let { Screen.Chat(it) }
+    viewModel.conversations.value.firstOrNull { it.id == id }?.let { Screen.Chat(it) }
         ?: Screen.ChatList
 
 @Composable
@@ -570,12 +711,14 @@ private fun ChatDestination(
     onBack: () -> Unit,
     onOpenSafety: () -> Unit,
 ) {
-    val chat: ChatViewModel = viewModel(
-        key = "chat:${conversation.id.value}",
-        factory = viewModelFactory {
-            initializer { ChatViewModel(services, stickers, me, conversation) }
-        },
-    )
+    val chat: ChatViewModel =
+        viewModel(
+            key = "chat:${me.value}:${conversation.id.value}",
+            factory =
+                viewModelFactory {
+                    initializer { ChatViewModel(services, stickers, me, conversation) }
+                },
+        )
     ChatScreen(
         viewModel = chat,
         conversation = conversation,
@@ -584,4 +727,3 @@ private fun ChatDestination(
         onOpenSafety = onOpenSafety,
     )
 }
-

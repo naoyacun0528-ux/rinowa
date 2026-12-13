@@ -3,7 +3,6 @@ package blog.nextlab.echo
 import blog.nextlab.echo.crypto.CryptoIds
 import blog.nextlab.echo.core.model.ConversationId
 import blog.nextlab.echo.core.model.UserId
-import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -20,7 +19,7 @@ import org.junit.Test
  */
 class CryptoIdVectorsTest {
 
-    private val file = File("../../research/vectors/crypto-ids.json")
+    private val file = researchFixture("vectors/crypto-ids.json")
 
     private fun root(): JSONObject {
         assertTrue("research/vectors/crypto-ids.json が無い", file.exists())

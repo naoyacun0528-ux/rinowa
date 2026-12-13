@@ -14,6 +14,8 @@ internal sealed interface Screen {
     data object Feedback : Screen
     data object Privacy : Screen
     data object Backup : Screen
+    data object Devices : Screen
+    data object Update : Screen
 
     /**
      * 指紋の読み合わせ。会話ごとに開く。
@@ -33,6 +35,8 @@ internal fun Screen.parent(): Screen = when (this) {
     Screen.DeleteAccount -> Screen.Account
     Screen.Privacy -> Screen.Account
     Screen.Backup -> Screen.Account
+    Screen.Devices -> Screen.Account
+    Screen.Update -> Screen.Account
     Screen.Feedback -> Screen.Account
     is Screen.Safety -> Screen.Chat(this.conversation)
     Screen.DirectLab -> Screen.Account

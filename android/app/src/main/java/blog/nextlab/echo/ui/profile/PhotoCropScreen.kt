@@ -43,8 +43,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import blog.nextlab.echo.R
 import blog.nextlab.echo.core.designsystem.RinowaTheme
 import blog.nextlab.echo.core.haptics.HapticToken
 import blog.nextlab.echo.core.haptics.LocalRinowaHaptics
@@ -61,12 +63,9 @@ import kotlinx.coroutines.withContext
 /**
  * プロフィール画像を自分で切り取る。
  *
- * 自動の中央切り取りは、既定として使える程度には当たり、苛立つ程度には外れる
- * （顔が写真の真ん中にあることは少ない）。円をどこに置きたいか気にする人が、
- * それを言えなかった。
+ * 自動の中央切り取りは、既定として使える程度には当たり、苛立つ程度には外れる （顔が写真の真ん中にあることは少ない）。円をどこに置きたいか気にする人が、 それを言えなかった。
  *
- * 出力は、ジェスチャーの計算を逆算して元画像の矩形を求めるのではなく、**同じ変換**を
- * 256pxのキャンバスに描き直して作る。逆算は切り取りツールが数ピクセルずれていく原因で、
+ * 出力は、ジェスチャーの計算を逆算して元画像の矩形を求めるのではなく、**同じ変換**を 256pxのキャンバスに描き直して作る。逆算は切り取りツールが数ピクセルずれていく原因で、
  * 同じ操作をもう一度やるやり方ならずれようがない。
  */
 @Composable
@@ -85,11 +84,12 @@ fun PhotoCropScreen(
     var failure by remember(source) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(source) {
-        val result = withContext(Dispatchers.IO) {
-            // アプリケーションのものではなく、この画面自身の context
-            // （ピッカーの結果を受け取ったほう）から読む。
-            runCatching { photos.decodeForCrop(source, reader = context) }
-        }
+        val result =
+            withContext(Dispatchers.IO) {
+                // アプリケーションのものではなく、この画面自身の context
+                // （ピッカーの結果を受け取ったほう）から読む。
+                runCatching { photos.decodeForCrop(source, reader = context) }
+            }
         result.fold(
             onSuccess = { bitmap = it },
             // そのまま出す。ここで気を利かせた文にしたせいで、もう2回診断不能になった。
@@ -104,45 +104,40 @@ fun PhotoCropScreen(
 
     val image = bitmap
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding(),
-    ) {
+    Column(modifier = Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
         Text(
-            text = "位置と大きさを決める",
+            text = stringResource(R.string.photo_crop_title),
             style = type.screenTitle,
             color = colors.textPrimary,
             modifier = Modifier.padding(start = 24.dp, top = 10.dp, bottom = 4.dp),
         )
         Text(
-            text = "指でドラッグして動かし、つまんで拡大できます。",
+            text = stringResource(R.string.photo_crop_hint),
             style = type.labelSmall,
             color = colors.textTertiary,
             modifier = Modifier.padding(start = 24.dp, bottom = 12.dp),
         )
 
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(0.dp))
-                .background(Color.Black)
-                .onSizeChanged { viewport = it },
+            modifier =
+                Modifier.fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(0.dp))
+                    .background(Color.Black)
+                    .onSizeChanged { viewport = it },
             contentAlignment = Alignment.Center,
         ) {
             if (image != null) {
                 /**
                  * 写真が円を覆う最小の倍率。
                  *
-                 * `ContentScale.Fit` は余白を付けるので、正方形の表示領域に入れた
-                 * 縦長の写真は1倍では円より細い。そこから始めると円が黒帯にかかり、
+                 * `ContentScale.Fit` は余白を付けるので、正方形の表示領域に入れた 縦長の写真は1倍では円より細い。そこから始めると円が黒帯にかかり、
                  * 保存したアイコンの縁に背景が焼き付いた。これより下へは行けない。
                  */
-                val minScale = remember(image, viewport) {
-                    minimumScale(viewport, image)
-                }
+                val minScale =
+                    remember(image, viewport) {
+                        minimumScale(viewport, image)
+                    }
                 LaunchedEffect(minScale) {
                     if (scale < minScale) scale = minScale
                     offset = clampOffset(offset, scale, viewport, image)
@@ -158,15 +153,15 @@ fun PhotoCropScreen(
                     bitmap = image.asImageBitmap(),
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                            translationX = offset.x
-                            translationY = offset.y
-                        }
-                        .transformable(transformState),
+                    modifier =
+                        Modifier.fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = offset.x
+                                translationY = offset.y
+                            }
+                            .transformable(transformState),
                 )
 
                 // 円は線で描くのではなく、暗い層に開けた穴にする。外にあるものが
@@ -176,9 +171,9 @@ fun PhotoCropScreen(
                 // 無いと BlendMode.Clear は消すアルファを持たず、真っ黒に塗る。
                 // 最初の版がまさにそれだった。
                 Canvas(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+                    Modifier.fillMaxSize().graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }
                 ) {
                     val radius = size.minDimension * CIRCLE_FRACTION / 2f
                     drawRect(color = Color.Black.copy(alpha = 0.55f))
@@ -217,7 +212,9 @@ fun PhotoCropScreen(
                     haptics.perform(HapticToken.SoftConfirm)
                     onCropped(renderCrop(ready, viewport, scale, offset))
                 },
-            ) { color -> PrimaryButtonLabel("この範囲にする", color) }
+            ) { color ->
+                PrimaryButtonLabel("この範囲にする", color)
+            }
 
             Spacer(Modifier.height(4.dp))
             Row(
@@ -230,7 +227,9 @@ fun PhotoCropScreen(
                         haptics.perform(HapticToken.Navigation)
                         onCancel()
                     },
-                ) { color -> QuietButtonLabel("やめる", color) }
+                ) { color ->
+                    QuietButtonLabel("やめる", color)
+                }
             }
             Spacer(Modifier.navigationBarsPadding())
         }
@@ -240,8 +239,7 @@ fun PhotoCropScreen(
 /**
  * 写真が円を覆い続けるようにする。
  *
- * 無いと、円の半分が空くまで画像を動かせて、結果は欠けたアイコンになる。制限は
- * 画像が実際に描かれている位置から計算する（`ContentScale.Fit` が決める位置であって、
+ * 無いと、円の半分が空くまで画像を動かせて、結果は欠けたアイコンになる。制限は 画像が実際に描かれている位置から計算する（`ContentScale.Fit` が決める位置であって、
  * ビットマップ自身の大きさではない）。
  */
 private fun clampOffset(
@@ -252,10 +250,11 @@ private fun clampOffset(
 ): Offset {
     if (viewport.width == 0 || viewport.height == 0) return offset
 
-    val fit = min(
-        viewport.width.toFloat() / bitmap.width,
-        viewport.height.toFloat() / bitmap.height,
-    )
+    val fit =
+        min(
+            viewport.width.toFloat() / bitmap.width,
+            viewport.height.toFloat() / bitmap.height,
+        )
     val drawnWidth = bitmap.width * fit * scale
     val drawnHeight = bitmap.height * fit * scale
     val circleRadius = min(viewport.width, viewport.height) * CIRCLE_FRACTION / 2f
@@ -272,8 +271,7 @@ private fun clampOffset(
 /**
  * 画面上の変換を、正方形のビットマップに再演する。
  *
- * 逆算はしない。見えているとおりに、円の大きさのキャンバスへもう一度描く。
- * だから保存される画像は、構造上、枠に収めた画像そのもの。
+ * 逆算はしない。見えているとおりに、円の大きさのキャンバスへもう一度描く。 だから保存される画像は、構造上、枠に収めた画像そのもの。
  */
 private fun renderCrop(
     bitmap: Bitmap,
@@ -289,10 +287,11 @@ private fun renderCrop(
     // すべて「出力ピクセル／画面ピクセル」で表す。
     val outputPerScreen = OUTPUT_PX / circleDiameter
 
-    val fit = min(
-        viewport.width.toFloat() / bitmap.width,
-        viewport.height.toFloat() / bitmap.height,
-    )
+    val fit =
+        min(
+            viewport.width.toFloat() / bitmap.width,
+            viewport.height.toFloat() / bitmap.height,
+        )
     val drawnWidth = bitmap.width * fit * scale
     val drawnHeight = bitmap.height * fit * scale
 
@@ -302,12 +301,13 @@ private fun renderCrop(
     val imageLeft = viewport.width / 2f + offset.x - drawnWidth / 2f
     val imageTop = viewport.height / 2f + offset.y - drawnHeight / 2f
 
-    val destination = RectF(
-        (imageLeft - circleLeft) * outputPerScreen,
-        (imageTop - circleTop) * outputPerScreen,
-        (imageLeft - circleLeft + drawnWidth) * outputPerScreen,
-        (imageTop - circleTop + drawnHeight) * outputPerScreen,
-    )
+    val destination =
+        RectF(
+            (imageLeft - circleLeft) * outputPerScreen,
+            (imageTop - circleTop) * outputPerScreen,
+            (imageLeft - circleLeft + drawnWidth) * outputPerScreen,
+            (imageTop - circleTop + drawnHeight) * outputPerScreen,
+        )
 
     canvas.drawBitmap(
         bitmap,
@@ -325,10 +325,11 @@ private fun renderCrop(
  */
 private fun minimumScale(viewport: IntSize, bitmap: Bitmap): Float {
     if (viewport.width == 0 || viewport.height == 0) return 1f
-    val fit = min(
-        viewport.width.toFloat() / bitmap.width,
-        viewport.height.toFloat() / bitmap.height,
-    )
+    val fit =
+        min(
+            viewport.width.toFloat() / bitmap.width,
+            viewport.height.toFloat() / bitmap.height,
+        )
     val shortestDrawn = min(bitmap.width * fit, bitmap.height * fit)
     val circleDiameter = min(viewport.width, viewport.height) * CIRCLE_FRACTION
     return max(1f, circleDiameter / shortestDrawn)

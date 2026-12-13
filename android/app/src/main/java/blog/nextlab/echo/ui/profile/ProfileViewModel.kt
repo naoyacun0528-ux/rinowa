@@ -6,16 +6,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import blog.nextlab.echo.data.RinowaServices
 import blog.nextlab.echo.core.model.UserId
 import blog.nextlab.echo.core.model.UserProfile
+import blog.nextlab.echo.data.RinowaServices
 import kotlinx.coroutines.launch
 
 /**
  * 自分のプロフィールを編集する。
  *
- * 画像は、それを指すドキュメントより先に公開する。順番が大事で、まだ無い画像の
- * ハッシュを持つ利用者ドキュメントがあると、他の全クライアントが存在しないものを
+ * 画像は、それを指すドキュメントより先に公開する。順番が大事で、まだ無い画像の ハッシュを持つ利用者ドキュメントがあると、他の全クライアントが存在しないものを
  * 取りに行く。逆（誰も指していない画像）の代償は、孤立したドキュメント1つだけ。
  */
 class ProfileViewModel(
@@ -56,12 +55,14 @@ class ProfileViewModel(
 
     /** 読み込んだ時点の値と違えば true。 */
     val dirty: Boolean
-        get() = pendingPhoto != null ||
-            name.trim() != (loaded?.displayName ?: "") ||
-            statusMessage.trim() != (loaded?.statusMessage ?: "") ||
-            photoHash != loaded?.photoHash
+        get() =
+            pendingPhoto != null ||
+                name.trim() != (loaded?.displayName ?: "") ||
+                statusMessage.trim() != (loaded?.statusMessage ?: "") ||
+                photoHash != loaded?.photoHash
 
     private var loaded: UserProfile? = null
+    private var refreshing = false
 
     init {
         load()
@@ -70,26 +71,40 @@ class ProfileViewModel(
     /**
      * サーバーにある今の値を取る。読み直しにも使う。
      *
-     * 失敗したら `loaded` は null のまま残す。これが保存を止める。空の画面を
-     * そのまま保存すると、更新は「地図に無い項目」を残すだけなので、null として
+     * 失敗したら `loaded` は null のまま残す。これが保存を止める。空の画面を そのまま保存すると、更新は「地図に無い項目」を残すだけなので、null として
      * 送られる一行と写真が値ごと消える。読めていないものは書き戻せない。
      */
     fun load() {
-        if (loading) return
+        if (loading || refreshing) return
+        refreshing = true
         loading = true
         error = null
 
         viewModelScope.launch {
-            services.users.profile(me)
+            val cached = services.users.cachedProfiles(listOf(me))[me]
+            if (cached != null) {
+                loaded = cached
+                name = cached.displayName
+                statusMessage = cached.statusMessage.orEmpty()
+                photoHash = cached.photoHash
+                loading = false
+            }
+            services.users
+                .profile(me)
                 .onSuccess { profile ->
+                    // 通信を待っている間にした編集を、更新で置き換えない。
+                    val editing = dirty
                     loaded = profile
-                    name = profile.displayName
-                    statusMessage = profile.statusMessage.orEmpty()
-                    photoHash = profile.photoHash
+                    if (!editing) {
+                        name = profile.displayName
+                        statusMessage = profile.statusMessage.orEmpty()
+                        photoHash = profile.photoHash
+                    }
                     services.photos?.fetch(me, profile.photoHash)
                 }
                 .onFailure { error = "プロフィールを読み込めませんでした。" }
             loading = false
+            refreshing = false
         }
     }
 
@@ -143,41 +158,47 @@ class ProfileViewModel(
                     saving = false
                     return@launch
                 }
-                photos.publish(me, bitmap).fold(
-                    onSuccess = { hash = it },
-                    onFailure = { failure ->
-                        // 気を利かせた推測ではなく本当の理由。ここで握り潰したせいで、
-                        // この画面の最初の版は診断不能だった。
-                        error = "画像を保存できませんでした — " +
-                            (failure.message ?: failure::class.simpleName.orEmpty())
-                        saving = false
-                        return@launch
-                    },
-                )
+                photos
+                    .publish(me, bitmap)
+                    .fold(
+                        onSuccess = { hash = it },
+                        onFailure = { failure ->
+                            // 気を利かせた推測ではなく本当の理由。ここで握り潰したせいで、
+                            // この画面の最初の版は診断不能だった。
+                            error =
+                                "画像を保存できませんでした — " +
+                                    (failure.message ?: failure::class.simpleName.orEmpty())
+                            saving = false
+                            return@launch
+                        },
+                    )
             }
 
             // 写真を消すときは保存された画像も消す。古いハッシュを持っている人に
             // 読めるまま残さない。
             if (hash == null && loaded?.photoHash != null) photos?.remove(me)
 
-            services.users.updateProfile(
-                id = me,
-                name = name,
-                statusMessage = statusMessage,
-                photoHash = hash,
-            ).fold(
-                onSuccess = {
-                    photoHash = hash
-                    pendingPhoto = null
-                    loaded = loaded?.copy(
-                        displayName = name.trim(),
-                        statusMessage = statusMessage.trim().takeIf { it.isNotEmpty() },
-                        photoHash = hash,
-                    )
-                    onDone()
-                },
-                onFailure = { error = "保存できませんでした。通信を確認してください。" },
-            )
+            services.users
+                .updateProfile(
+                    id = me,
+                    name = name,
+                    statusMessage = statusMessage,
+                    photoHash = hash,
+                )
+                .fold(
+                    onSuccess = {
+                        photoHash = hash
+                        pendingPhoto = null
+                        loaded =
+                            loaded?.copy(
+                                displayName = name.trim(),
+                                statusMessage = statusMessage.trim().takeIf { it.isNotEmpty() },
+                                photoHash = hash,
+                            )
+                        onDone()
+                    },
+                    onFailure = { error = "保存できませんでした。通信を確認してください。" },
+                )
             saving = false
         }
     }

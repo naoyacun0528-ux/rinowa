@@ -1,16 +1,16 @@
-﻿import java.util.Properties
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
 
-// The Google Services plugin fails the build outright when it cannot find a config, or
-// finds one whose clients do not match the applicationId. Applying it only once a config
-// is actually present means the project still builds for anyone who was never given one,
-// and that changing the applicationId does not brick every build until Firebase catches
-// up. Firebase engages the moment the file lands.
-val firebaseConfigured = listOf(
+// Google Services のプラグインは、設定ファイルが無いときや applicationId と合わないときに
+// ビルドそのものを失敗させる。ファイルがあるときだけ使えば、設定を持たない人でもビルドでき、
+// applicationId を変えても Firebase 側が追いつくまでビルドが止まらない。
+// ファイルを置いた時点で Firebase が有効になる。
+val ciReleaseTests = providers.gradleProperty("ciReleaseTests").orNull == "true"
+val firebaseConfigured = !ciReleaseTests && listOf(
     "google-services.json",
     "src/debug/google-services.json",
     "src/release/google-services.json",
@@ -22,16 +22,22 @@ if (firebaseConfigured) {
     logger.lifecycle("Firebase: no google-services.json found, Google Services plugin skipped")
 }
 
-// Release signing. keystore.properties is machine-local and gitignored, and the keystore
-// itself lives outside the repository so it cannot be committed by accident. When the
-// file is absent — a fresh clone, or the published source zip — the release build stays
-// unsigned rather than failing, so the project still builds for anyone else.
+// リリースの署名。keystore.properties はこの機械だけのもので git に入れない。鍵そのものも
+// 誤って入れないよう、リポジトリの外に置く。ファイルが無いとき（新しく取得したときや、
+// 公開したソースの zip）は、失敗させずに署名なしでビルドする。誰でもビルドできるように。
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) {
         keystorePropertiesFile.inputStream().use { load(it) }
     }
 }
+// CI は縮小済みの本物のリリース版を試す。この明示的な切り替えで本番の鍵は使わない。
+val ciEmulator = providers.gradleProperty("ciEmulator").orNull == "true"
+// 本物の APK の登録と、全クライアントへの配布を確かめてから有効にする。
+val appCheckEnabled = providers.gradleProperty("appCheckEnabled").orNull == "true"
+// アプリ内更新（APK を取って自分で入れる）。Google Play の規約は Play 以外からの自己更新を禁じているので、
+// Play で配るビルドは -PinAppUpdate=false で作る。権限も一緒に外れる（下の manifestPlaceholders）。
+val inAppUpdate = providers.gradleProperty("inAppUpdate").orNull != "false"
 
 android {
     namespace = "blog.nextlab.echo"
@@ -50,11 +56,17 @@ android {
         // 世界のシェアで2%程度。
         minSdk = 26
         targetSdk = 37
-        // Versioning: fixes and small additions bump the patch (0.1.0 -> 0.1.1); a
-        // substantial new feature bumps the minor (0.1.x -> 0.2.0).
-        // Keep in sync with outputs/README.md.
-        versionCode = 74
-        versionName = "0.20.7"
+        // 版の付け方: 修正や小さな追加は末尾を上げる（0.1.0 → 0.1.1）。
+        // 大きな新機能は真ん中を上げる（0.1.x → 0.2.0）。outputs/README.md と合わせること。
+        versionCode = 144
+        versionName = "0.24.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("boolean", "APP_CHECK_ENABLED", appCheckEnabled.toString())
+        buildConfigField("boolean", "IN_APP_UPDATE", inAppUpdate.toString())
+        // 外すときは、すでに宣言している別の権限に置き換える（同じ権限の重複は1つにまとめられる）。
+        manifestPlaceholders["installPermission"] =
+            if (inAppUpdate) "android.permission.REQUEST_INSTALL_PACKAGES" else "android.permission.ACCESS_NETWORK_STATE"
+        if (!firebaseConfigured) resValue("string", "default_web_client_id", "000000000000-fixture.apps.googleusercontent.com")
     }
 
     signingConfigs {
@@ -72,50 +84,50 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
-            // WebRTC ships native libraries for four ABIs and they dominate the APK. Test
-            // builds are downloaded over mobile data every time something changes, and
-            // every device in the test set is arm64 — so the other three are 35 MB of
-            // nothing. Release keeps all of them until the App Bundle lands.
-            ndk { abiFilters += "arm64-v8a" }
+            // WebRTC は4種類の ABI 向けのネイティブライブラリを持ち、APK の大半を占める。試験用の版は
+            // 変更のたびにモバイル回線で落とすが、試験の端末はすべて arm64 なので、残り3つは
+            // 35MB の無駄。リリースは App Bundle にするまで全部を含める。
+            ndk { abiFilters += if (ciEmulator) "x86_64" else "arm64-v8a" }
         }
         release {
-            signingConfig = signingConfigs.findByName("release")
+            // ネイティブの簡易試験は、入っているアカウントや本番の Firebase から切り離す。
+            if (ciReleaseTests) applicationIdSuffix = ".smoke"
+            signingConfig = if (ciReleaseTests) signingConfigs.getByName("debug") else signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            if (ciReleaseTests) proguardFiles("smoke-proguard.pro")
         }
     }
+    testBuildType = if (ciReleaseTests) "release" else "debug"
 
-    // Under built-in Kotlin, kotlin.compilerOptions.jvmTarget defaults to targetCompatibility.
+    // 組み込みの Kotlin では、kotlin.compilerOptions.jvmTarget の既定は targetCompatibility。
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
 
     /**
-     * One APK per architecture, plus a universal one.
+     * 種類（ABI）ごとの APK と、どれでも動く APK を作る。
      *
-     * ## Why this exists now
+     * ## なぜ分けるか
      *
-     * Play delivers only the slice a phone needs, so an App Bundle hides this problem
-     * entirely. **Rinowa is handed out as a file over a URL**, and there the universal APK
-     * is what somebody actually downloads — four copies of every native library, of which
-     * their phone uses one.
+     * Play なら端末に要る分だけを配るので、この問題は見えない。**Rinowa は URL からファイルで配る**ので、
+     * 実際に落とされるのはどれでも動く APK になる。ネイティブライブラリが4種類入っていて、
+     * 端末が使うのはそのうち1つだけ。
      *
-     * With E2EE the native payload roughly doubled, and the gap stopped being academic:
-     * 14.6 MB became 33.5 MB for one architecture, but 44.7 MB became 120.3 MB for the
-     * universal build. **The download that used to be merely wasteful became the reason
-     * not to download.**
+     * E2EE を入れてネイティブの部分がおよそ倍になり、差が無視できなくなった。1種類なら
+     * 14.6MB → 33.5MB だが、どれでも動く版は 44.7MB → 120.3MB。**ただの無駄だった大きさが、
+     * 落とさない理由になった。**
      *
-     * The universal APK is kept because it is the one that works on anything, which matters
-     * when handing a build to a device nobody has checked. The publish script picks arm64.
+     * どれでも動く APK も残す。確かめていない端末に渡すときに要るため。公開の作業では arm64 を選ぶ。
      */
     splits {
         abi {
-            isEnable = true
+            isEnable = !ciEmulator
             reset()
             include("arm64-v8a", "armeabi-v7a", "x86_64")
             isUniversalApk = true
@@ -125,6 +137,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
 }
 
@@ -142,14 +155,17 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.kotlinx.collections.immutable)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.work.runtime)
 
-    // Firebase. Versions come from the BoM; see libs.versions.toml for why Analytics is
-    // not here yet.
+    // Firebase。版は BoM で決める。Analytics がまだ無い理由は libs.versions.toml を参照。
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.analytics)
     implementation(libs.firebase.messaging)
+    implementation(libs.firebase.appcheck)
+    releaseImplementation(libs.firebase.appcheck.playintegrity)
+    debugImplementation(libs.firebase.appcheck.debug)
 
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services)
@@ -180,4 +196,16 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.json)
+    // 本番依存へ入れず、Kotlin PSIで失敗を捨てるコードの構文を検査する。
+    testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:${libs.versions.kotlin.get()}")
+    // PSIの補助依存。既に検証済みの版へ揃え、別の古い推移依存を選ばせない。
+    testImplementation("org.jetbrains.kotlin:kotlin-reflect:1.8.21")
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.test.core)
+}
+
+// 凍結ベクタの場所はテストの作業ディレクトリと切り離す。
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("rinowa.research", rootProject.file("../research").absolutePath)
 }

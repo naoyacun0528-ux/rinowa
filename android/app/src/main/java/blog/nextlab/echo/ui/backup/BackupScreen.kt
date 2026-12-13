@@ -38,11 +38,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import blog.nextlab.echo.R
+import blog.nextlab.echo.backup.BackupPassword
 import blog.nextlab.echo.core.designsystem.RinowaTheme
 import blog.nextlab.echo.core.haptics.HapticToken
 import blog.nextlab.echo.core.haptics.LocalRinowaHaptics
@@ -56,18 +59,12 @@ import blog.nextlab.echo.ui.auth.RinowaField
 /**
  * 会話を、本人の Google ドライブに控える画面。
  *
- * **一度に一つのことだけ訊く。** 前の作りは1画面に全部載せていて、初めて開いた人は
- * 「保存します」「暗号化します」「忘れると開けません」「復旧手段はありません」
- * 「数字だけだと弱いです」「入るもの」「入らないもの」を読んでから、
- * ようやく最初の一文字を打つことになっていた。読む前に手が止まる。
+ * **一度に一つのことだけ訊く。** 前の作りは1画面に全部載せていて、初めて開いた人は 「保存します」「暗号化します」「忘れると開けません」「復旧手段はありません」
+ * 「数字だけだと弱いです」「入るもの」「入らないもの」を読んでから、 ようやく最初の一文字を打つことになっていた。読む前に手が止まる。
  *
- * 順番も逆だった。暗証番号を決めさせてから Google の許可を求めていたので、
- * 許可しなかった人は、使われない暗証番号を考えたことになる。
- * **置き場所を先に決める。** 鍵はそのあと。
+ * 順番も逆だった。暗証番号を決めさせてから Google の許可を求めていたので、 許可しなかった人は、使われない暗証番号を考えたことになる。 **置き場所を先に決める。** 鍵はそのあと。
  *
- * 分けたぶん、それぞれの段で言うことが減る。減った代わりに
- * **言うべき場所で言う**——「忘れると二度と開けません」は概要ではなく、
- * 暗証番号を打つ画面に出る。そこでしか意味を持たない。
+ * 分けたぶん、それぞれの段で言うことが減る。減った代わりに **言うべき場所で言う**——「忘れると二度と開けません」は概要ではなく、 暗証番号を打つ画面に出る。そこでしか意味を持たない。
  */
 @Composable
 fun BackupScreen(
@@ -76,6 +73,11 @@ fun BackupScreen(
     onBackUp: (String) -> Unit,
     onRestore: (String) -> Unit,
     onBack: () -> Unit,
+    destinationEmail: String? = null,
+    automaticEnabled: Boolean = false,
+    automaticStopped: Boolean = false,
+    onDisableAutomatic: () -> Unit = {},
+    onResumeAutomatic: () -> Unit = {},
 ) {
     val colors = RinowaTheme.colors
     val haptics = LocalRinowaHaptics.current
@@ -102,27 +104,37 @@ fun BackupScreen(
         haptics.perform(HapticToken.Navigation)
         when (step) {
             Step.Overview -> onBack()
-            Step.Choose -> { secret = ""; step = Step.Overview }
-            Step.Confirm -> { again = ""; mismatch = false; step = Step.Choose }
-            Step.RestorePin -> { secret = ""; step = Step.Overview }
+            Step.Choose -> {
+                secret = ""
+                step = Step.Overview
+            }
+            Step.Confirm -> {
+                again = ""
+                mismatch = false
+                step = Step.Choose
+            }
+            Step.RestorePin -> {
+                secret = ""
+                step = Step.Overview
+            }
         }
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding()
-            .padding(top = 6.dp),
+        modifier =
+            Modifier.fillMaxSize()
+                .background(colors.background)
+                .statusBarsPadding()
+                .padding(top = 6.dp)
     ) {
         Header(title = step.title, onBack = { back() })
 
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp),
+            modifier =
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp)
         ) {
             AnimatedContent(
                 targetState = step,
@@ -134,71 +146,99 @@ fun BackupScreen(
                     (slideInHorizontally(tween(280)) { it * side / 5 } + fadeIn(tween(220)))
                         .togetherWith(
                             slideOutHorizontally(tween(280)) { -it * side / 5 } +
-                                fadeOut(tween(160)),
+                                fadeOut(tween(160))
                         )
                 },
                 label = "backupStep",
             ) { current ->
                 when (current) {
-                    Step.Overview -> Overview(
-                        state = state,
-                        onConnect = {
-                            haptics.perform(HapticToken.SoftConfirm)
-                            onConnectDrive()
-                        },
-                        onStartBackup = {
-                            haptics.perform(HapticToken.Navigation)
-                            secret = ""
-                            step = Step.Choose
-                        },
-                        onStartRestore = {
-                            haptics.perform(HapticToken.Navigation)
-                            secret = ""
-                            step = Step.RestorePin
-                        },
-                    )
-
-                    Step.Choose -> ChooseSecret(
-                        secret = secret,
-                        onSecretChange = { secret = it },
-                        onNext = {
-                            haptics.perform(HapticToken.Navigation)
-                            again = ""
-                            mismatch = false
-                            step = Step.Confirm
-                        },
-                    )
-
-                    Step.Confirm -> ConfirmSecret(
-                        again = again,
-                        mismatch = mismatch,
-                        busy = state.busy,
-                        onAgainChange = { again = it; mismatch = false },
-                        onDone = {
-                            if (again == secret) {
+                    Step.Overview ->
+                        Overview(
+                            state = state,
+                            destinationEmail = destinationEmail,
+                            onConnect = {
                                 haptics.perform(HapticToken.SoftConfirm)
-                                onBackUp(secret)
-                            } else {
-                                // **打ち間違いは失敗ではない。** 消して、その場で言う。
-                                haptics.perform(HapticToken.Warning)
-                                mismatch = true
-                                again = ""
-                            }
-                        },
-                    )
+                                onConnectDrive()
+                            },
+                            onStartBackup = {
+                                haptics.perform(HapticToken.Navigation)
+                                secret = ""
+                                step = Step.Choose
+                            },
+                            onStartRestore = {
+                                haptics.perform(HapticToken.Navigation)
+                                secret = ""
+                                step = Step.RestorePin
+                            },
+                        )
 
-                    Step.RestorePin -> RestoreSecret(
-                        secret = secret,
-                        busy = state.busy,
-                        onSecretChange = { secret = it },
-                        onDone = {
-                            haptics.perform(HapticToken.SoftConfirm)
-                            onRestore(secret)
-                        },
-                    )
+                    Step.Choose ->
+                        ChooseSecret(
+                            secret = secret,
+                            onSecretChange = { secret = it },
+                            onNext = {
+                                haptics.perform(HapticToken.Navigation)
+                                again = ""
+                                mismatch = false
+                                step = Step.Confirm
+                            },
+                        )
+
+                    Step.Confirm ->
+                        ConfirmSecret(
+                            again = again,
+                            mismatch = mismatch,
+                            busy = state.busy,
+                            onAgainChange = {
+                                again = it
+                                mismatch = false
+                            },
+                            onDone = {
+                                if (again == secret) {
+                                    haptics.perform(HapticToken.SoftConfirm)
+                                    onBackUp(secret)
+                                } else {
+                                    // **打ち間違いは失敗ではない。** 消して、その場で言う。
+                                    haptics.perform(HapticToken.Warning)
+                                    mismatch = true
+                                    again = ""
+                                }
+                            },
+                        )
+
+                    Step.RestorePin ->
+                        RestoreSecret(
+                            secret = secret,
+                            busy = state.busy,
+                            onSecretChange = { secret = it },
+                            onDone = {
+                                haptics.perform(HapticToken.SoftConfirm)
+                                onRestore(secret)
+                            },
+                        )
                 }
             }
 
+            if (step == Step.Overview) {
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    when {
+                        automaticEnabled -> stringResource(R.string.backup_auto_enabled)
+                        automaticStopped -> stringResource(R.string.backup_auto_stopped)
+                        else -> stringResource(R.string.backup_auto_first_save)
+                    },
+                    style = RinowaTheme.type.listPreview,
+                    color = colors.textSecondary,
+                )
+                if (automaticEnabled)
+                    QuietButton(enabled = !state.busy, onClick = onDisableAutomatic) { tint ->
+                        QuietButtonLabel(stringResource(R.string.backup_auto_stop), tint)
+                    }
+                else if (automaticStopped)
+                    QuietButton(enabled = !state.busy, onClick = onResumeAutomatic) { tint ->
+                        QuietButtonLabel(stringResource(R.string.backup_auto_resume), tint)
+                    }
+            }
             Spacer(Modifier.height(18.dp))
             NoticeBanner(text = state.message, isError = state.failed)
             Spacer(Modifier.height(40.dp))
@@ -208,7 +248,7 @@ fun BackupScreen(
 
 private enum class Step(val title: String) {
     Overview("バックアップ"),
-    Choose("暗証番号を決める"),
+    Choose("バックアップパスワードを設定"),
     Confirm("もう一度入力"),
     RestorePin("バックアップから復元"),
 }
@@ -218,6 +258,7 @@ private enum class Step(val title: String) {
 @Composable
 private fun Overview(
     state: BackupUiState,
+    destinationEmail: String?,
     onConnect: () -> Unit,
     onStartBackup: () -> Unit,
     onStartRestore: () -> Unit,
@@ -227,19 +268,19 @@ private fun Overview(
 
     Column {
         Text(
-            text = "メッセージを、あなた自身の Google ドライブに保存します。",
+            text = stringResource(R.string.backup_intro_drive),
             style = type.listName,
             color = colors.textPrimary,
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "保存する前に、この端末で暗号化します。",
+            text = stringResource(R.string.backup_intro_encrypted_here),
             style = type.listPreview,
             color = colors.textSecondary,
         )
 
         Spacer(Modifier.height(26.dp))
-        DriveRow(connected = state.connected)
+        DriveRow(connected = state.connected, destinationEmail = destinationEmail)
 
         Spacer(Modifier.height(22.dp))
         if (!state.connected) {
@@ -277,13 +318,13 @@ private fun ChooseSecret(secret: String, onSecretChange: (String) -> Unit, onNex
 
     Column {
         Text(
-            text = "暗証番号を忘れると、二度と開けません。",
+            text = stringResource(R.string.backup_password_intro),
             style = type.listName,
             color = colors.danger,
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "復旧の手段はありません。作りません。",
+            text = stringResource(R.string.backup_password_separate_warning),
             style = type.listPreview,
             color = colors.textSecondary,
         )
@@ -292,19 +333,19 @@ private fun ChooseSecret(secret: String, onSecretChange: (String) -> Unit, onNex
         SecretField(
             value = secret,
             onValueChange = onSecretChange,
-            placeholder = "暗証番号",
+            placeholder = stringResource(R.string.backup_password_label),
             imeAction = ImeAction.Next,
-            onSubmit = { if (secret.length >= MIN_SECRET) onNext() },
+            onSubmit = { if (BackupPassword.valid(secret)) onNext() },
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "4文字以上。長い合言葉のほうが、比べものにならないほど強くなります。",
+            text = stringResource(R.string.backup_password_rules),
             style = type.labelSmall,
             color = colors.textTertiary,
         )
 
         Spacer(Modifier.height(22.dp))
-        PrimaryButton(enabled = secret.length >= MIN_SECRET, onClick = onNext) { tint ->
+        PrimaryButton(enabled = BackupPassword.valid(secret), onClick = onNext) { tint ->
             PrimaryButtonLabel(text = "次へ", color = tint)
         }
     }
@@ -323,7 +364,7 @@ private fun ConfirmSecret(
 
     Column {
         Text(
-            text = "確認のため、同じものをもう一度入力してください。",
+            text = stringResource(R.string.backup_password_confirm_prompt),
             style = type.listName,
             color = colors.textPrimary,
         )
@@ -332,14 +373,14 @@ private fun ConfirmSecret(
         SecretField(
             value = again,
             onValueChange = onAgainChange,
-            placeholder = "暗証番号（確認）",
+            placeholder = stringResource(R.string.backup_password_confirm_label),
             imeAction = ImeAction.Done,
             onSubmit = { if (again.isNotEmpty()) onDone() },
         )
         if (mismatch) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "一致しません。もう一度入力してください。",
+                text = stringResource(R.string.backup_password_mismatch),
                 style = type.labelSmall,
                 color = colors.danger,
             )
@@ -364,14 +405,13 @@ private fun RestoreSecret(
 
     Column {
         Text(
-            text = "バックアップを取ったときの暗証番号を入力してください。",
+            text = stringResource(R.string.backup_restore_password_prompt),
             style = type.listName,
             color = colors.textPrimary,
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "復元しても、相手にはもう一度届きません。" +
-                "この端末が読めなかった分を、読めるようにするだけです。",
+            text = stringResource(R.string.backup_restore_not_resent) + "この端末が読めなかった分を、読めるようにするだけです。",
             style = type.listPreview,
             color = colors.textSecondary,
         )
@@ -380,13 +420,13 @@ private fun RestoreSecret(
         SecretField(
             value = secret,
             onValueChange = onSecretChange,
-            placeholder = "暗証番号",
+            placeholder = stringResource(R.string.backup_password_label),
             imeAction = ImeAction.Done,
-            onSubmit = { if (secret.length >= MIN_SECRET) onDone() },
+            onSubmit = { if (secret.isNotEmpty()) onDone() },
         )
 
         Spacer(Modifier.height(22.dp))
-        PrimaryButton(enabled = !busy && secret.length >= MIN_SECRET, onClick = onDone) { tint ->
+        PrimaryButton(enabled = !busy && secret.isNotEmpty(), onClick = onDone) { tint ->
             PrimaryButtonLabel(text = if (busy) "処理中…" else "復元する", color = tint)
         }
     }
@@ -397,8 +437,7 @@ private fun RestoreSecret(
 /**
  * 暗証番号の欄。**隠したままにしない。**
  *
- * 打ったものが一度も見えないと、決める欄と確認欄で同じ打ち間違いをすることがある。
- * その二つが揃うと、**開けないバックアップが黙って出来上がる**。
+ * 打ったものが一度も見えないと、決める欄と確認欄で同じ打ち間違いをすることがある。 その二つが揃うと、**開けないバックアップが黙って出来上がる**。
  * 目のボタンは飾りではなく、その組み合わせを潰すためにある。
  */
 @Composable
@@ -417,28 +456,29 @@ private fun SecretField(
         value = value,
         onValueChange = onValueChange,
         placeholder = placeholder,
-        keyboardOptions = KeyboardOptions(
-            // NumberPassword にしない。合言葉も受け付ける欄なのに、数字の
-            // キーパッドを出すと「数字を入れるもの」と黙って伝えてしまう。
-            keyboardType = KeyboardType.Password,
-            imeAction = imeAction,
-        ),
-        keyboardActions = KeyboardActions(
-            onNext = { onSubmit() },
-            onDone = { onSubmit() },
-        ),
-        visualTransformation = if (visible) {
-            VisualTransformation.None
-        } else {
-            PasswordVisualTransformation()
-        },
+        keyboardOptions =
+            KeyboardOptions(
+                // NumberPassword にしない。合言葉も受け付ける欄なのに、数字の
+                // キーパッドを出すと「数字を入れるもの」と黙って伝えてしまう。
+                keyboardType = KeyboardType.Password,
+                imeAction = imeAction,
+            ),
+        keyboardActions =
+            KeyboardActions(
+                onNext = { onSubmit() },
+                onDone = { onSubmit() },
+            ),
+        visualTransformation =
+            if (visible) {
+                VisualTransformation.None
+            } else {
+                PasswordVisualTransformation()
+            },
         trailing = {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .clickable {
+                modifier =
+                    Modifier.size(48.dp).clip(CircleShape).clickable {
                         haptics.perform(HapticToken.Selection)
                         visible = !visible
                     },
@@ -455,32 +495,42 @@ private fun SecretField(
 
 /** 置き場所が繋がっているかどうか。**文字だけでなく印でも示す。** */
 @Composable
-private fun DriveRow(connected: Boolean) {
+private fun DriveRow(connected: Boolean, destinationEmail: String?) {
     val colors = RinowaTheme.colors
     val type = RinowaTheme.type
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(colors.surfaceSunken)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+        modifier =
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.surfaceSunken)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("Google ドライブ", style = type.listName, color = colors.textPrimary)
+            Text(
+                stringResource(R.string.backup_destination_drive),
+                style = type.listName,
+                color = colors.textPrimary,
+            )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = if (connected) "接続済み" else "まだ接続していません",
+                text =
+                    when {
+                        connected -> destinationEmail?.let { "$it · 接続済み" } ?: "接続済み"
+                        destinationEmail != null ->
+                            "$destinationEmail · アカウントに設定済み（この端末の許可を確認してください）"
+                        else -> "まだ保存先を設定していません"
+                    },
                 style = type.labelSmall,
                 color = if (connected) colors.textSecondary else colors.textTertiary,
             )
         }
         Box(
-            modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(if (connected) colors.success else colors.outline),
+            modifier =
+                Modifier.size(10.dp)
+                    .clip(CircleShape)
+                    .background(if (connected) colors.success else colors.outline)
         )
     }
 }
@@ -488,8 +538,7 @@ private fun DriveRow(connected: Boolean) {
 /**
  * 中身の話。**畳んでおく。**
  *
- * 消さないのは、消すと「何が入るか分からないもの」を預けさせることになるから。
- * 開いたままにしないのは、初めて来た人がここで止まるから。
+ * 消さないのは、消すと「何が入るか分からないもの」を預けさせることになるから。 開いたままにしないのは、初めて来た人がここで止まるから。
  */
 @Composable
 private fun Details() {
@@ -503,21 +552,19 @@ private fun Details() {
             text = if (open) "何が保存されるか  −" else "何が保存されるか  ＋",
             style = type.labelSmall,
             color = colors.textSecondary,
-            modifier = Modifier.clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) {
-                haptics.perform(HapticToken.Selection)
-                open = !open
-            },
+            modifier =
+                Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) {
+                    haptics.perform(HapticToken.Selection)
+                    open = !open
+                },
         )
         if (open) {
             Spacer(Modifier.height(10.dp))
             Line("入るもの: メッセージ本文と、写真や動画の取り出しに必要な鍵。")
-            Line(
-                "入らないもの: 写真や動画そのもの。保管庫から取り直せるので、" +
-                    "あなたのドライブを埋めません。",
-            )
+            Line("入らないもの: 写真や動画そのもの。保管庫から取り直せるので、" + "あなたのドライブを埋めません。")
             Line("Google からも、開発者からも、中身は読めません。")
         }
     }
@@ -543,14 +590,15 @@ private fun Header(title: String, onBack: () -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(start = 18.dp, bottom = 6.dp),
     ) {
         Text(
-            text = "戻る",
+            text = stringResource(R.string.action_back),
             style = type.labelSmall,
             color = colors.textSecondary,
-            modifier = Modifier.clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onBack,
-            ),
+            modifier =
+                Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onBack,
+                ),
         )
         Spacer(Modifier.width(18.dp))
         // 段が変わると題名も変わる。**今どこにいるかは題名が持つ。**
@@ -565,17 +613,10 @@ private fun Header(title: String, onBack: () -> Unit) {
 }
 
 /** 別の場所で進んでいる作業について、画面が出すもの。 */
-class BackupUiState(
+data class BackupUiState(
     val busy: Boolean = false,
     val connected: Boolean = false,
     val hasBackup: Boolean = false,
     val message: String? = null,
     val failed: Boolean = false,
 )
-
-/**
- * 4文字。それより短いのは、誰かが選んだ長さとは言えない。
- *
- * 推奨ではなく下限。正直な助言は欄の下の文にあり、そこには合言葉を使えと書いてある。
- */
-private const val MIN_SECRET = 4

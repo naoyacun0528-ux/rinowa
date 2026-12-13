@@ -41,7 +41,10 @@ exifinterface = "1.4.1"
 # Continuation build of upstream WebRTC. org.webrtc:google-webrtc stopped in 2021.
 webrtc = "125.6422.07"
 # E2EE。Olm/Megolm の Rust 実装（Matrix）。Apache-2.0。既製 AAR で NDK ビルド不要。
-matrixCrypto = "26.1.4"
+matrixCrypto = "26.05.12"
+work = "2.12.0"
+androidxTest = "1.7.0"
+androidxTestExt = "1.3.0"
 
 [libraries]
 webrtc = { group = "io.github.webrtc-sdk", name = "android", version.ref = "webrtc" }
@@ -76,6 +79,13 @@ firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
 firebase-firestore = { group = "com.google.firebase", name = "firebase-firestore" }
 firebase-analytics = { group = "com.google.firebase", name = "firebase-analytics" }
 firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }
+firebase-appcheck = { group = "com.google.firebase", name = "firebase-appcheck" }
+firebase-appcheck-playintegrity = { group = "com.google.firebase", name = "firebase-appcheck-playintegrity" }
+firebase-appcheck-debug = { group = "com.google.firebase", name = "firebase-appcheck-debug" }
+androidx-work-runtime = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "work" }
+androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTest" }
+androidx-test-core = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTest" }
+androidx-test-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestExt" }
 
 # Google sign-in goes through Credential Manager; the old GoogleSignIn API is deprecated.
 androidx-credentials = { group = "androidx.credentials", name = "credentials", version.ref = "credentials" }

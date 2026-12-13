@@ -2,6 +2,7 @@ package blog.nextlab.echo.ui.direct
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,17 +13,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -34,12 +32,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import blog.nextlab.echo.R
 import blog.nextlab.echo.core.designsystem.RinowaDimens
 import blog.nextlab.echo.core.designsystem.RinowaTheme
 import blog.nextlab.echo.core.designsystem.glassFace
@@ -51,12 +53,10 @@ import blog.nextlab.echo.direct.DirectTier
 /**
  * Rinowa Direct — Direct-1 の検証画面。
  *
- * 製品ではなく開発用。Direct-1 の全部は「Android 2台が、間にサーバーを置かずに
- * 文字列を渡せる」という主張で、それが示されるか示されないかがここで決まる。
+ * 製品ではなく開発用。Direct-1 の全部は「Android 2台が、間にサーバーを置かずに 文字列を渡せる」という主張で、それが示されるか示されないかがここで決まる。
  * docs/ROADMAP.md は、ここに数字が出なければ Direct-2 を始めないと明記している。
  *
- * この画面のどれも、Rinowa Direct の最終的な振る舞いではない。段の切り替えがあるのは
- * *開発者*が段を比べる必要があるからで、製品は自分で選び、誰にもラジオボタンを見せない。
+ * この画面のどれも、Rinowa Direct の最終的な振る舞いではない。段の切り替えがあるのは *開発者*が段を比べる必要があるからで、製品は自分で選び、誰にもラジオボタンを見せない。
  */
 @Composable
 fun DirectLabScreen(onBack: () -> Unit) {
@@ -65,15 +65,14 @@ fun DirectLabScreen(onBack: () -> Unit) {
     val haptics = LocalRinowaHaptics.current
     val context = LocalContext.current
 
-    val viewModel: DirectLabViewModel = viewModel(
-        factory = viewModelFactory { initializer { DirectLabViewModel(context) } },
-    )
+    val viewModel: DirectLabViewModel =
+        viewModel(factory = viewModelFactory { initializer { DirectLabViewModel(context) } })
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { granted ->
-        viewModel.onPermissionResult(granted.values.all { it })
-    }
+    val permissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            granted ->
+            viewModel.onPermissionResult(granted.values.all { it })
+        }
 
     // ViewModel に聞き、ViewModel が端末に聞く。この一覧をここにもう1つ持ったせいで
     // 両者がずれ、We2 では起動すらできなくなった。
@@ -94,46 +93,45 @@ fun DirectLabScreen(onBack: () -> Unit) {
     // 無線は電池を食うので、探索の寿命はこの画面の寿命ちょうど。
     DisposableEffect(Unit) { onDispose { viewModel.stop() } }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding(),
-    ) {
+    Column(modifier = Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = RinowaDimens.screenPadding, top = 10.dp, bottom = 10.dp),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(start = RinowaDimens.screenPadding, top = 10.dp, bottom = 10.dp),
         ) {
             Text(
-                text = "Rinowa Direct",
+                text = stringResource(R.string.direct_lab_title),
                 style = type.screenTitle,
                 color = colors.textPrimary,
                 modifier = Modifier.weight(1f),
             )
             Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable {
-                        haptics.perform(HapticToken.Navigation)
-                        onBack()
-                    }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                modifier =
+                    Modifier.clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            haptics.perform(HapticToken.Navigation)
+                            onBack()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
-                Text("閉じる", style = type.label, color = colors.accent)
+                Text(
+                    stringResource(R.string.action_close),
+                    style = type.label,
+                    color = colors.accent,
+                )
             }
         }
 
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
+            modifier =
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
         ) {
             Text(
-                text = "サーバーを通さずに文字列を渡せるかだけを見る画面です。" +
-                    "製品ではこの選択は自動で、利用者には見えません。",
+                text =
+                    stringResource(R.string.direct_lab_intro) + "製品ではこの選択は自動で、利用者には見えません。",
                 style = type.labelSmall,
                 color = colors.textTertiary,
             )
@@ -142,7 +140,7 @@ fun DirectLabScreen(onBack: () -> Unit) {
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TierChip(
-                    label = "Nearby（圏外でも可）",
+                    label = stringResource(R.string.direct_lab_transport_nearby),
                     selected = viewModel.tier == DirectTier.Nearby,
                     onClick = {
                         haptics.perform(HapticToken.Selection)
@@ -151,7 +149,7 @@ fun DirectLabScreen(onBack: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
                 TierChip(
-                    label = "同一LAN（将来iPhone）",
+                    label = stringResource(R.string.direct_lab_transport_lan),
                     selected = viewModel.tier == DirectTier.Lan,
                     onClick = {
                         haptics.perform(HapticToken.Selection)
@@ -167,7 +165,7 @@ fun DirectLabScreen(onBack: () -> Unit) {
             // 「繋がった」は回線が無くても動くことを何も言わない。
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TierChip(
-                    label = "速度優先",
+                    label = stringResource(R.string.direct_lab_mode_fast),
                     selected = viewModel.preference == DirectPreference.Fastest,
                     onClick = {
                         haptics.perform(HapticToken.Selection)
@@ -176,7 +174,7 @@ fun DirectLabScreen(onBack: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
                 TierChip(
-                    label = "オフライン優先",
+                    label = stringResource(R.string.direct_lab_mode_low_power),
                     selected = viewModel.preference == DirectPreference.OfflineCapable,
                     onClick = {
                         haptics.perform(HapticToken.Selection)
@@ -188,11 +186,12 @@ fun DirectLabScreen(onBack: () -> Unit) {
 
             Spacer(Modifier.height(6.dp))
             Text(
-                text = if (viewModel.preference == DirectPreference.OfflineCapable) {
-                    "Bluetooth だけを使います。遅いですが、ネットワークが無くても繋がります。"
-                } else {
-                    "使える中で一番速い経路を選びます。同じWi-Fiにいると Wi-Fi になります。"
-                },
+                text =
+                    if (viewModel.preference == DirectPreference.OfflineCapable) {
+                        "広告・探索を低消費電力にします。転送媒体と圏外動作は別途確認します。"
+                    } else {
+                        "Nearbyが使用できる通信媒体を選びます。転送速度を優先する設定です。"
+                    },
                 style = type.labelSmall,
                 color = colors.textTertiary,
             )
@@ -201,13 +200,17 @@ fun DirectLabScreen(onBack: () -> Unit) {
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .glassFace(shape = RoundedCornerShape(16.dp), elevation = 2.dp)
-                    .padding(14.dp),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .glassFace(shape = RoundedCornerShape(16.dp), elevation = 2.dp)
+                        .padding(14.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("この端末の名前", style = type.labelSmall, color = colors.textTertiary)
+                    Text(
+                        stringResource(R.string.direct_lab_device_name),
+                        style = type.labelSmall,
+                        color = colors.textTertiary,
+                    )
                     Spacer(Modifier.height(2.dp))
                     Text(viewModel.myLabel, style = type.listName, color = colors.textPrimary)
                 }
@@ -230,18 +233,18 @@ fun DirectLabScreen(onBack: () -> Unit) {
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable {
-                        haptics.perform(HapticToken.Selection)
-                        viewModel.toggleAutoConnect()
-                    }
-                    .padding(vertical = 10.dp),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            haptics.perform(HapticToken.Selection)
+                            viewModel.toggleAutoConnect()
+                        }
+                        .padding(vertical = 10.dp),
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "見つけたら自動で接続",
+                        text = stringResource(R.string.direct_lab_auto_connect),
                         style = type.label,
                         color = colors.textPrimary,
                     )
@@ -249,11 +252,12 @@ fun DirectLabScreen(onBack: () -> Unit) {
                     Text(
                         // ここでは切のほうが異常な設定。製品は誰にも接続を押させない。
                         // 探索と接続を別々に計るためだけにある。
-                        text = if (viewModel.autoConnect) {
-                            "製品と同じ挙動です。"
-                        } else {
-                            "手動。発見と接続の時間を別々に測るとき用。"
-                        },
+                        text =
+                            if (viewModel.autoConnect) {
+                                "製品と同じ挙動です。"
+                            } else {
+                                "手動。発見と接続の時間を別々に測るとき用。"
+                            },
                         style = type.labelSmall,
                         color = colors.textTertiary,
                     )
@@ -272,16 +276,21 @@ fun DirectLabScreen(onBack: () -> Unit) {
             }
 
             Spacer(Modifier.height(18.dp))
-            Text("見つかった端末", style = type.label, color = colors.textSecondary)
+            Text(
+                stringResource(R.string.direct_lab_found_devices),
+                style = type.label,
+                color = colors.textSecondary,
+            )
             Spacer(Modifier.height(8.dp))
 
             if (viewModel.peers.isEmpty()) {
                 Text(
-                    text = if (viewModel.discovering) {
-                        "探しています…"
-                    } else {
-                        "「探す」を両方の端末で押してください。"
-                    },
+                    text =
+                        if (viewModel.discovering) {
+                            "探しています…"
+                        } else {
+                            "「探す」を両方の端末で押してください。"
+                        },
                     style = type.listPreview,
                     color = colors.textTertiary,
                 )
@@ -290,11 +299,11 @@ fun DirectLabScreen(onBack: () -> Unit) {
             viewModel.peers.forEach { peer ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .glassFace(shape = RoundedCornerShape(14.dp), elevation = 2.dp)
-                        .padding(12.dp),
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .glassFace(shape = RoundedCornerShape(14.dp), elevation = 2.dp)
+                            .padding(12.dp),
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
@@ -303,16 +312,18 @@ fun DirectLabScreen(onBack: () -> Unit) {
                             color = colors.textPrimary,
                         )
                         Text(
-                            text = listOfNotNull(
-                                viewModel.stateOf(peer.endpointId),
-                                viewModel.mediumOf(peer.endpointId),
-                            ).joinToString(" ・ "),
+                            text =
+                                listOfNotNull(
+                                        viewModel.stateOf(peer.endpointId),
+                                        viewModel.mediumOf(peer.endpointId),
+                                    )
+                                    .joinToString(" ・ "),
                             style = type.labelSmall,
                             color = colors.textTertiary,
                         )
                     }
                     ActionButton(
-                        label = if (viewModel.isConnected(peer.endpointId)) "Hello" else "接続",
+                        label = if (viewModel.isConnected(peer.endpointId)) "往復を測る" else "接続",
                         onClick = {
                             haptics.perform(HapticToken.Send)
                             if (viewModel.isConnected(peer.endpointId)) {
@@ -335,15 +346,19 @@ fun DirectLabScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("通話できる回線か確認", style = type.label, color = colors.textSecondary)
                     Text(
-                        text = "相手は要りません。回線ごとに1回ずつ実行して比べます",
+                        stringResource(R.string.direct_lab_network_check_title),
+                        style = type.label,
+                        color = colors.textSecondary,
+                    )
+                    Text(
+                        text = stringResource(R.string.direct_lab_network_check_body),
                         style = type.labelSmall,
                         color = colors.textTertiary,
                     )
                 }
                 ActionButton(
-                    label = "確認",
+                    label = stringResource(R.string.direct_lab_run_check),
                     onClick = {
                         haptics.perform(HapticToken.SoftConfirm)
                         viewModel.probeNetwork()
@@ -357,15 +372,19 @@ fun DirectLabScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Yosegi v1 の実機計測", style = type.label, color = colors.textSecondary)
                     Text(
-                        text = "encode / decode / 連続処理。1秒ほどかかります",
+                        stringResource(R.string.direct_lab_codec_benchmark_title),
+                        style = type.label,
+                        color = colors.textSecondary,
+                    )
+                    Text(
+                        text = stringResource(R.string.direct_lab_codec_benchmark_body),
                         style = type.labelSmall,
                         color = colors.textTertiary,
                     )
                 }
                 ActionButton(
-                    label = "計測",
+                    label = stringResource(R.string.direct_lab_run_benchmark),
                     onClick = {
                         haptics.perform(HapticToken.Send)
                         viewModel.runWireBenchmark()
@@ -379,15 +398,19 @@ fun DirectLabScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("E2EE の往復確認", style = type.label, color = colors.textSecondary)
                     Text(
-                        text = "鍵を公開して暗号化・復号を1往復。相手は要りません",
+                        stringResource(R.string.direct_lab_e2ee_roundtrip_title),
+                        style = type.label,
+                        color = colors.textSecondary,
+                    )
+                    Text(
+                        text = stringResource(R.string.direct_lab_e2ee_roundtrip_body),
                         style = type.labelSmall,
                         color = colors.textTertiary,
                     )
                 }
                 ActionButton(
-                    label = "検証",
+                    label = stringResource(R.string.direct_lab_run_verify),
                     onClick = {
                         haptics.perform(HapticToken.Send)
                         viewModel.runCryptoProbe()
@@ -396,7 +419,11 @@ fun DirectLabScreen(onBack: () -> Unit) {
             }
 
             Spacer(Modifier.height(20.dp))
-            Text("記録", style = type.label, color = colors.textSecondary)
+            Text(
+                stringResource(R.string.direct_lab_log),
+                style = type.label,
+                color = colors.textSecondary,
+            )
             Spacer(Modifier.height(8.dp))
             viewModel.log.forEach { line ->
                 Text(
@@ -423,11 +450,12 @@ private fun TierChip(
     val colors = RinowaTheme.colors
     val type = RinowaTheme.type
     Box(
-        modifier = modifier
-            .height(46.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) colors.accentSoft else colors.surfaceSunken)
-            .clickable(onClick = onClick),
+        modifier =
+            modifier
+                .height(46.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (selected) colors.accentSoft else colors.surfaceSunken)
+                .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -443,19 +471,19 @@ private fun Toggle(on: Boolean) {
     val colors = RinowaTheme.colors
     val progress by animateFloatAsState(if (on) 1f else 0f, label = "toggle")
     Box(
-        modifier = Modifier
-            .width(48.dp)
-            .height(28.dp)
-            .clip(RoundedCornerShape(percent = 50))
-            .background(lerp(colors.surfaceSunken, colors.accent, progress)),
+        modifier =
+            Modifier.width(48.dp)
+                .height(28.dp)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(lerp(colors.surfaceSunken, colors.accent, progress))
     ) {
         Box(
-            modifier = Modifier
-                .padding(3.dp)
-                .offset(x = (progress * 20f).dp)
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(Color.White),
+            modifier =
+                Modifier.padding(3.dp)
+                    .offset(x = (progress * 20f).dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
         )
     }
 }
@@ -465,11 +493,11 @@ private fun ActionButton(label: String, onClick: () -> Unit) {
     val colors = RinowaTheme.colors
     val type = RinowaTheme.type
     Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.accent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+        modifier =
+            Modifier.clip(RoundedCornerShape(12.dp))
+                .background(colors.accent)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 9.dp)
     ) {
         Text(
             text = label,
@@ -478,4 +506,3 @@ private fun ActionButton(label: String, onClick: () -> Unit) {
         )
     }
 }
-

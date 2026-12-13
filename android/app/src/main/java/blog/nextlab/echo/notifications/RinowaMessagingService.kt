@@ -13,33 +13,27 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import blog.nextlab.echo.MainActivity
 import blog.nextlab.echo.R
-import blog.nextlab.echo.auth.AuthState
 import blog.nextlab.echo.calls.IncomingCallService
-import blog.nextlab.echo.core.model.ConversationId
-import blog.nextlab.echo.core.model.UserId
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import kotlinx.coroutines.launch
 
 /**
  * push を受けて画面に出す。
  *
- * サーバーが送るのは `data` の payload だけで、`notification` は送らない。
- * `notification` にすると、アプリが背面にいる間は Android が自分で通知を描く。
- * 便利そうに見えて判断を奪う（本文をロック画面に出すかどうかという受け取る側の設定が、
- * サーバー側で適用されるか、まったく効かないかになる）。ここで組み立てれば、
+ * サーバーが送るのは `data` の payload だけで、`notification` は送らない。 `notification` にすると、アプリが背面にいる間は Android
+ * が自分で通知を描く。 便利そうに見えて判断を奪う（本文をロック画面に出すかどうかという受け取る側の設定が、 サーバー側で適用されるか、まったく効かないかになる）。ここで組み立てれば、
  * その選択は表示する端末で守られる。
  *
- * push が届いた時点でアプリが動いているという意味でもある。だから本文を復号してから
- * 表示できる。`notification` payload では絶対にできない（本文が読める形で届く必要がある）。
+ * push が届いた時点でアプリが動いているという意味でもある。だから本文を復号してから 表示できる。`notification` payload
+ * では絶対にできない（本文が読める形で届く必要がある）。
  */
 class RinowaMessagingService : FirebaseMessagingService() {
 
     /**
      * 新しいトークン。初回か、Firebase が入れ替えたとき。
      *
-     * 手元に保存し、誰かがサインインしたら [PushTokenRegistrar] が送る。
-     * このコールバックはサインイン前にも来るし、誰の下にも無いトークンは誰にも届かない。
+     * 手元に保存し、誰かがサインインしたら [PushTokenRegistrar] が送る。 このコールバックはサインイン前にも来るし、誰の下にも無いトークンは誰にも届かない。
      */
     override fun onNewToken(token: String) {
         PushTokenRegistrar.rememberPendingToken(applicationContext, token)
@@ -52,6 +46,8 @@ class RinowaMessagingService : FirebaseMessagingService() {
         // 分かれ、ここで直せるのは片方だけ。種類と会話は経路情報で、本文は書かない。
         android.util.Log.i("Rinowa/push", "received type=" + data["type"].orEmpty())
         val conversationId = data["conversationId"] ?: return
+        val owner = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        if (data["recipientId"] != null && data["recipientId"] != owner) return
 
         // 通話はメッセージではないので、メッセージとして出さない。ロック画面の上で、
         // 応答と拒否を付けて鳴らす（IncomingCallNotifier を参照）。
@@ -65,8 +61,9 @@ class RinowaMessagingService : FirebaseMessagingService() {
                     context = applicationContext,
                     callId = callId,
                     conversationId = conversationId,
-                    callerName = data["senderName"]?.takeIf { it.isNotBlank() }
-                        ?: data["title"].orEmpty().ifEmpty { "着信" },
+                    callerName =
+                        data["senderName"]?.takeIf { it.isNotBlank() }
+                            ?: data["title"].orEmpty().ifEmpty { "着信" },
                     kindLabel = kindLabel,
                 )
             }
@@ -77,8 +74,16 @@ class RinowaMessagingService : FirebaseMessagingService() {
         // 目を向けている当人の手の中の端末を震わせることになる。ActiveConversation を参照。
         if (ActiveConversation.isOpen(conversationId)) return
 
-        val title = data["title"].orEmpty().ifEmpty { getString(R.string.app_name) }
-        val pushed = data["body"].orEmpty()
+        val title =
+            data["senderName"]?.takeIf { it.isNotBlank() }
+                ?: data["title"]?.takeIf { it.isNotBlank() }
+                ?: getString(R.string.app_name)
+        val localBody =
+            (applicationContext as? blog.nextlab.echo.RinowaApplication)
+                ?.services
+                ?.settings
+                ?.localNotificationShowsBody() ?: true
+        val showBody = localBody && data["showBody"] != "0"
 
         // 本文を push から読まず取りに行く理由。
         //
@@ -88,27 +93,15 @@ class RinowaMessagingService : FirebaseMessagingService() {
         //
         // なので Signal と同じ形にする。push は肩を叩くだけで、**この端末がメッセージを
         // 取りに行き、自分の鍵で開く**。本文はロック画面まで届くが、間の誰にも届かない。
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            val opened = openLatest(conversationId)
-            show(
-                applicationContext,
-                conversationId,
-                title,
-                opened ?: pushed.ifEmpty { "新しいメッセージ" },
-            )
-        }
-    }
-
-    /** 端末が読めなければ null。呼び出し側は本文なしで通知を出す。 */
-    private suspend fun openLatest(conversationId: String): String? {
-        val app = applicationContext as? blog.nextlab.echo.RinowaApplication ?: return null
-        val services = app.services ?: return null
-        val me = (services.auth.state.value as? AuthState.SignedIn)
-            ?.user?.uid ?: return null
-
-        return services.messages.newestBody(
-            ConversationId(conversationId),
-            UserId(me),
+        MessageNotificationWorker.enqueue(
+            applicationContext,
+            owner,
+            conversationId,
+            title,
+            data["senderId"],
+            data["messageId"],
+            showBody,
+            message.sentTime,
         )
     }
 
@@ -123,8 +116,7 @@ class RinowaMessagingService : FirebaseMessagingService() {
         /**
          * 最初の通知を待たず、先に作る。
          *
-         * メッセージが届くまで存在しないチャンネルは、Android の設定であらかじめ
-         * 調整できない。静かにしたい人は、一度音が鳴ったあとでしかそう言えなくなる。
+         * メッセージが届くまで存在しないチャンネルは、Android の設定であらかじめ 調整できない。静かにしたい人は、一度音が鳴ったあとでしかそう言えなくなる。
          */
         fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -133,70 +125,93 @@ class RinowaMessagingService : FirebaseMessagingService() {
 
             manager.createNotificationChannel(
                 NotificationChannel(
-                    CHANNEL_MESSAGES,
-                    "メッセージ",
-                    NotificationManager.IMPORTANCE_HIGH,
-                ).apply {
-                    description = "友達から届いたメッセージ"
-                    enableVibration(true)
-                },
+                        CHANNEL_MESSAGES,
+                        "メッセージ",
+                        NotificationManager.IMPORTANCE_HIGH,
+                    )
+                    .apply {
+                        description = "友達から届いたメッセージ"
+                        enableVibration(true)
+                    }
             )
         }
 
         /**
          * その会話の通知を消す。
          *
-         * 会話を開いている＝もう読んでいるので、通知が残っていると「まだ読んでいない何かが
-         * ある」と言い続けることになる。開いた時点と、開いたまま次が届いた時点で呼ぶ。
+         * 会話を開いている＝もう読んでいるので、通知が残っていると「まだ読んでいない何かが ある」と言い続けることになる。開いた時点と、開いたまま次が届いた時点で呼ぶ。
          */
         fun dismiss(context: Context, conversationId: String) {
+            MessageNotificationWorker.dismiss(context, conversationId)
             // swallow-ok: 消えなかった通知は残るだけで、消し方を報告しても誰も直せない。
             runCatching {
                 NotificationManagerCompat.from(context).cancel(conversationId.hashCode())
             }
         }
 
-        fun show(context: Context, conversationId: String, title: String, body: String) {
+        fun show(
+            context: Context,
+            conversationId: String,
+            title: String,
+            body: String?,
+            quiet: Boolean = false,
+        ) {
             ensureChannel(context)
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED
+            if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) != PackageManager.PERMISSION_GRANTED
             ) {
                 return
             }
 
-            val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                putExtra(EXTRA_CONVERSATION_ID, conversationId)
-            }
-            val pending = PendingIntent.getActivity(
-                context,
-                conversationId.hashCode(),
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
+            val intent =
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra(EXTRA_CONVERSATION_ID, conversationId)
+                }
+            val pending =
+                PendingIntent.getActivity(
+                    context,
+                    conversationId.hashCode(),
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
 
-            val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
-                // ランチャーのアイコンではなく、この用途に描いた白抜きの印。
-                // Android は小さいアイコンのアルファしか使わないので、不透明なアプリ
-                // アイコンはのっぺりした塊になる。res/drawable/ic_notification.xml を参照。
-                .setSmallIcon(R.drawable.ic_notification)
-                .setColor(NOTIFICATION_TINT)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setAutoCancel(true)
-                .setContentIntent(pending)
-                .build()
+            val notification =
+                NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+                    // ランチャーのアイコンではなく、この用途に描いた白抜きの印。
+                    // Android は小さいアイコンのアルファしか使わないので、不透明なアプリ
+                    // アイコンはのっぺりした塊になる。res/drawable/ic_notification.xml を参照。
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setColor(NOTIFICATION_TINT)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .apply {
+                        if (body != null) setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                    }
+                    .setOnlyAlertOnce(quiet)
+                    .setSilent(quiet)
+                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setContentIntent(pending)
+                    .build()
 
             // 1会話につき1つ。同じ人からの5通は5行に積まず、置き換わる。
             runCatching {
-                NotificationManagerCompat.from(context)
-                    .notify(conversationId.hashCode(), notification)
+                ActiveConversation.postUnlessOpen(conversationId) {
+                    NotificationManagerCompat.from(context)
+                        .notify(conversationId.hashCode(), notification)
+                }
             }
+                .onFailure {
+                    blog.nextlab.echo.crypto.CryptoProblems.record("notification/post", it)
+                }
         }
     }
 }

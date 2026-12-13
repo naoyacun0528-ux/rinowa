@@ -21,6 +21,16 @@ import androidx.compose.runtime.Immutable
 @JvmInline
 value class MediaId(val value: String) {
     override fun toString(): String = "MediaId(${value.take(8)}…)"
+
+    /**
+     * 暗号文の SHA-256（小文字16進、64桁）の形をしているか。
+     *
+     * id は相手が書いた本文から来る。端末の保存先のファイル名にそのまま使うので、`../` を含む値を
+     * 通すと、アプリの別のファイルを指せてしまう（写真として読み込ませる・名前の末尾で消させる）。
+     * 受け取った id は、これを確かめてから使う。
+     */
+    val isWellFormed: Boolean
+        get() = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
 }
 
 /**

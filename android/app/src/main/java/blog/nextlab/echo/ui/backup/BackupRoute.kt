@@ -19,13 +19,10 @@ import kotlinx.coroutines.launch
 /**
  * バックアップ画面と、2つのボタンの裏側。
  *
- * 同意画面をここから出すのは、`drive.appdata` の許可を求めるのにダイアログが要り、
- * ダイアログには activity が要るから。下のリポジトリは activity を知らない
- * （トークンを求め、無ければ失敗する）ようにしてある。画面を出せる唯一の場所が
- * 答えも受け取る。
+ * 同意画面をここから出すのは、`drive.appdata` の許可を求めるのにダイアログが要り、 ダイアログには activity が要るから。下のリポジトリは activity を知らない
+ * （トークンを求め、無ければ失敗する）ようにしてある。画面を出せる唯一の場所が 答えも受け取る。
  *
- * 断られたら裏で再試行しない。許可のダイアログを断った人は意思表示をしていて、
- * 見ていない隙にもう一度聞くのはその扱い方ではない。
+ * 断られたら裏で再試行しない。許可のダイアログを断った人は意思表示をしていて、 見ていない隙にもう一度聞くのはその扱い方ではない。
  */
 @Composable
 internal fun BackupRoute(
@@ -35,37 +32,73 @@ internal fun BackupRoute(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val automatic =
+        remember(context) { blog.nextlab.echo.backup.AutomaticBackup(context.applicationContext) }
+    var automaticEnabled by remember(me) { mutableStateOf(me?.let(automatic::enabled) == true) }
+    var automaticStopped by remember(me) { mutableStateOf(me?.let(automatic::stopped) == true) }
     var state by remember { mutableStateOf(BackupUiState(busy = true)) }
+    var destinationEmail by remember(me) { mutableStateOf<String?>(null) }
 
-    val consent = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult(),
-    ) { result ->
-        state = if (result.resultCode == android.app.Activity.RESULT_OK) {
-            // **繋がった。もう一度押させない。** 許可は取れているので、
-            // 次に進める形で戻す。
-            BackupUiState(connected = true, hasBackup = state.hasBackup)
-        } else {
-            BackupUiState(
-                hasBackup = state.hasBackup,
-                message = "許可されなかったので、バックアップはできません。",
-                failed = true,
-            )
+    val consent =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+            result ->
+            if (result.resultCode == android.app.Activity.RESULT_OK) {
+                state = BackupUiState(busy = true, hasBackup = state.hasBackup)
+                scope.launch {
+                    when (val outcome = DriveAuthorization(context).complete(result.data)) {
+                        is DriveAuthorization.Outcome.Granted -> {
+                            destinationEmail = outcome.email
+                            val existing = backup?.available()
+                            state =
+                                if (existing?.isSuccess == true)
+                                    BackupUiState(
+                                        connected = true,
+                                        hasBackup = existing.getOrThrow().isNotEmpty(),
+                                    )
+                                else
+                                    BackupUiState(
+                                        connected = true,
+                                        hasBackup = state.hasBackup,
+                                        failed = true,
+                                        message = "バックアップの一覧を取得できませんでした。もう一度お試しください。",
+                                    )
+                        }
+                        is DriveAuthorization.Outcome.Failed ->
+                            state =
+                                BackupUiState(
+                                    hasBackup = state.hasBackup,
+                                    message = outcome.message,
+                                    failed = true,
+                                )
+                        else -> state = BackupUiState(hasBackup = state.hasBackup)
+                    }
+                }
+            } else {
+                state =
+                    BackupUiState(
+                        hasBackup = state.hasBackup,
+                        message = "許可されなかったので、バックアップはできません。",
+                        failed = true,
+                    )
+            }
         }
-    }
 
     /** 許可を確かめ、要るなら同意画面を出す。**画面を出すのは押されたときだけ。** */
     suspend fun connect(interactive: Boolean) {
         val authorization = DriveAuthorization(context)
         when (val outcome = authorization.authorize()) {
-            is DriveAuthorization.Outcome.Granted ->
+            is DriveAuthorization.Outcome.Granted -> {
+                destinationEmail = outcome.email
                 state = BackupUiState(connected = true, hasBackup = state.hasBackup)
+            }
 
             is DriveAuthorization.Outcome.NeedsConsent ->
                 if (interactive) {
                     consent.launch(
-                        androidx.activity.result.IntentSenderRequest
-                            .Builder(outcome.intent.intentSender)
-                            .build(),
+                        androidx.activity.result.IntentSenderRequest.Builder(
+                                outcome.intent.intentSender
+                            )
+                            .build()
                     )
                 } else {
                     // 開いただけの人にダイアログは出さない。押されるまで待つ。
@@ -73,20 +106,41 @@ internal fun BackupRoute(
                 }
 
             is DriveAuthorization.Outcome.Failed ->
-                state = BackupUiState(
-                    hasBackup = state.hasBackup,
-                    message = if (interactive) outcome.message else null,
-                    failed = interactive,
-                )
+                state =
+                    BackupUiState(
+                        hasBackup = state.hasBackup,
+                        message = if (interactive) outcome.message else null,
+                        failed = interactive,
+                    )
         }
     }
 
     // 開いた時点で、置き場所と控えの有無を静かに1回だけ確かめる。
     // 何も預けていないアカウントに「復元」と出しても、何も差し出していない。
-    LaunchedEffect(backup) {
-        val existing = backup?.available()?.getOrNull().orEmpty()
-        state = BackupUiState(busy = true, hasBackup = existing.isNotEmpty())
+    LaunchedEffect(backup, me) {
+        if (backup == null || me == null) {
+            state = BackupUiState()
+            return@LaunchedEffect
+        }
+        destinationEmail =
+            runCatching { DriveAuthorization(context).destinationEmail() }
+                .onFailure {
+                    blog.nextlab.echo.crypto.CryptoProblems.record("backup/destination", it)
+                }
+                .getOrNull()
+        val existing = backup.available()
+        state =
+            if (existing.isSuccess)
+                BackupUiState(busy = true, hasBackup = existing.getOrThrow().isNotEmpty())
+            else
+                BackupUiState(
+                    hasBackup = state.hasBackup,
+                    failed = true,
+                    message = "バックアップの一覧を取得できませんでした。接続を確認してください。",
+                )
         connect(interactive = false)
+        if (existing.isFailure)
+            state = state.copy(failed = true, message = "バックアップの一覧を取得できませんでした。接続を確認してください。")
     }
 
     /** 失敗を、同意の要求か、人が読める1文かに変える。 */
@@ -95,26 +149,40 @@ internal fun BackupRoute(
         when (val outcome = authorization.authorize()) {
             is DriveAuthorization.Outcome.NeedsConsent -> {
                 consent.launch(
-                    androidx.activity.result.IntentSenderRequest
-                        .Builder(outcome.intent.intentSender)
-                        .build(),
+                    androidx.activity.result.IntentSenderRequest.Builder(
+                            outcome.intent.intentSender
+                        )
+                        .build()
                 )
                 state = BackupUiState(hasBackup = state.hasBackup)
             }
 
             else -> {
-                state = BackupUiState(
-                    connected = state.connected,
-                    hasBackup = state.hasBackup,
-                    message = failure.message ?: "うまくいきませんでした",
-                    failed = true,
-                )
+                state =
+                    BackupUiState(
+                        connected = state.connected,
+                        hasBackup = state.hasBackup,
+                        message = failure.message ?: "うまくいきませんでした",
+                        failed = true,
+                    )
             }
         }
     }
 
     BackupScreen(
         state = state,
+        destinationEmail = destinationEmail,
+        automaticEnabled = automaticEnabled,
+        automaticStopped = automaticStopped,
+        onDisableAutomatic = {
+            me?.let(automatic::stop)
+            automaticEnabled = false
+            automaticStopped = true
+        },
+        onResumeAutomatic = {
+            me?.let(automatic::resume)
+            automaticStopped = false
+        },
         onConnectDrive = {
             state = BackupUiState(hasBackup = state.hasBackup, busy = true)
             scope.launch { connect(interactive = true) }
@@ -122,44 +190,76 @@ internal fun BackupRoute(
         onBackUp = { secret ->
             val owner = me ?: return@BackupScreen
             val repository = backup ?: return@BackupScreen
+            // 手動保存は自動保存のオン・オフと独立。新しいファイルへ書き、旧形式は整理しない。
             state = BackupUiState(connected = true, hasBackup = state.hasBackup, busy = true)
             scope.launch {
-                repository.backUp(owner, secret.toCharArray()).fold(
-                    onSuccess = { summary ->
-                        state = BackupUiState(
-                            connected = true,
-                            hasBackup = true,
-                            message = "" + summary.messages + "件を保存しました（" +
-                                (summary.bytes / 1024) + " KB）。",
-                        )
-                    },
-                    onFailure = { handle(it) },
-                )
+                repository
+                    .backUp(owner, secret.toCharArray())
+                    .fold(
+                        onSuccess = { summary ->
+                            // 利用者が自動を止めていれば、手動の保存で勝手に戻さない。
+                            if (!automatic.stopped(owner)) {
+                                automatic.enable(owner, secret)
+                                automatic.markSaved(owner)
+                                automaticEnabled = true
+                            }
+                            state =
+                                BackupUiState(
+                                    connected = true,
+                                    hasBackup = true,
+                                    message =
+                                        "" +
+                                            summary.messages +
+                                            "件を保存しました（" +
+                                            (summary.bytes / 1024) +
+                                            " KB）。",
+                                )
+                        },
+                        onFailure = { handle(it) },
+                    )
             }
         },
         onRestore = { secret ->
             val repository = backup ?: return@BackupScreen
             state = BackupUiState(connected = true, hasBackup = true, busy = true)
             scope.launch {
-                val newest = repository.available().getOrNull()?.firstOrNull()
-                if (newest == null) {
-                    state = BackupUiState(
-                        connected = true,
-                        message = "ドライブにバックアップがありません。",
-                        failed = true,
-                    )
+                val available = repository.available()
+                if (available.isFailure) {
+                    handle(available.exceptionOrNull()!!)
                     return@launch
                 }
-                repository.restore(newest, secret.toCharArray()).fold(
-                    onSuccess = { count ->
-                        state = BackupUiState(
+                val newest = available.getOrThrow().firstOrNull()
+                if (newest == null) {
+                    state =
+                        BackupUiState(
                             connected = true,
-                            hasBackup = true,
-                            message = "" + count + "件を復元しました。開けなかったメッセージが読めるようになります。",
+                            message = "ドライブにバックアップがありません。",
+                            failed = true,
                         )
-                    },
-                    onFailure = { handle(it) },
-                )
+                    return@launch
+                }
+                repository
+                    .restore(newest, secret.toCharArray())
+                    .fold(
+                        onSuccess = { count ->
+                            me?.let { owner ->
+                                if (
+                                    blog.nextlab.echo.backup.BackupPassword.valid(secret) &&
+                                        !automatic.stopped(owner)
+                                ) {
+                                    automatic.enable(owner, secret)
+                                    automaticEnabled = true
+                                }
+                            }
+                            state =
+                                BackupUiState(
+                                    connected = true,
+                                    hasBackup = true,
+                                    message = "" + count + "件を復元しました。開けなかったメッセージが読めるようになります。",
+                                )
+                        },
+                        onFailure = { handle(it) },
+                    )
             }
         },
         onBack = onBack,

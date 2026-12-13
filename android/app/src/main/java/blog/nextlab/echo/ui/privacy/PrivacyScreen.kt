@@ -37,22 +37,23 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import blog.nextlab.echo.R
 import blog.nextlab.echo.core.analytics.Analytics
 import blog.nextlab.echo.core.analytics.AnalyticsEvent
-import blog.nextlab.echo.ui.common.ScreenHeader
 import blog.nextlab.echo.core.designsystem.RinowaTheme
 import blog.nextlab.echo.core.designsystem.glassFace
 import blog.nextlab.echo.core.haptics.HapticToken
 import blog.nextlab.echo.core.haptics.LocalRinowaHaptics
 import blog.nextlab.echo.data.SettingsRepository
+import blog.nextlab.echo.ui.common.ScreenHeader
 
 /**
  * Rinowa が何を集めているかを、はっきり言う画面。止めるスイッチ付き。
  *
- * 下の一覧は宣伝文ではなく、docs/ANALYTICS_SCHEMA.md を読んでいない人向けに
- * 言い直したもの。スキーマにこの画面が触れていないものが増えたら、どちらかが間違い。
+ * 下の一覧は宣伝文ではなく、docs/ANALYTICS_SCHEMA.md を読んでいない人向けに 言い直したもの。スキーマにこの画面が触れていないものが増えたら、どちらかが間違い。
  */
 @Composable
 fun PrivacyScreen(
@@ -75,31 +76,27 @@ fun PrivacyScreen(
 
     LaunchedEffect(Unit) { analytics.log(AnalyticsEvent.PrivacyScreenOpened) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding(),
-    ) {
-        ScreenHeader(title = "プライバシー", onBack = onBack)
+    Column(modifier = Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
+        ScreenHeader(title = stringResource(R.string.privacy_title), onBack = onBack)
 
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp),
+            modifier =
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp)
         ) {
             Spacer(Modifier.height(8.dp))
 
             Text(
-                text = "メッセージの本文は、届けるためだけに使われます。",
+                text = stringResource(R.string.privacy_body_delivery_only),
                 style = type.listName,
                 color = colors.textPrimary,
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "本文を読めるのはその会話の参加者だけです。" +
-                    "管理者が本文を読む経路は、サーバーの権限設定そのものに存在しません。",
+                text =
+                    stringResource(R.string.privacy_body_participants_only) +
+                        "管理者が本文を読む経路は、サーバーの権限設定そのものに存在しません。",
                 style = type.listPreview,
                 color = colors.textSecondary,
             )
@@ -124,8 +121,7 @@ fun PrivacyScreen(
             Spacer(Modifier.height(10.dp))
             Text(
                 // 型で保証していることを、1文で説明する。
-                text = "本文を送れないのは、方針としてそうしているだけでなく、" +
-                    "計測部品に文字列を渡す口が存在しないためです。",
+                text = stringResource(R.string.privacy_body_cannot_send) + "計測部品に文字列を渡す口が存在しないためです。",
                 style = type.labelSmall,
                 color = colors.textTertiary,
             )
@@ -134,25 +130,25 @@ fun PrivacyScreen(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .glassFace(shape = RoundedCornerShape(16.dp), elevation = 2.dp)
-                    .clickable {
-                        haptics.perform(HapticToken.SoftConfirm)
-                        optedOut = !optedOut
-                        analytics.setOptedOut(optedOut)
-                    }
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .glassFace(shape = RoundedCornerShape(16.dp), elevation = 2.dp)
+                        .clickable {
+                            haptics.perform(HapticToken.SoftConfirm)
+                            optedOut = !optedOut
+                            analytics.setOptedOut(optedOut)
+                        }
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "利用状況の送信を止める",
+                        text = stringResource(R.string.privacy_stop_analytics),
                         style = type.label.copy(fontWeight = FontWeight.Medium),
                         color = colors.textPrimary,
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "止めても、メッセージの送受信はそのまま使えます。",
+                        text = stringResource(R.string.privacy_stop_analytics_note),
                         style = type.labelSmall,
                         color = colors.textSecondary,
                     )
@@ -165,31 +161,32 @@ fun PrivacyScreen(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .glassFace(shape = RoundedCornerShape(16.dp), elevation = 2.dp)
-                    .clickable {
-                        haptics.perform(HapticToken.SoftConfirm)
-                        showsBody = !showsBody
-                        onNotificationBodyChanged(showsBody)
-                    }
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .glassFace(shape = RoundedCornerShape(16.dp), elevation = 2.dp)
+                        .clickable {
+                            haptics.perform(HapticToken.SoftConfirm)
+                            showsBody = !showsBody
+                            onNotificationBodyChanged(showsBody)
+                        }
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "通知にメッセージの内容を表示する",
+                        text = stringResource(R.string.privacy_notification_shows_body),
                         style = type.label.copy(fontWeight = FontWeight.Medium),
                         color = colors.textPrimary,
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        // 勝手に決めず、書いて示す。メッセージの本文が Rinowa 自身の
-                        // 経路から出ていく唯一の場所。
-                        text = if (showsBody) {
-                            "オンのあいだ、通知の文面が Firebase Cloud Messaging を通ります。"
-                        } else {
-                            "「メッセージが届きました」とだけ表示されます。"
-                        },
+                        // 勝手に決めず、書いて示す。プッシュ通知には固定の文言と
+                        // メッセージIDしか載らない。本文はこの端末で復号して作る。
+                        text =
+                            if (showsBody) {
+                                "本文はこの端末で復号して表示します。通知サービスには送られません。"
+                            } else {
+                                "「メッセージが届きました」とだけ表示されます。"
+                            },
                         style = type.labelSmall,
                         color = colors.textSecondary,
                     )
@@ -207,30 +204,30 @@ fun PrivacyScreen(
             // （オリジナルは圧縮版の10〜50倍で、送信側がその通信量を払う）。
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .glassFace(shape = RoundedCornerShape(16.dp), elevation = 2.dp)
-                    .clickable {
-                        haptics.perform(HapticToken.SoftConfirm)
-                        sendsOriginals = !sendsOriginals
-                        settings?.putLocal(sendsOriginals = sendsOriginals)
-                    }
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .glassFace(shape = RoundedCornerShape(16.dp), elevation = 2.dp)
+                        .clickable {
+                            haptics.perform(HapticToken.SoftConfirm)
+                            sendsOriginals = !sendsOriginals
+                            settings?.putLocal(sendsOriginals = sendsOriginals)
+                        }
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "写真をオリジナルでも送る",
+                        text = stringResource(R.string.privacy_send_original_photos),
                         style = type.label.copy(fontWeight = FontWeight.Medium),
                         color = colors.textPrimary,
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = if (sendsOriginals) {
-                            "圧縮版に加えて、撮ったままのファイルも送ります。" +
-                                "相手は保存するときにどちらか選べます。通信量は10〜50倍です。"
-                        } else {
-                            "圧縮版だけを送ります。相手が保存できるのは、この圧縮版です。"
-                        },
+                        text =
+                            if (sendsOriginals) {
+                                "圧縮版に加えて、撮ったままのファイルも送ります。" + "相手は保存するときにどちらか選べます。通信量は10〜50倍です。"
+                            } else {
+                                "圧縮版だけを送ります。相手が保存できるのは、この圧縮版です。"
+                            },
                         style = type.labelSmall,
                         color = colors.textSecondary,
                     )
@@ -263,23 +260,25 @@ private fun Line(text: String, allowed: Boolean) {
         modifier = Modifier.padding(bottom = 6.dp),
     ) {
         Canvas(Modifier.size(14.dp).padding(top = 3.dp)) {
-            val stroke = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val stroke =
+                Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             val w = size.width
             val h = size.height
-            val path = if (allowed) {
-                Path().apply {
-                    moveTo(w * 0.12f, h * 0.55f)
-                    lineTo(w * 0.40f, h * 0.82f)
-                    lineTo(w * 0.88f, h * 0.20f)
+            val path =
+                if (allowed) {
+                    Path().apply {
+                        moveTo(w * 0.12f, h * 0.55f)
+                        lineTo(w * 0.40f, h * 0.82f)
+                        lineTo(w * 0.88f, h * 0.20f)
+                    }
+                } else {
+                    Path().apply {
+                        moveTo(w * 0.18f, h * 0.18f)
+                        lineTo(w * 0.82f, h * 0.82f)
+                        moveTo(w * 0.82f, h * 0.18f)
+                        lineTo(w * 0.18f, h * 0.82f)
+                    }
                 }
-            } else {
-                Path().apply {
-                    moveTo(w * 0.18f, h * 0.18f)
-                    lineTo(w * 0.82f, h * 0.82f)
-                    moveTo(w * 0.82f, h * 0.18f)
-                    lineTo(w * 0.18f, h * 0.82f)
-                }
-            }
             drawPath(path, if (allowed) colors.success else colors.textTertiary, style = stroke)
         }
         Spacer(Modifier.width(10.dp))
@@ -292,23 +291,23 @@ private fun Line(text: String, allowed: Boolean) {
 }
 
 @Composable
-private fun Switch(on: Boolean) {
+internal fun Switch(on: Boolean) {
     val colors = RinowaTheme.colors
     val progress by animateFloatAsState(if (on) 1f else 0f, label = "switch")
     Box(
-        modifier = Modifier
-            .width(48.dp)
-            .height(28.dp)
-            .clip(RoundedCornerShape(percent = 50))
-            .background(lerp(colors.surfaceSunken, colors.accent, progress)),
+        modifier =
+            Modifier.width(48.dp)
+                .height(28.dp)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(lerp(colors.surfaceSunken, colors.accent, progress))
     ) {
         Box(
-            modifier = Modifier
-                .padding(3.dp)
-                .offset(x = (progress * TRAVEL_DP).dp)
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(Color.White),
+            modifier =
+                Modifier.padding(3.dp)
+                    .offset(x = (progress * TRAVEL_DP).dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
         )
     }
 }

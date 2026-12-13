@@ -1,4 +1,4 @@
-# Prototype 0: no third-party SDKs yet, default AGP + Compose rules are sufficient.
+# R8 rules for the current cloud messenger, native E2EE and WebRTC bridges.
 
 # ---------------------------------------------------------------------------- E2EE
 #
@@ -59,3 +59,14 @@
 # they are the difference between a diagnosis and another round trip to a physical device
 # — which, for this project, means asking somebody to go and press a button again.
 -keepnames class * extends java.lang.Throwable
+
+# Release diagnostics contain only explicit status codes in the in-app buffer.
+# Remove Log calls (including exception/metadata strings) from shipped Java/Kotlin.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+    public static int w(...);
+    public static int e(...);
+    public static int wtf(...);
+}

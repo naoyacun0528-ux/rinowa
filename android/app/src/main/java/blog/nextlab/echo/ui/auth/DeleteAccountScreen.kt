@@ -22,7 +22,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,26 +39,27 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import blog.nextlab.echo.R
 import blog.nextlab.echo.auth.AuthProvider
 import blog.nextlab.echo.auth.AuthViewModel
 import blog.nextlab.echo.auth.RinowaUser
-import blog.nextlab.echo.ui.common.ScreenHeader
 import blog.nextlab.echo.core.designsystem.RinowaConfirmDialog
 import blog.nextlab.echo.core.designsystem.RinowaTheme
 import blog.nextlab.echo.core.designsystem.glassFace
 import blog.nextlab.echo.core.haptics.HapticToken
 import blog.nextlab.echo.core.haptics.LocalRinowaHaptics
+import blog.nextlab.echo.ui.common.ScreenHeader
 import kotlinx.coroutines.launch
 
 /**
  * アカウントを完全に終わらせる。
  *
- * メニュー項目＋ダイアログではなく1ページにしてある。正直に書くと、この画面は
- * ほとんどが*文章*になるから（何が消えて、何が消えず、何をしても戻らない）。
+ * メニュー項目＋ダイアログではなく1ページにしてある。正直に書くと、この画面は ほとんどが*文章*になるから（何が消えて、何が消えず、何をしても戻らない）。
  * ダイアログにはその余地が無く、それを書かないダイアログは落とし穴。
  *
  * ダイアログ自体は出るが、意識的な2つの操作の2つ目としてであって、唯一のものではない。
@@ -78,16 +81,19 @@ fun DeleteAccountScreen(
     val notice = viewModel.notice
     // Google のアカウントは Google 自身のシートで本人確認するので、打つものが無い。
     // パスワードのアカウントは入れ直す必要がある。
-    val needsPassword = AuthProvider.Google !in user.providers
+    val needsPassword = user.providers.all { it == AuthProvider.Password }
     val ready = !busy && (!needsPassword || viewModel.deletePassword.isNotEmpty())
 
     var confirming by remember { mutableStateOf(false) }
 
     if (confirming) {
         RinowaConfirmDialog(
-            title = "本当に削除しますか",
-            message = "アカウントと、Rinowa に保存されているあなたのデータが消えます。元に戻すことはできません。",
-            confirmLabel = "削除する",
+            title = stringResource(R.string.delete_account_confirm_title),
+            message =
+                if (viewModel.eraseDriveBackup && viewModel.driveBackupAccount != null)
+                    "アカウントと、Rinowa に保存されているあなたのデータ、Googleドライブのバックアップが消えます。元に戻すことはできません。"
+                else "アカウントと、Rinowa に保存されているあなたのデータが消えます。元に戻すことはできません。",
+            confirmLabel = stringResource(R.string.delete_account_reauth_and_delete),
             destructive = true,
             onDismiss = { confirming = false },
             onConfirm = {
@@ -105,29 +111,29 @@ fun DeleteAccountScreen(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding()
-            .imePadding(),
+        modifier =
+            Modifier.fillMaxSize().background(colors.background).statusBarsPadding().imePadding()
     ) {
-        ScreenHeader(title = "アカウントの削除", onBack = {
-            keyboard?.hide()
-            onBack()
-        })
+        ScreenHeader(
+            title = stringResource(R.string.delete_account_title),
+            onBack = {
+                keyboard?.hide()
+                onBack()
+            },
+        )
 
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp),
+            modifier =
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp)
         ) {
             Spacer(Modifier.height(8.dp))
             WarningMark()
             Spacer(Modifier.height(18.dp))
 
             Text(
-                text = "削除すると、次のものが失われます。",
+                text = stringResource(R.string.delete_account_losses_intro),
                 style = type.listName,
                 color = colors.textPrimary,
             )
@@ -139,22 +145,69 @@ fun DeleteAccountScreen(
             Spacer(Modifier.height(16.dp))
             Text(
                 // 本当のことで、あとではなく先に知るべきことなので、はっきり書く。
-                text = "相手の端末に既に届いたメッセージは、相手の手元に残ります。" +
-                    "送ったものを取り消す機能ではありません。",
+                text =
+                    stringResource(R.string.delete_account_peer_copies_remain) + "送ったものを取り消す機能ではありません。",
                 style = type.listPreview,
                 color = colors.textSecondary,
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "この操作は取り消せません。",
+                text = stringResource(R.string.delete_account_irreversible),
                 style = type.listPreview,
                 color = colors.danger,
             )
 
+            val driveAccount = viewModel.driveBackupAccount
+            if (driveAccount != null) {
+                Spacer(Modifier.height(22.dp))
+                Text(
+                    text = stringResource(R.string.delete_account_drive_backup_title),
+                    style = type.label,
+                    color = colors.textSecondary,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "${driveAccount} のドライブに、Rinowa のバックアップが保存されています。",
+                    style = type.listPreview,
+                    color = colors.textSecondary,
+                )
+                Spacer(Modifier.height(4.dp))
+                DriveChoice(
+                    title = stringResource(R.string.delete_account_keep_backup),
+                    detail = "あとからGoogleドライブの設定で削除できます。",
+                    selected = !viewModel.eraseDriveBackup,
+                    enabled = !busy,
+                ) {
+                    viewModel.updateEraseDriveBackup(false)
+                }
+                DriveChoice(
+                    title = stringResource(R.string.delete_account_erase_backup),
+                    detail = "削除できなかったときは、アカウントも削除しません。",
+                    selected = viewModel.eraseDriveBackup,
+                    enabled = !busy,
+                ) {
+                    viewModel.updateEraseDriveBackup(true)
+                }
+            }
+
+            if (!needsPassword) {
+                Spacer(Modifier.height(16.dp))
+                val provider =
+                    when {
+                        AuthProvider.Google in user.providers -> "Google"
+                        AuthProvider.Apple in user.providers -> "Apple"
+                        else -> "LINE"
+                    }
+                Text(
+                    text = "削除前に${provider}で本人確認します。登録に使ったアカウントを選んでください。",
+                    style = type.listPreview,
+                    color = colors.textSecondary,
+                )
+            }
             if (needsPassword) {
                 Spacer(Modifier.height(22.dp))
                 Text(
-                    text = "確認のためパスワードを入力してください。",
+                    text = stringResource(R.string.delete_account_password_prompt),
                     style = type.label,
                     color = colors.textSecondary,
                 )
@@ -162,12 +215,13 @@ fun DeleteAccountScreen(
                 RinowaField(
                     value = viewModel.deletePassword,
                     onValueChange = viewModel::updateDeletePassword,
-                    placeholder = "パスワード",
+                    placeholder = stringResource(R.string.password_label),
                     enabled = !busy,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done,
-                    ),
+                    keyboardOptions =
+                        KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
                     keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
                     visualTransformation = PasswordVisualTransformation(),
                 )
@@ -200,11 +254,33 @@ fun DeleteAccountScreen(
                         haptics.perform(HapticToken.Navigation)
                         onBack()
                     },
-                ) { color -> QuietButtonLabel("やめる", color) }
+                ) { color ->
+                    QuietButtonLabel("やめる", color)
+                }
             }
 
             Spacer(Modifier.height(24.dp))
             Spacer(Modifier.navigationBarsPadding())
+        }
+    }
+}
+
+@Composable
+private fun DriveChoice(
+    title: String,
+    detail: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = RinowaTheme.colors
+    val type = RinowaTheme.type
+    TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(text = title, style = type.listPreview, color = colors.textPrimary)
+            Text(text = detail, style = type.label, color = colors.textSecondary)
         }
     }
 }
@@ -218,11 +294,10 @@ private fun Bullet(text: String) {
         modifier = Modifier.padding(bottom = 6.dp),
     ) {
         Box(
-            Modifier
-                .padding(top = 8.dp)
+            Modifier.padding(top = 8.dp)
                 .size(4.dp)
                 .clip(CircleShape)
-                .background(colors.textTertiary),
+                .background(colors.textTertiary)
         )
         Spacer(Modifier.width(10.dp))
         Text(text = text, style = type.listPreview, color = colors.textSecondary)
@@ -233,23 +308,24 @@ private fun Bullet(text: String) {
 private fun WarningMark() {
     val colors = RinowaTheme.colors
     Box(
-        modifier = Modifier
-            .size(56.dp)
-            .glassFace(shape = RoundedCornerShape(18.dp), elevation = 3.dp),
+        modifier =
+            Modifier.size(56.dp).glassFace(shape = RoundedCornerShape(18.dp), elevation = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(26.dp)) {
-            val stroke = Stroke(
-                width = 2.4.dp.toPx(),
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            )
+            val stroke =
+                Stroke(
+                    width = 2.4.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                )
             val w = size.width
             val h = size.height
-            val bang = Path().apply {
-                moveTo(w * 0.5f, h * 0.22f)
-                lineTo(w * 0.5f, h * 0.58f)
-            }
+            val bang =
+                Path().apply {
+                    moveTo(w * 0.5f, h * 0.22f)
+                    lineTo(w * 0.5f, h * 0.58f)
+                }
             drawPath(bang, colors.danger, style = stroke)
             drawCircle(colors.danger, radius = w * 0.055f, center = center.copy(y = h * 0.78f))
         }

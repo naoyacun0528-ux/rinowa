@@ -4,22 +4,17 @@ package blog.nextlab.echo.data
 
 import blog.nextlab.echo.backup.BackupArchive
 import blog.nextlab.echo.backup.RestoredMessages
-import blog.nextlab.echo.core.model.CallOutcome
+import blog.nextlab.echo.cancellableResult
 import blog.nextlab.echo.core.model.ConversationId
-import blog.nextlab.echo.core.model.MediaId
 import blog.nextlab.echo.core.model.Message
 import blog.nextlab.echo.core.model.MessageContent
 import blog.nextlab.echo.core.model.MessageId
 import blog.nextlab.echo.core.model.MessageStatus
-import blog.nextlab.echo.core.model.MessageText
-import blog.nextlab.echo.core.model.Reaction
 import blog.nextlab.echo.core.model.ReplyPreview
-import blog.nextlab.echo.core.model.StickerId
 import blog.nextlab.echo.core.model.UserId
 import blog.nextlab.echo.core.model.UserProfile
 import blog.nextlab.echo.core.model.previewText
-import com.google.firebase.firestore.AggregateSource
-import com.google.firebase.firestore.Blob
+import blog.nextlab.echo.crypto.CryptoProblems
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
@@ -27,85 +22,346 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import java.util.Date
-import kotlinx.collections.immutable.toPersistentList
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 /**
  * 1つの会話の中のメッセージ。
  *
- * 本文は書いたら変えられない。firestore.rules が許す更新は自分のリアクションだけで、
- * 本文・送信者・時刻は対象外。クライアントの行儀ではなくサーバ側で決まっている。
+ * 本文は書いたら変えられない。firestore.rules が許す更新は自分のリアクションだけで、 本文・送信者・時刻は対象外。クライアントの行儀ではなくサーバ側で決まっている。
  */
 class MessageRepository(
     private val db: FirebaseFirestore,
     /**
      * 本文を Megolm イベントにする。できなければ null。
      *
-     * null は平文で送る合図では**ない**。暗号化に失敗したら送信を失敗させる
-     * （黙って平文に落ちるアプリは、暗号を破れる相手に平文をただで渡す）。
-     * プロパティ自体が null なのは別の話で、Firebase の無いビルド。
+     * null は平文で送る合図では**ない**。暗号化に失敗したら送信を失敗させる （黙って平文に落ちるアプリは、暗号を破れる相手に平文をただで渡す）。 プロパティ自体が null
+     * なのは別の話で、Firebase の無いビルド。
      */
-    private val encrypt: (suspend (ConversationId, UserId, List<UserId>, String) -> String?)? = null,
+    private val encrypt: (suspend (ConversationId, UserId, List<UserId>, String) -> String?)? =
+        null,
     /** 開く。鍵がまだ来ていなければ null。 */
     private val decrypt: (suspend (ConversationId, UserId, UserId, String) -> String?)? = null,
     /** 復元したバックアップの内容。鍵で開けなかったときだけ見る。 */
     private val restored: RestoredMessages? = null,
+    private val threadCache: ThreadCache? = null,
+    /** 作り物の実験でだけ使う。普通にアプリを組み立てると false のまま。 */
+    private val cloudYosegiExperiment: Boolean = false,
+    private val messageCache: MessageCache? = null,
+    private val refreshKeys: (suspend (UserId) -> Unit)? = null,
 ) {
+    private data class Opened(
+        val sender: UserId,
+        val content: MessageContent,
+        val reply: ReplyPreview? = null,
+    )
+
+    private data class Pending(
+        val conversation: ConversationId,
+        val owner: UserId,
+        val message: Message,
+    )
+
+    private val opened =
+        BoundedMemoryCache<String, Opened>(4096, 8L * 1024 * 1024) {
+            MessageEnvelope.seal(it.content, it.reply).length.toLong() * 2 + 256
+        }
+    private val pending = MutableStateFlow<List<Pending>>(emptyList())
+    private val keysRevision = MutableStateFlow(0L)
+    val keyChanges: kotlinx.coroutines.flow.StateFlow<Long> = keysRevision
+
+    fun keysChanged() {
+        keysRevision.update { it + 1 }
+    }
+
+    private val cacheGate = Any()
+
+    private fun remember(owner: UserId, key: String, value: Opened) =
+        synchronized(cacheGate) {
+            if (threadCache?.isRetired(owner) != true) opened[key] = value
+        }
+
+    fun forget(owner: UserId) =
+        synchronized(cacheGate) {
+            threadCache?.forgetWarm(owner)
+            opened.removeIf { it.startsWith("${owner.value}:") }
+            pending.update { rows -> rows.filterNot { it.owner == owner } }
+        }
+
+    private fun cacheKey(conversation: ConversationId, owner: UserId, id: MessageId) =
+        "${owner.value}:${conversation.value}:${id.value}"
 
     /**
      * この端末から出る本文が封をされているか。
      *
-     * 通知に本文を載せてよいかの判断に使う。push は自前の PHP と Google を通るので、
-     * 載せると2つのサーバーに平文を渡すことになる。
+     * 通知に本文を載せてよいかの判断に使う。push は自前の PHP と Google を通るので、 載せると2つのサーバーに平文を渡すことになる。
      */
-    val encrypts: Boolean get() = encrypt != null
+    val encrypts: Boolean
+        get() = encrypt != null
 
     private fun messages(id: ConversationId) =
         db.collection(RinowaDb.Conversations.COLLECTION)
             .document(id.value)
             .collection(RinowaDb.Messages.COLLECTION)
 
-    /** 表示中のスレッド（古い順）。[PAGE_SIZE] 件まで。画面に必要なのは末尾だけ。 */
+    private val backupExport = MessageBackupExport(::messages, decrypt, restored)
+
+    /** 件数をまとめて確かめ、古いメッセージの取り消しや削除も見つける。 */
+    suspend fun backupCheckpoint(conversationId: ConversationId): String =
+        backupExport.checkpoint(conversationId)
+
+    /** バックアップ用に、会話の全メッセージを開いて返す（[MessageBackupExport]）。 */
+    suspend fun exportAll(conversationId: ConversationId, me: UserId): List<BackupArchive.Entry> =
+        backupExport.exportAll(conversationId, me)
+
+    fun newMessageId(conversation: ConversationId) = MessageId(messages(conversation).document().id)
+
+    /** 最初の描画に間に合わせる。画面のスレッドでディスクや通信は使わない。 */
+    fun cachedMessages(conversation: ConversationId, owner: UserId): List<Message> =
+        threadCache?.peek(owner, conversation).orEmpty().filter {
+            visibleRetraction(it, conversation, owner)
+        }
+
+    fun cachedReads(conversation: ConversationId, owner: UserId) =
+        threadCache?.peekReadPositions(owner, conversation).orEmpty()
+
+    suspend fun loadReads(conversation: ConversationId, owner: UserId) =
+        withContext(Dispatchers.IO) {
+            threadCache?.loadReadPositions(owner, conversation).orEmpty()
+        }
+
+    suspend fun saveReads(
+        conversation: ConversationId,
+        owner: UserId,
+        positions: Map<UserId, Long>,
+    ) =
+        withContext(Dispatchers.IO) {
+            cancellableResult { threadCache?.saveReadPositions(owner, conversation, positions) }
+                .onFailure {
+                    blog.nextlab.echo.crypto.CryptoProblems.record("cache/read-positions", it)
+                }
+        }
+
+    fun cacheDisplayed(conversation: ConversationId, owner: UserId, rows: List<Message>) {
+        threadCache?.schedule(owner, conversation, rows)
+    }
+
+    /** IO で、保存済みの最近の履歴だけを読む。起動時に全部の会話を取りに行かない。 */
+    suspend fun warmRecentThreads(owner: UserId, conversations: List<ConversationId>) =
+        withContext(Dispatchers.IO) {
+            for (id in conversations.take(WarmThreads.CAPACITY)) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                threadCache?.loadReadPositions(owner, id)
+                threadCache?.load(owner, id)
+            }
+        }
+
+    fun markViewed(conversation: ConversationId, owner: UserId, rows: List<Message>) {
+        threadCache?.markViewed(
+            owner,
+            conversation,
+            rows
+                .filter {
+                    it.content !is MessageContent.Locked &&
+                        it.content !is MessageContent.Retracted &&
+                        !it.isPending &&
+                        it.status != MessageStatus.Failed
+                }
+                .map { it.id },
+        )
+    }
+
+    private fun visibleRetraction(message: Message, conversation: ConversationId, owner: UserId) =
+        message.content !is MessageContent.Retracted ||
+            retractionVisible(
+                owner.value,
+                message.senderId.value,
+                message.retractedSeenBy?.map { it.value },
+                threadCache?.wasViewed(owner, conversation, message.id) == true,
+            )
+
+    /** まず最新のページを出す。前のページは、求められたときに位置を指定して読む。 */
     fun observe(
         conversationId: ConversationId,
         me: UserId,
         profiles: Map<UserId, UserProfile>,
-    ): Flow<List<Message>> = messages(conversationId)
-        .orderBy(RinowaDb.Messages.SENT_AT, Query.Direction.DESCENDING)
-        .limit(PAGE_SIZE)
-        // 降順で取って反転する。limit は先頭 N 件なので、新しい N 件が要るなら降順。
-        .documentsFlow("Rinowa/messages") { snapshot ->
-            snapshot.documents
-                .asReversed()
-                .mapNotNull { it.toMessage(me, profiles, snapshot.metadata.hasPendingWrites()) }
-        }
-        // 復元が入ったら開き直す。
-        //
-        // バックアップの復元は表を書き足すだけで、Firestore は何も動かない。ここで
-        // 見ていないと、開いている画面は封のままで、押した人には失敗に見える。
-        .combine(restored?.revision ?: MutableStateFlow(0)) { snapshot, _ -> snapshot }
-        // 復号は別の段。suspend するので snapshot リスナーの中では待てない。
-        //
-        // 鍵はメッセージとは別に to-device で届き、届いても Firestore は何も変わらない。
-        // スナップショットのときだけ復号すると、1秒後に鍵が来たメッセージは永久に開かない。
-        // なので封のままのものが残っている間は見直す。回数は上限つき（絶対に開かないものもある）。
-        .transformLatest { snapshot ->
-            var opened = snapshot.map { it.opened(conversationId, me) }
-            emit(opened)
+        pagination: CursorPagination = CursorPagination(),
+    ): Flow<List<Message>> =
+        readThread(
+                object : ThreadReadPort {
+                    override val snapshots =
+                        messages(conversationId)
+                            .cursorDocuments(RinowaDb.Messages.SENT_AT, PAGE_SIZE, pagination)
+                            .map { snapshot ->
+                                EntryTiming.count(
+                                    if (snapshot.fromCache) EntryTiming.Stage.LOCAL_SNAPSHOT_ROWS
+                                    else EntryTiming.Stage.REMOTE_SNAPSHOT_ROWS,
+                                    snapshot.documents.size,
+                                )
+                                ThreadSnapshot(
+                                    snapshot.documents.asReversed().mapNotNull {
+                                        it.toMessage(me, profiles, it.metadata.hasPendingWrites())
+                                    },
+                                    snapshot.fromCache,
+                                )
+                            }
+                    override val revisions =
+                        (restored?.revision ?: MutableStateFlow(0)).combine(keysRevision) { _, _ ->
+                            Unit
+                        }
 
-            var attempts = 0
-            while (opened.any { it.content is MessageContent.Locked } && attempts < OPEN_ATTEMPTS) {
-                kotlinx.coroutines.delay(OPEN_RETRY_MS)
-                attempts++
-                opened = snapshot.map { it.opened(conversationId, me) }
-                emit(opened)
+                    override suspend fun cached(): List<Message> =
+                        EntryTiming.measure(EntryTiming.Stage.DISK_THREAD) {
+                                withContext(Dispatchers.IO) {
+                                    threadCache?.load(me, conversationId).orEmpty()
+                                }
+                            }
+                            .also { EntryTiming.count(EntryTiming.Stage.CACHE_ROWS, it.size) }
+
+                    override fun remember(message: Message) {
+                        remember(
+                            me,
+                            cacheKey(conversationId, me, message.id),
+                            Opened(message.senderId, message.content, message.replyTo),
+                        )
+                    }
+
+                    override fun remembered(message: Message): Message {
+                        val known = opened[cacheKey(conversationId, me, message.id)]
+                        return if (
+                            message.content is MessageContent.Locked &&
+                                known?.sender == message.senderId
+                        )
+                            message.copy(
+                                content = known.content,
+                                replyTo = known.reply ?: message.replyTo,
+                            )
+                        else message
+                    }
+
+                    override fun forget(message: Message) {
+                        opened.remove(cacheKey(conversationId, me, message.id))
+                    }
+
+                    override fun visible(message: Message) =
+                        threadCache?.isRetired(me) != true &&
+                            visibleRetraction(message, conversationId, me)
+
+                    override fun acknowledgeRetraction(message: Message) {
+                        if (
+                            !message.isOutgoing &&
+                                message.retractedSeenBy != null &&
+                                message.retractedSeenBy?.contains(me) == false &&
+                                threadCache?.wasViewed(me, conversationId, message.id) == true
+                        ) {
+                            // サーバー確定を待って後続の復号を止めない。
+                            messages(conversationId)
+                                .document(message.id.value)
+                                .update("retractedSeenBy", FieldValue.arrayUnion(me.value))
+                                .addOnFailureListener {
+                                    CryptoProblems.record("messages/retraction-receipt", it)
+                                }
+                        }
+                    }
+
+                    override suspend fun open(message: Message) = message.opened(conversationId, me)
+
+                    override suspend fun refreshKeys() {
+                        refreshKeys?.invoke(me)
+                    }
+
+                    override fun report(error: Throwable) {
+                        CryptoProblems.record("messages/key-refresh", error)
+                    }
+                }
+            )
+            .map { remote ->
+                val confirmed =
+                    remote
+                        .filter {
+                            it.status != MessageStatus.Sending &&
+                                it.content !is MessageContent.Locked
+                        }
+                        .map { it.id }
+                        .toSet()
+                if (
+                    pending.value.any {
+                        it.owner == me &&
+                            it.conversation == conversationId &&
+                            it.message.id in confirmed
+                    }
+                ) {
+                    pending.update { list ->
+                        list.filterNot {
+                            it.owner == me &&
+                                it.conversation == conversationId &&
+                                it.message.id in confirmed
+                        }
+                    }
+                }
+                remote
             }
-        }
+            .combine(pending) { remote, local ->
+                val mine = local.filter { it.owner == me && it.conversation == conversationId }
+                val rows =
+                    remote
+                        .map { message ->
+                            mine
+                                .firstOrNull { it.message.id == message.id }
+                                ?.let {
+                                    if (message.content is MessageContent.Locked)
+                                        message.copy(content = it.message.content)
+                                    else message
+                                } ?: message
+                        }
+                        .toMutableList()
+                for (item in mine) if (rows.none { it.id == item.message.id })
+                    rows.add(item.message)
+                val byId = rows.associateBy { it.id }
+                rows
+                    .map { message ->
+                        val reply = message.replyTo ?: return@map message
+                        val original =
+                            byId[reply.messageId]?.content
+                                ?: opened[cacheKey(conversationId, me, reply.messageId)]?.content
+                        if (original != null && original !is MessageContent.Locked)
+                            message.copy(replyTo = reply.copy(excerpt = original.previewText()))
+                        else message
+                    }
+                    .sortedBy { it.timestampMs }
+            }
+            .map { list ->
+                if (list.isNotEmpty()) EntryTiming.current()?.mark(EntryTiming.Stage.READY_EMIT)
+                list
+                    .lastOrNull {
+                        it.content !is MessageContent.Locked &&
+                            !it.isPending &&
+                            it.status != MessageStatus.Failed
+                    }
+                    ?.let { latest ->
+                        messageCache?.schedule(
+                            me,
+                            MessageCache.Entry(
+                                conversationId.value,
+                                latest.id.value,
+                                latest.senderId.value,
+                                latest.timestampMs,
+                                "opened",
+                                latest.content.previewText().value,
+                            ),
+                        )
+                    }
+                list
+            }
+            .flowOn(Dispatchers.IO)
 
     /**
      * 1件開く。開けなければ封のまま返す。
@@ -114,32 +370,64 @@ class MessageRepository(
      */
     private suspend fun Message.opened(conversationId: ConversationId, me: UserId): Message {
         val locked = content as? MessageContent.Locked ?: return this
+        val cached = opened[cacheKey(conversationId, me, id)]
+        if (cached != null && cached.sender == senderId)
+            return copy(content = cached.content, replyTo = cached.reply ?: replyTo)
         val open = decrypt ?: return this
-        val plaintext = open(conversationId, me, senderId, locked.ciphertext)
-            ?: return restored?.contentFor(id)?.let { copy(content = it) } ?: this
+        val plaintext =
+            open(conversationId, me, senderId, locked.ciphertext)
+                ?: return restored?.contentFor(me, conversationId, id)?.let { copy(content = it) }
+                    ?: this
         // 出てくるのは本文ではなく content 一式（写真とその鍵、通話記録など）。
-        val content = MessageEnvelope.open(plaintext) ?: return this
-        return copy(content = content)
+        val decoded = withOpenedPayload(plaintext)
+        if (decoded.content is MessageContent.Locked) return decoded
+        val content = decoded.content
+        val reply = decoded.replyTo
+        if (threadCache?.isRetired(me) != true)
+            remember(me, cacheKey(conversationId, me, id), Opened(senderId, content, reply))
+        return decoded
     }
 
     /**
      * 通知に出すための、最新1件の本文。
      *
-     * push には本文を載せていないので、鍵を持っているこの端末が取りに行って復号する。
-     * 開けないとき（サインアウト、鍵が未着、圏外）は null。呼び出し側は本文なしの
-     * 通知を出す — 届いたこと自体は伝える価値がある。
+     * push には本文を載せていないので、鍵を持っているこの端末が取りに行って復号する。 開けないとき（鍵が未着、圏外）は Pending。呼び出し側は復号後まで通知を待つ。
      */
+    suspend fun newestForNotification(
+        conversationId: ConversationId,
+        me: UserId,
+        messageId: String? = null,
+    ): NotificationLookup {
+        var suppressed = false
+        val message =
+            newestRecord(
+                conversationId,
+                me,
+                com.google.firebase.firestore.Source.SERVER,
+                messageId,
+                onSuppressed = { suppressed = true },
+            )
+        return if (suppressed) NotificationLookup.Suppressed
+        else message?.let(NotificationLookup::Ready) ?: NotificationLookup.Pending
+    }
+
+    sealed interface NotificationLookup {
+        data class Ready(val message: Newest) : NotificationLookup
+
+        data object Suppressed : NotificationLookup
+
+        data object Pending : NotificationLookup
+    }
+
     suspend fun newestBody(conversationId: ConversationId, me: UserId): String? =
         newestBody(conversationId, me, com.google.firebase.firestore.Source.SERVER)
 
     /**
      * 一覧に出すための、最新1件の本文。
      *
-     * **サーバーに聞かない。** 通知と違って、一覧は1件前の内容でも困らない。
-     * 新しいものが届けば会話のフローが流れて描き直される。
+     * **サーバーに聞かない。** 通知と違って、一覧は1件前の内容でも困らない。 新しいものが届けば会話のフローが流れて描き直される。
      *
-     * ここを Source.SERVER のまま通知と共有していたとき、一覧を開くたびに
-     * 会話の数だけ往復していた。10件あれば10往復。それが「起動してから一覧が
+     * ここを Source.SERVER のまま通知と共有していたとき、一覧を開くたびに 会話の数だけ往復していた。10件あれば10往復。それが「起動してから一覧が
      * 開くまで数秒」の正体で、**圏外では中身がまったく出なかった**。
      */
     suspend fun newestBodyCached(conversationId: ConversationId, me: UserId): String? =
@@ -148,11 +436,44 @@ class MessageRepository(
     /**
      * 一覧の写しに入れるための、最新1件。
      *
-     * [newestBodyCached] と同じものを、**どのメッセージのいつの本文か**ごと返す。
-     * 写しは新しいものが来たら捨てる必要があり、本文だけでは新旧が判定できない。
+     * [newestBodyCached] と同じものを、**どのメッセージのいつの本文か**ごと返す。 写しは新しいものが来たら捨てる必要があり、本文だけでは新旧が判定できない。
      */
-    suspend fun newestForCache(conversationId: ConversationId, me: UserId): Newest? =
-        newestRecord(conversationId, me, com.google.firebase.firestore.Source.DEFAULT)
+    suspend fun newestForCache(conversationId: ConversationId, me: UserId): Newest? {
+        val source = com.google.firebase.firestore.Source.DEFAULT
+        val recent =
+            messages(conversationId).orderBy(RinowaDb.Messages.SENT_AT, Query.Direction.DESCENDING)
+        var document =
+            cancellableResult { recent.limit(1).get(source).await() }
+                .onFailure { blog.nextlab.echo.crypto.CryptoProblems.record("messages/newest", it) }
+                .getOrNull()
+                ?.documents
+                ?.firstOrNull() ?: return null
+        fun visible(row: DocumentSnapshot): Boolean {
+            val message = row.toMessage(me, emptyMap(), false) ?: return false
+            return visibleRetraction(message, conversationId, me)
+        }
+        if (!visible(document))
+            document =
+                cancellableResult { recent.limit(PAGE_SIZE).get(source).await() }
+                    .onFailure {
+                        blog.nextlab.echo.crypto.CryptoProblems.record(
+                            "messages/newest-visible",
+                            it,
+                        )
+                    }
+                    .getOrNull()
+                    ?.documents
+                    ?.firstOrNull(::visible) ?: return null
+        if (document.contains("retractedAt"))
+            return Newest(
+                document.id,
+                UserId(document.getString("senderId") ?: return null),
+                document.getTimestamp("sentAt")?.toDate()?.time ?: 0L,
+                "retracted",
+                MessageContent.Retracted.previewText().value,
+            )
+        return newestRecord(conversationId, me, source, candidate = document)
+    }
 
     /** [newestForCache] が返すもの。 */
     class Newest(
@@ -173,129 +494,120 @@ class MessageRepository(
         conversationId: ConversationId,
         me: UserId,
         source: com.google.firebase.firestore.Source,
+        messageId: String? = null,
+        onSuppressed: () -> Unit = {},
+        candidate: DocumentSnapshot? = null,
     ): Newest? {
-        val snapshot = runCatching {
-            messages(conversationId)
-                .orderBy(RinowaDb.Messages.SENT_AT, Query.Direction.DESCENDING)
-                .limit(1)
-                // 通知は明示的にサーバーから読む。
-                //
-                // push は必ずメッセージより先に着く。既定のままだとローカルキャッシュが
-                // 答えて、通知が常に1件前の内容になる（それぞれは正常に見える）。
-                .get(source)
-                .await()
-        }
-            .onFailure { android.util.Log.w("Rinowa/push", "newest message failed", it) }
-            .getOrNull() ?: return null
+        val document =
+            candidate
+                ?: cancellableResult {
+                    if (!messageId.isNullOrBlank())
+                        messages(conversationId).document(messageId).get(source).await()
+                    else
+                        messages(conversationId)
+                            .orderBy(RinowaDb.Messages.SENT_AT, Query.Direction.DESCENDING)
+                            .limit(1)
+                            // 通知は明示的にサーバーから読む。
+                            //
+                            // push は必ずメッセージより先に着く。既定のままだとローカルキャッシュが
+                            // 答えて、通知が常に1件前の内容になる（それぞれは正常に見える）。
+                            .get(source)
+                            .await()
+                            .documents
+                            .firstOrNull()
+                }
+                    .onFailure { android.util.Log.w("Rinowa/push", "newest message failed", it) }
+                    .getOrNull()
+                ?: return null
 
-        val document = snapshot.documents.firstOrNull() ?: return null
+        if (!document.exists()) return null
+        if (document.contains("retractedAt")) {
+            onSuppressed()
+            return null
+        }
         val senderId = document.getString(RinowaDb.Messages.SENDER_ID)?.let(::UserId) ?: return null
         val kind = document.getString(RinowaDb.Messages.KIND) ?: return null
 
-        val body = when (kind) {
-            RinowaDb.Messages.KIND_TEXT -> document.getString(RinowaDb.Messages.TEXT)
+        val body =
+            when (kind) {
+                RinowaDb.Messages.KIND_TEXT -> document.getString(RinowaDb.Messages.TEXT)
 
-            RinowaDb.Messages.KIND_ENC -> {
-                val cipher = document.getString(RinowaDb.Messages.CIPHERTEXT) ?: return null
-                val plaintext = decrypt?.invoke(conversationId, me, senderId, cipher)
-                    ?: return null
-                // 写真の通知は「写真」。鍵やハッシュを出しても意味がない。
-                MessageEnvelope.open(plaintext)?.previewText()?.value
-            }
-
-            RinowaDb.Messages.KIND_IMAGE -> "写真"
-            RinowaDb.Messages.KIND_STICKER -> "スタンプ"
-            else -> null
-        } ?: return null
-
-        return Newest(
-            messageId = document.id,
-            senderId = senderId,
-            // 時刻が読めなければ写しに入れない。**新旧を判定できない行を持つと、
-            // 古い1行を出し続ける写しになる。** 出せないより悪い。
-            sentAt = document.getLong(RinowaDb.Messages.SENT_AT) ?: return null,
-            kind = kind,
-            body = body,
-        )
-    }
-
-    /**
-     * バックアップ用に、会話の全メッセージを開いて返す。
-     *
-     * [observe] とは求めるものが逆（画面は新しい数件をすぐ、控えは全部を待ってでも）。
-     * 開けなかったものは入れない。暗号文を控えても、鍵を失った日に何も戻らない。
-     */
-    suspend fun exportAll(
-        conversationId: ConversationId,
-        me: UserId,
-    ): List<BackupArchive.Entry> {
-        val snapshot = runCatching {
-            messages(conversationId)
-                .orderBy(RinowaDb.Messages.SENT_AT, Query.Direction.ASCENDING)
-                .limit(EXPORT_LIMIT)
-                .get()
-                .await()
-        }
-            .onFailure { android.util.Log.w("Rinowa/backup", "export failed", it) }
-            .getOrNull()
-            ?: return emptyList()
-
-        return buildList {
-            for (document in snapshot.documents) {
-                val senderId = document.getString(RinowaDb.Messages.SENDER_ID)?.let(::UserId)
-                    ?: continue
-                val sentAt = document.getTimestamp(RinowaDb.Messages.SENT_AT)?.toDate()?.time
-                    ?: continue
-
-                val content = when (document.getString(RinowaDb.Messages.KIND)) {
-                    RinowaDb.Messages.KIND_ENC -> {
-                        val cipher = document.getString(RinowaDb.Messages.CIPHERTEXT) ?: continue
-                        val plaintext = decrypt?.invoke(conversationId, me, senderId, cipher)
-                        // 一度復元したものも持っていく。復元が片道にならないように。
-                        plaintext?.let(MessageEnvelope::open)
-                            ?: restored?.contentFor(MessageId(document.id))
-                            ?: continue
-                    }
-
-                    RinowaDb.Messages.KIND_TEXT ->
-                        MessageContent.Text(MessageText(document.getString(RinowaDb.Messages.TEXT).orEmpty()))
-
-                    else -> continue
+                RinowaDb.Messages.KIND_ENC -> {
+                    val cipher = document.getString(RinowaDb.Messages.CIPHERTEXT) ?: return null
+                    // 一覧・トークで開いた同じ1件は、通知でも同じ写しを使う。
+                    // サーバーの取り消しと送信者は上で確認済み。古い別の本文は使わない。
+                    val id = MessageId(document.id)
+                    val key = cacheKey(conversationId, me, id)
+                    val known = opened[key]?.takeIf { it.sender == senderId }
+                    val disk =
+                        if (known == null)
+                            withContext(Dispatchers.IO) { threadCache?.load(me, conversationId) }
+                                ?.firstOrNull { it.id == id && it.senderId == senderId }
+                        else null
+                    val cached =
+                        (known?.content ?: disk?.content)?.takeIf {
+                            it !is MessageContent.Locked && it !is MessageContent.Retracted
+                        }
+                    val plaintext =
+                        if (cached == null) {
+                            decrypt?.invoke(conversationId, me, senderId, cipher)
+                                ?: run {
+                                    refreshKeys?.invoke(me)
+                                    decrypt?.invoke(conversationId, me, senderId, cipher)
+                                }
+                        } else null
+                    val content =
+                        cached
+                            ?: plaintext?.let(MessageEnvelope::open)
+                            ?: restored?.contentFor(me, conversationId, id)
+                            ?: return null
+                    remember(
+                        me,
+                        key,
+                        Opened(
+                            senderId,
+                            content,
+                            known?.reply
+                                ?: disk?.replyTo
+                                ?: plaintext?.let(MessageEnvelope::openReply),
+                        ),
+                    )
+                    // 写真の通知は「写真」。鍵やハッシュを出しても意味がない。
+                    content.previewText().value
                 }
 
-                add(
-                    BackupArchive.Entry(
-                        conversationId = conversationId,
-                        messageId = MessageId(document.id),
-                        senderId = senderId,
-                        sentAtMs = sentAt,
-                        content = content,
-                    ),
-                )
-            }
+                RinowaDb.Messages.KIND_IMAGE -> "写真"
+                RinowaDb.Messages.KIND_STICKER -> "スタンプ"
+                else -> null
+            } ?: return null
+
+        val newest =
+            Newest(
+                messageId = document.id,
+                senderId = senderId,
+                // 時刻が読めなければ写しに入れない。**新旧を判定できない行を持つと、
+                // 古い1行を出し続ける写しになる。** 出せないより悪い。
+                sentAt =
+                    document.getTimestamp(RinowaDb.Messages.SENT_AT)?.toDate()?.time ?: return null,
+                kind = kind,
+                body = body,
+            )
+        withContext(Dispatchers.IO) {
+            messageCache?.put(
+                me,
+                listOf(
+                    MessageCache.Entry(
+                        conversationId.value,
+                        newest.messageId,
+                        newest.senderId.value,
+                        newest.sentAt,
+                        newest.kind,
+                        newest.body,
+                    )
+                ),
+            )
         }
-    }
-
-    /**
-     * 封をする対象か。
-     *
-     * 人が送るものは全部入れる。スタンプや通話記録は単体では大した情報ではないが、
-     * 「どれが暗号化されていないか」自体を外から読めるようにはしない。
-     */
-    private fun MessageContent.sealable(): Boolean = when (this) {
-        is MessageContent.Text, is MessageContent.Image, is MessageContent.Video,
-        is MessageContent.Sticker, is MessageContent.Call,
-        -> true
-
-        is MessageContent.Locked, is MessageContent.Retracted -> false
-    }
-
-    /** 平文の経路と同じ上限。暗号化を使って長い本文を通せないように。 */
-    private fun MessageContent.trimmed(): MessageContent = when (this) {
-        is MessageContent.Text ->
-            MessageContent.Text(MessageText(body.value.take(RinowaDb.Messages.MAX_TEXT_LENGTH)))
-
-        else -> this
+        return newest
     }
 
     /**
@@ -310,127 +622,130 @@ class MessageRepository(
         replyTo: ReplyPreview?,
         /** 読めるべき全員。画面がすでに持っているので、ここで読み直さない。 */
         members: List<UserId> = listOf(sender),
-    ): Result<MessageId> = runCatching {
+        messageId: MessageId = MessageId(messages(conversationId).document().id),
+    ): Result<MessageId> = cancellableResult {
+        val retry =
+            pending.value.any {
+                it.owner == sender &&
+                    it.conversation == conversationId &&
+                    it.message.id == messageId &&
+                    it.message.status == MessageStatus.Failed
+            }
+        val local =
+            Message(
+                messageId,
+                sender,
+                content.trimmed(),
+                System.currentTimeMillis(),
+                true,
+                "自分",
+                MessageStatus.Sending,
+                replyTo,
+            )
+        synchronized(cacheGate) {
+            check(threadCache?.isRetired(sender) != true)
+            pending.update {
+                it.filterNot { item ->
+                    item.owner == sender &&
+                        item.conversation == conversationId &&
+                        item.message.id == messageId
+                } + Pending(conversationId, sender, local)
+            }
+        }
+        if (retry) {
+            val existing =
+                messages(conversationId)
+                    .document(messageId.value)
+                    .get(com.google.firebase.firestore.Source.SERVER)
+                    .await()
+            if (existing.exists()) {
+                check(existing.getString(RinowaDb.Messages.SENDER_ID) == sender.value)
+                pending.update { list ->
+                    list.filterNot {
+                        it.owner == sender &&
+                            it.conversation == conversationId &&
+                            it.message.id == messageId
+                    }
+                }
+                return@cancellableResult messageId
+            }
+        }
         // 先に封をする。会話一覧のプレビューがこの結果を見るため。
         //
         // 一覧の行は会話ドキュメントにあり、サーバーから読める。ここに本文を書くと
         // 全会話の最後の1行が漏れる。
-        val sealed = content.takeIf { it.sealable() }?.let { sealable ->
-            val cipher = encrypt?.invoke(
-                conversationId,
-                sender,
-                members,
-                MessageEnvelope.seal(sealable.trimmed()),
-            )
-            // 暗号化する仕組みがあるのに失敗した場合。平文には落とさない。
-            if (cipher == null && encrypt != null) error("暗号化できませんでした")
-            cipher
-        }
-
-        val payload = buildMap<String, Any?> {
-            put(RinowaDb.Messages.SENDER_ID, sender.value)
-            put(RinowaDb.Messages.SENT_AT, FieldValue.serverTimestamp())
-            put(RinowaDb.Messages.REACTIONS, emptyMap<String, Int>())
-            when {
-                // 暗号化したときは封だけ書く。写真なら id もサイズもサムネイルも書かない
-                // （32px でもそれは写真そのもの）。
-                sealed != null -> {
-                    put(RinowaDb.Messages.KIND, RinowaDb.Messages.KIND_ENC)
-                    put(RinowaDb.Messages.CIPHERTEXT, sealed)
+        val sealed =
+            content
+                .takeIf { it.sealable() }
+                ?.let { sealable ->
+                    val cipher =
+                        EntryTiming.measure(EntryTiming.Stage.SEND_ENCRYPT) {
+                        encrypt?.invoke(
+                            conversationId,
+                            sender,
+                            members,
+                            CloudPayloadCodec.sealForSend(
+                                sealable.trimmed(),
+                                replyTo,
+                                messageId.value,
+                                sender.value,
+                                local.timestampMs,
+                                cloudYosegiExperiment,
+                            ),
+                        )
+                        }
+                    // 暗号化する仕組みがあるのに失敗した場合。平文には落とさない。
+                    if (cipher == null && encrypt != null) error("暗号化できませんでした")
+                    cipher
                 }
 
-                content is MessageContent.Text -> {
-                    // 暗号化の仕組みが無いビルド（Firebase 無し）。相手もいない。
-                    put(RinowaDb.Messages.KIND, RinowaDb.Messages.KIND_TEXT)
-                    put(
-                        RinowaDb.Messages.TEXT,
-                        content.body.value.take(RinowaDb.Messages.MAX_TEXT_LENGTH),
-                    )
-                }
-
-                content is MessageContent.Sticker -> {
-                    put(RinowaDb.Messages.KIND, RinowaDb.Messages.KIND_STICKER)
-                    put(RinowaDb.Messages.STICKER_ID, content.stickerId.value)
-                }
-
-                content is MessageContent.Image -> {
-                    put(RinowaDb.Messages.KIND, RinowaDb.Messages.KIND_IMAGE)
-                    put(RinowaDb.Messages.MEDIA_ID, content.mediaId.value)
-                    put(RinowaDb.Messages.MEDIA_WIDTH, content.width.toLong())
-                    put(RinowaDb.Messages.MEDIA_HEIGHT, content.height.toLong())
-                    put(RinowaDb.Messages.MEDIA_BYTES, content.byteCount.toLong())
-                    // サムネイルは数KBなので同じドキュメントに入れる（届いた瞬間に出る）。
-                    // 本体は入らない。docs/MEDIA_ARCHITECTURE.md §4。
-                    put(RinowaDb.Messages.MEDIA_THUMB, Blob.fromBytes(content.thumbnail))
-                }
-
-                content is MessageContent.Call -> {
-                    put(RinowaDb.Messages.KIND, RinowaDb.Messages.KIND_CALL)
-                    put(RinowaDb.Messages.CALL_KIND, if (content.video) "video" else "audio")
-                    put(RinowaDb.Messages.CALL_OUTCOME, content.outcome.name.lowercase())
-                    put(RinowaDb.Messages.CALL_SECONDS, content.seconds.toLong())
-                }
-
-                // どちらも送るものではない。Locked は受け取った側で開けなかった状態、
-                // Retracted は送ったあと取り消した状態。
-                content is MessageContent.Locked -> error("cannot send an already-sealed message")
-                content is MessageContent.Retracted -> error("cannot send a retracted message")
-                else -> error("unsendable content: " + content)
-            }
-            replyTo?.let {
-                put(RinowaDb.Messages.REPLY_TO_ID, it.messageId.value)
-                put(RinowaDb.Messages.REPLY_TO_NAME, it.senderName)
-                put(
-                    RinowaDb.Messages.REPLY_TO_EXCERPT,
-                    it.excerpt.value.take(RinowaDb.Messages.PREVIEW_LENGTH),
-                )
-            }
-        }
+        val payload = messagePayload(sender, content, sealed, replyTo)
 
         // id は add() 任せにせずここで作る。書き込み回数は同じで、送る前に識別子が決まる。
         // Direct と併用したとき、同じメッセージが2件にならない。docs/DIRECT_ARCHITECTURE.md §8.3。
-        val created = messages(conversationId).document()
-        created.set(payload).await()
+        val created = messages(conversationId).document(messageId.value)
+        // Firestore が送信待ちの書き込みを流す前に、手元の復号済みの写しを置いておく。
+        remember(
+            sender,
+            cacheKey(conversationId, sender, messageId),
+            Opened(sender, content.trimmed(), replyTo),
+        )
+        EntryTiming.measure(EntryTiming.Stage.SEND_WRITE) { created.set(payload).await() }
+        pending.update {
+            it.map { item ->
+                if (item.owner == sender && item.message.id == messageId)
+                    item.copy(message = item.message.copy(status = MessageStatus.Sent))
+                else item
+            }
+        }
 
-        db.collection(RinowaDb.Conversations.COLLECTION).document(conversationId.value)
+        db.collection(RinowaDb.Conversations.COLLECTION)
+            .document(conversationId.value)
             .set(
-                mapOf(
-                    RinowaDb.Conversations.LAST_MESSAGE to mapOf(
-                        // 暗号化したときは本文を入れない。ここはサーバーから読めるので、
-                        // 入れると全会話の最後の1件だけ暗号化が無意味になる。
-                        RinowaDb.Conversations.LastMessage.PREVIEW to
-                            if (sealed != null) {
-                                LOCKED_PREVIEW
-                            } else {
-                                content.previewText().value.take(RinowaDb.Messages.PREVIEW_LENGTH)
-                            },
-                        RinowaDb.Conversations.LastMessage.SENDER_ID to sender.value,
-                        RinowaDb.Conversations.LastMessage.KIND to when {
-                            sealed != null -> RinowaDb.Messages.KIND_ENC
-                            content is MessageContent.Sticker -> RinowaDb.Messages.KIND_STICKER
-                            content is MessageContent.Image -> RinowaDb.Messages.KIND_IMAGE
-                            content is MessageContent.Call -> RinowaDb.Messages.KIND_CALL
-                            else -> RinowaDb.Messages.KIND_TEXT
-                        },
-                        RinowaDb.Conversations.LastMessage.SENT_AT to FieldValue.serverTimestamp(),
-                    ),
-                    RinowaDb.Conversations.LAST_MESSAGE_AT to FieldValue.serverTimestamp(),
-                    RinowaDb.Conversations.UPDATED_AT to FieldValue.serverTimestamp(),
-                ),
+                lastMessageSummary(sender, content, sealed),
                 SetOptions.merge(),
             )
-                // **待たないが、捨てもしない。**
-                //
-                // 一覧の1行はメッセージ本体とは別の書き込みで、送信の完了条件ではない。
-                // だから await しない。ただし結果を見ないままだと、規則に弾かれても
-                // 「送れたのに一覧だけ古い」という形で静かに壊れる。実際 0.20.2 で
-                // lastMessage に検査を足したとき、それを確かめる手段がここに無かった。
-                .addOnFailureListener {
-                    android.util.Log.w("Rinowa/messages", "last-message update failed", it)
-                }
+            // **待たないが、捨てもしない。**
+            //
+            // 一覧の1行はメッセージ本体とは別の書き込みで、送信の完了条件ではない。
+            // だから await しない。ただし結果を見ないままだと、規則に弾かれても
+            // 「送れたのに一覧だけ古い」という形で静かに壊れる。実際 0.20.2 で
+            // lastMessage に検査を足したとき、それを確かめる手段がここに無かった。
+            .addOnFailureListener {
+                android.util.Log.w("Rinowa/messages", "last-message update failed", it)
+            }
 
         MessageId(created.id)
     }
+        .onFailure {
+            pending.update {
+                it.map { item ->
+                    if (item.owner == sender && item.message.id == messageId)
+                        item.copy(message = item.message.copy(status = MessageStatus.Failed))
+                    else item
+                }
+            }
+        }
 
     /** リアクションを付ける・変える・外す。uid をキーにするので一人1つ。null で取り消し。 */
     suspend fun react(
@@ -438,54 +753,65 @@ class MessageRepository(
         messageId: MessageId,
         me: UserId,
         paletteIndex: Int?,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = cancellableResult {
         val key = FieldPath.of(RinowaDb.Messages.REACTIONS, me.value)
-        messages(conversationId).document(messageId.value)
+        messages(conversationId)
+            .document(messageId.value)
             .update(key, paletteIndex ?: FieldValue.delete())
             .await()
     }
 
-    /**
-     * 送信を取り消す。相手が読んだかどうかで結果が変わる。
-     *
-     *  - 未読なら丸ごと削除。見られていないので、痕跡を残すほうが不自然。
-     *  - 既読なら本文を消して跡だけ残す。読まれたものを黙って消すのは、相手の記憶を
-     *    書き換えることになる。
-     *
-     * @param readByOthersAt 相手側の既読位置のうち最も古いもの。
-     */
+    /** 本文を取り消す。印は本文を見た相手だけに表示する。 */
     suspend fun retract(
         conversationId: ConversationId,
         messageId: MessageId,
-        sentAt: Long,
-        readByOthersAt: Long,
-    ): Result<Boolean> = runCatching {
+        me: UserId,
+        members: List<UserId>,
+    ): Result<Boolean> = cancellableResult {
         val document = messages(conversationId).document(messageId.value)
-        val wasRead = readByOthersAt > 0 && sentAt <= readByOthersAt
-
-        if (!wasRead) {
-            document.delete().await()
-            return@runCatching false
-        }
-
-        document.update(
-            mapOf(
-                RinowaDb.Messages.RETRACTED_AT to FieldValue.serverTimestamp(),
-                // 本文は消す。残るのは「ここに何かあった」という事実だけ。
-                RinowaDb.Messages.TEXT to FieldValue.delete(),
-                RinowaDb.Messages.STICKER_ID to FieldValue.delete(),
-                // サムネイルも本文。残すと「取り消しました」と言いながら写真が見えたままになる。
-                // id は残す（単体では何も示さず、あとで取得済みの複製を捨てるのに使う）。
-                RinowaDb.Messages.MEDIA_THUMB to FieldValue.delete(),
-            ),
-        ).await()
-        true
+        db.runTransaction { tx ->
+                val message = tx.get(document)
+                if (message.contains("retractedAt"))
+                    return@runTransaction (message.get("retractedSeenBy") as? List<*>)?.isNotEmpty()
+                        ?: true
+                val sentAt =
+                    message.getTimestamp("sentAt")?.toDate()?.time ?: error("Message not confirmed")
+                val seen =
+                    members
+                        .filter { it != me }
+                        .filter { member ->
+                            val read =
+                                tx.get(
+                                    document.parent.parent!!
+                                        .collection("reads")
+                                        .document(member.value)
+                                )
+                            (read.getTimestamp("lastReadAt")?.toDate()?.time ?: 0L) >= sentAt
+                        }
+                        .map { it.value }
+                tx.update(
+                    document,
+                    mapOf(
+                        "retractedSeenBy" to seen,
+                        RinowaDb.Messages.RETRACTED_AT to FieldValue.serverTimestamp(),
+                        // 本文は消す。残るのは「ここに何かあった」という事実だけ。
+                        RinowaDb.Messages.TEXT to FieldValue.delete(),
+                        RinowaDb.Messages.STICKER_ID to FieldValue.delete(),
+                        // サムネイルも本文。残すと「取り消しました」と言いながら写真が見えたままになる。
+                        // id は残す（単体では何も示さず、あとで取得済みの複製を捨てるのに使う）。
+                        RinowaDb.Messages.MEDIA_THUMB to FieldValue.delete(),
+                        RinowaDb.Messages.CIPHERTEXT to FieldValue.delete(),
+                    ),
+                )
+                seen.isNotEmpty()
+            }
+            .await()
     }
 
     suspend fun delete(
         conversationId: ConversationId,
         messageId: MessageId,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = cancellableResult {
         messages(conversationId).document(messageId.value).delete().await()
     }
 
@@ -494,141 +820,37 @@ class MessageRepository(
         conversationId: ConversationId,
         me: UserId,
         since: Long,
-    ): Int = runCatching {
-        if (since <= 0L) return@runCatching 0
-        messages(conversationId)
-            .whereGreaterThan(RinowaDb.Messages.SENT_AT, Date(since))
-            .whereNotEqualTo(RinowaDb.Messages.SENDER_ID, me.value)
-            .count()
-            .get(AggregateSource.SERVER)
-            .await()
-            .count
-            .toInt()
+    ): Result<Int> = cancellableResult {
+        if (since <= 0L) return@cancellableResult 0
+        val unread =
+            messages(conversationId)
+                .whereGreaterThan(RinowaDb.Messages.SENT_AT, Date(since))
+                .whereNotEqualTo(RinowaDb.Messages.SENDER_ID, me.value)
+        val total =
+            unread.count().get(com.google.firebase.firestore.AggregateSource.SERVER).await().count
+        val retracted =
+            unread
+                .whereGreaterThan("retractedAt", Date(0))
+                .count()
+                .get(com.google.firebase.firestore.AggregateSource.SERVER)
+                .await()
+                .count
+        (total - retracted).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
     }
         // 失敗して 0 になると、届いたメッセージが誰にも知らされない。
-        .onFailure { android.util.Log.w("Rinowa/messages", "unread count failed", it) }
-        .getOrDefault(0)
+        .onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            blog.nextlab.echo.crypto.CryptoProblems.record("messages/unread-count", it)
+        }
 
     companion object {
         /** 本文を置けないときに一覧が出すもの。 */
         const val LOCKED_PREVIEW = "🔒 メッセージ"
 
-        /** 未着の鍵を待つ回数と間隔。合計30秒。 */
-        const val OPEN_ATTEMPTS = 10
-        const val OPEN_RETRY_MS = 3_000L
-
-        const val PAGE_SIZE = 200L
+        /** 未着の鍵を待つ回数と間隔。合計5秒（10回 × 500ms）。 */
+        const val PAGE_SIZE = RECENT_THREAD_MESSAGES.toLong()
 
         /** 1会話あたりバックアップに入れる上限。目標ではなく天井。 */
-        const val EXPORT_LIMIT = 5_000L
+        const val EXPORT_PAGE_SIZE = 500L
     }
-}
-
-private fun DocumentSnapshot.toMessage(
-    me: UserId,
-    profiles: Map<UserId, UserProfile>,
-    pendingWrites: Boolean,
-): Message? {
-    val senderId = UserId(getString(RinowaDb.Messages.SENDER_ID) ?: return null)
-    val kind = getString(RinowaDb.Messages.KIND) ?: return null
-
-    // kind より先に見る。取り消したメッセージは kind が元のまま残るので、
-    // 先に kind を見ると空の吹き出しになる。
-    if (getTimestamp(RinowaDb.Messages.RETRACTED_AT) != null) {
-        val isOutgoing = senderId == me
-        return Message(
-            id = MessageId(id),
-            senderId = senderId,
-            content = MessageContent.Retracted,
-            timestampMs = getTimestamp(RinowaDb.Messages.SENT_AT)?.toDate()?.time
-                ?: System.currentTimeMillis(),
-            isOutgoing = isOutgoing,
-            senderName = if (isOutgoing) "自分" else profiles[senderId]?.displayName ?: "…",
-            status = MessageStatus.Sent,
-        )
-    }
-
-    val content = when (kind) {
-        RinowaDb.Messages.KIND_TEXT ->
-            MessageContent.Text(MessageText(getString(RinowaDb.Messages.TEXT).orEmpty()))
-
-        RinowaDb.Messages.KIND_STICKER ->
-            MessageContent.Sticker(StickerId(getString(RinowaDb.Messages.STICKER_ID) ?: return null))
-
-        RinowaDb.Messages.KIND_IMAGE -> {
-            val thumb = getBlob(RinowaDb.Messages.MEDIA_THUMB)?.toBytes()
-            MessageContent.Image(
-                mediaId = MediaId(getString(RinowaDb.Messages.MEDIA_ID) ?: return null),
-                // 無ければ正方形にする。縦横比が違うと本体が届いたときに崩れるだけだが、
-                // 0 のままだと落ちる。
-                width = getLong(RinowaDb.Messages.MEDIA_WIDTH)?.toInt()?.takeIf { it > 0 } ?: 1,
-                height = getLong(RinowaDb.Messages.MEDIA_HEIGHT)?.toInt()?.takeIf { it > 0 } ?: 1,
-                thumbnail = thumb ?: ByteArray(0),
-                byteCount = getLong(RinowaDb.Messages.MEDIA_BYTES)?.toInt() ?: 0,
-            )
-        }
-
-        // そのまま持つ。復号は suspend するので、待てないここではやらない。
-        RinowaDb.Messages.KIND_ENC ->
-            MessageContent.Locked(getString(RinowaDb.Messages.CIPHERTEXT).orEmpty())
-
-        RinowaDb.Messages.KIND_CALL -> MessageContent.Call(
-            video = getString(RinowaDb.Messages.CALL_KIND) == "video",
-            // 不明な結果は Failed 扱い。繋がらなかった通話を「通話しました」と出すほうが悪い。
-            outcome = when (getString(RinowaDb.Messages.CALL_OUTCOME)) {
-                "completed" -> CallOutcome.Completed
-                "missed" -> CallOutcome.Missed
-                "declined" -> CallOutcome.Declined
-                else -> CallOutcome.Failed
-            },
-            seconds = getLong(RinowaDb.Messages.CALL_SECONDS)?.toInt()?.coerceAtLeast(0) ?: 0,
-        )
-
-        // このビルドが知らない種類。推測せずに飛ばす。
-        else -> return null
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    val rawReactions = (get(RinowaDb.Messages.REACTIONS) as? Map<String, Any?>).orEmpty()
-    val reactions = rawReactions
-        .mapNotNull { (uid, value) -> (value as? Number)?.toInt()?.let { uid to it } }
-        .groupBy({ it.second }, { it.first })
-        .map { (paletteIndex, voters) ->
-            Reaction(
-                paletteIndex = paletteIndex,
-                count = voters.size,
-                mine = me.value in voters,
-            )
-        }
-        .sortedBy { it.paletteIndex }
-
-    val isOutgoing = senderId == me
-    // サーバー時刻は、書いてから確定するまでの一瞬 null になる。その間「いま」にしておくと
-    // 吹き出しが上下に飛ばない。
-    val sentAt = getTimestamp(RinowaDb.Messages.SENT_AT)?.toDate()?.time
-        ?: System.currentTimeMillis()
-
-    val replyToId = getString(RinowaDb.Messages.REPLY_TO_ID)
-
-    return Message(
-        id = MessageId(id),
-        senderId = senderId,
-        content = content,
-        timestampMs = sentAt,
-        isOutgoing = isOutgoing,
-        senderName = if (isOutgoing) "自分" else profiles[senderId]?.displayName ?: "…",
-        status = when {
-            pendingWrites && getTimestamp(RinowaDb.Messages.SENT_AT) == null -> MessageStatus.Sending
-            isOutgoing -> MessageStatus.Sent
-            else -> MessageStatus.Read
-        },
-        replyTo = replyToId?.let {
-            ReplyPreview(
-                messageId = MessageId(it),
-                senderName = getString(RinowaDb.Messages.REPLY_TO_NAME).orEmpty(),
-                excerpt = MessageText(getString(RinowaDb.Messages.REPLY_TO_EXCERPT).orEmpty()),
-            )
-        },
-        reactions = reactions.toPersistentList(),
-    )
 }

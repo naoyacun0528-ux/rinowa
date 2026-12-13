@@ -18,9 +18,7 @@ import org.junit.Test
 /**
  * バックアップを、試せる場所で試す。端末もドライブもアカウントも無しで。
  *
- * 書庫は、端末を失ったあとに残る会話の唯一の複製なので、テストは「その人を裏切る
- * 2通りの失敗」について書いてある。違う人に対して開いてしまうことと、
- * 正しい人に対して開かないこと。
+ * 書庫は、端末を失ったあとに残る会話の唯一の複製なので、テストは「その人を裏切る 2通りの失敗」について書いてある。違う人に対して開いてしまうことと、 正しい人に対して開かないこと。
  */
 class BackupTest {
 
@@ -72,10 +70,7 @@ class BackupTest {
         assertNull(BackupCipher.open(truncated, pin))
     }
 
-    /**
-     * ヘッダに書かれた計算量を下げるのが、総当たりを安くする一番簡単な手。
-     * これは失敗しなければならない。開いてしまう弱いファイルができてはいけない。
-     */
+    /** ヘッダに書かれた計算量を下げるのが、総当たりを安くする一番簡単な手。 これは失敗しなければならない。開いてしまう弱いファイルができてはいけない。 */
     @Test
     fun `the work factor cannot be edited down`() {
         val sealed = BackupCipher.seal("履歴".toByteArray(), pin)
@@ -97,34 +92,48 @@ class BackupTest {
     }
 
     @Test
-    fun `an archive survives the round trip`() {
-        val entries = listOf(
-            BackupArchive.Entry(
-                conversationId = ConversationId("conv1"),
-                messageId = MessageId("msg1"),
-                senderId = UserId("uid1"),
-                sentAtMs = 1_787_000_000_000,
-                content = MessageContent.Text(MessageText("ただいま")),
-            ),
-            BackupArchive.Entry(
-                conversationId = ConversationId("conv1"),
-                messageId = MessageId("msg2"),
-                senderId = UserId("uid2"),
-                sentAtMs = 1_787_000_001_000,
-                content = MessageContent.Image(
-                    mediaId = MediaId("a".repeat(64)),
-                    width = 1440,
-                    height = 1920,
-                    thumbnail = byteArrayOf(9, 8, 7),
-                    byteCount = 812_345,
-                    mediaKey = ByteArray(32) { it.toByte() },
-                ),
-            ),
-        )
+    fun `excessive work factors and incomplete headers are rejected`() {
+        val sealed = BackupCipher.seal("synthetic".toByteArray(), pin)
+        val excessive = sealed.copyOf()
+        java.nio.ByteBuffer.wrap(excessive).putInt(8, Int.MAX_VALUE)
+        assertNull(BackupCipher.open(excessive, pin))
+        listOf(8, 12, 27, 28, 39, 40).forEach { length ->
+            assertNull(BackupCipher.open(sealed.copyOf(length), pin))
+        }
+        val wrongMagic = sealed.copyOf().also { it[0] = 0 }
+        assertNull(BackupCipher.open(wrongMagic, pin))
+    }
 
-        val parsed = BackupArchive.read(
-            BackupArchive.write(UserId("uid1"), 1_787_000_002_000, entries),
-        )!!
+    @Test
+    fun `an archive survives the round trip`() {
+        val entries =
+            listOf(
+                BackupArchive.Entry(
+                    conversationId = ConversationId("conv1"),
+                    messageId = MessageId("msg1"),
+                    senderId = UserId("uid1"),
+                    sentAtMs = 1_787_000_000_000,
+                    content = MessageContent.Text(MessageText("ただいま")),
+                ),
+                BackupArchive.Entry(
+                    conversationId = ConversationId("conv1"),
+                    messageId = MessageId("msg2"),
+                    senderId = UserId("uid2"),
+                    sentAtMs = 1_787_000_001_000,
+                    content =
+                        MessageContent.Image(
+                            mediaId = MediaId("a".repeat(64)),
+                            width = 1440,
+                            height = 1920,
+                            thumbnail = byteArrayOf(9, 8, 7),
+                            byteCount = 812_345,
+                            mediaKey = ByteArray(32) { it.toByte() },
+                        ),
+                ),
+            )
+
+        val parsed =
+            BackupArchive.read(BackupArchive.write(UserId("uid1"), 1_787_000_002_000, entries))!!
 
         assertEquals(BackupArchive.VERSION, parsed.version)
         assertEquals(UserId("uid1"), parsed.owner)
@@ -140,8 +149,8 @@ class BackupTest {
 
     @Test
     fun `an archive from a newer build is refused rather than half read`() {
-        val json = BackupArchive.write(UserId("uid1"), 0, emptyList())
-            .replace("\"v\":1", "\"v\":99")
+        val json =
+            BackupArchive.write(UserId("uid1"), 0, emptyList()).replace("\"v\":1", "\"v\":99")
 
         assertNull(BackupArchive.read(json))
     }
@@ -155,20 +164,22 @@ class BackupTest {
     /** 両方合わせたもの。実際にドライブへ行くのはこれ。 */
     @Test
     fun `an archive sealed and opened again is the same archive`() {
-        val entries = listOf(
-            BackupArchive.Entry(
-                ConversationId("c"),
-                MessageId("m"),
-                UserId("u"),
-                42,
-                MessageContent.Text(MessageText("ぬ")),
-            ),
-        )
+        val entries =
+            listOf(
+                BackupArchive.Entry(
+                    ConversationId("c"),
+                    MessageId("m"),
+                    UserId("u"),
+                    42,
+                    MessageContent.Text(MessageText("ぬ")),
+                )
+            )
 
-        val file = BackupCipher.seal(
-            BackupArchive.write(UserId("u"), 1, entries).toByteArray(),
-            pin,
-        )
+        val file =
+            BackupCipher.seal(
+                BackupArchive.write(UserId("u"), 1, entries).toByteArray(),
+                pin,
+            )
         val restored = BackupArchive.read(String(BackupCipher.open(file, pin)!!))!!
 
         assertEquals(1, restored.entries.size)

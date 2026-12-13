@@ -3,6 +3,7 @@ package blog.nextlab.echo.data
 import blog.nextlab.echo.auth.AuthRepository
 import blog.nextlab.echo.auth.GoogleCredentialClient
 import blog.nextlab.echo.backup.BackupRepository
+import blog.nextlab.echo.backup.DriveBackupErasure
 import blog.nextlab.echo.calls.CallSignaling
 import blog.nextlab.echo.crypto.CryptoTransport
 import blog.nextlab.echo.media.MediaStoreClient
@@ -61,6 +62,8 @@ class RinowaServices(
      * Firebase も Play Services も無いビルドでは null（控えるものも、置き場所も無い）。
      */
     val backup: BackupRepository? = null,
+    /** アカウント削除のとき、ドライブのバックアップを消すもの。ドライブを使わないビルドでは null。 */
+    val driveBackups: DriveBackupErasure? = null,
     private val context: android.content.Context? = null,
     private val firestore: com.google.firebase.firestore.FirebaseFirestore? = null,
 ) {

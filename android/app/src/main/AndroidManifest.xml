@@ -3,6 +3,10 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- アプリ内更新が APK を入れるために要る。Play 向けのビルドでは別の権限に置き換わる（build.gradle.kts を参照）。 -->
+    <uses-permission android:name="${installPermission}" />
+    <!-- Android 14 以降、更新の持ち主をこのアプリにするために要る（普通の権限。確認は出ない）。 -->
+    <uses-permission android:name="android.permission.ENFORCE_UPDATE_OWNERSHIP" />
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!--
@@ -95,6 +99,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
@@ -199,6 +204,8 @@
             IncomingCallService と型が違うのは、あちらは鳴らしているだけで
             マイクを掴んでいないから。
         -->
+        <service android:name=".calls.ScreenShareService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <service
             android:name=".calls.OngoingCallService"
             android:exported="false"
@@ -249,6 +256,10 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- PackageInstaller の結果。公開しない（自分の PendingIntent からだけ呼ばれる）。 -->
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

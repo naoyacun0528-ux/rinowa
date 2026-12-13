@@ -9,41 +9,30 @@ import kotlinx.coroutines.flow.StateFlow
  *
  * > 遠いときはクラウド、近いときは Direct。
  *
- * docs/DIRECT_ARCHITECTURE.md を参照。ここは Direct-1、つまり通信路そのもので、
- * インターネット無しで Android 2台の間を通ることまで。身元の確認・経路選択・
- * クラウドへの退避は Direct-2 で、意図的に**まだ入れていない**（1バイト運べることを
- * 示せない通信路をルータで包む意味が無い）。
+ * docs/DIRECT_ARCHITECTURE.md を参照。ここは Direct-1、つまり通信路そのもので、 Android 2台の通信路を測る段階。圏外の実測は別の試験。
+ * Direct-2 のルータは既定拒否の試作のみで、身元確認・製品経路への接続は未実装。
  *
  * 段は2つ:
  *
- * | | 圏外で動く | iPhone に届く | 中身 |
- * |---|---|---|---|
- * | [DirectTier.Nearby] | ○ | まだ | Nearby Connections。無線は自分で選ぶ |
- * | [DirectTier.Lan] | × | **いずれ○** | 同じ Wi-Fi 上の素のソケット |
+ * |                     | 圏外で動く | iPhone に届く | 中身                          |
+ * |---------------------|-------|------------|-----------------------------|
+ * | [DirectTier.Nearby] | ○     | まだ         | Nearby Connections。無線は自分で選ぶ |
+ * | [DirectTier.Lan]    | ×     | **いずれ○**   | 同じ Wi-Fi 上の素のソケット           |
  *
- * 2つ目は Android だけ見ると重複に見える（Nearby も使えるときは Wi-Fi を使う）。
- * それでもあるのは、将来 iPhone が入れるのがこちらだけだから。Nearby の iOS SDK は
- * Wi-Fi LAN しか対応せず、iOS は背面に回ったアプリを Bluetooth で Android に
+ * 2つ目は Android だけ見ると重複に見える（Nearby も使えるときは Wi-Fi を使う）。 それでもあるのは、将来 iPhone が入れるのがこちらだけだから。Nearby の
+ * iOS SDK は Wi-Fi LAN しか対応せず、iOS は背面に回ったアプリを Bluetooth で Android に
  * 見つけさせない。「同じ回線」は退避先ではなく、プラットフォームをまたぐ本道。
  */
 /**
  * リンクを何に最適化するか。
  *
- * Nearby は無線を自分で選び、放っておくと最速のもの＝両者が同じ Wi-Fi にいれば
- * Wi-Fi を選ぶ。速度としては正しく、証明としては間違い。回線が落ちたら死ぬリンクは、
- * 画面が何と呼ぼうとオフラインの段ではない。
- *
- * なので推測させずに明示する。
+ * Nearby の広告・探索オプションを明示して比較する。 lowPower は広告・探索の低消費電力設定で、実際の転送媒体や圏外成功を保証しない。
  */
 enum class DirectPreference {
     /** 使える中で最速。可能なら Wi-Fi に上げる。 */
     Fastest,
 
-    /**
-     * 回線がまったく無くても動く無線に留まる。
-     *
-     * わざと遅い。「圏外でも届く」に本当に必要なのはこれで、その主張を試せる唯一の設定。
-     */
+    /** 既存名を保つが、意味は Nearby の低消費電力広告・探索。 名前だけで Bluetooth 限定や圏外成功と判断しない。 */
     OfflineCapable,
 }
 
@@ -70,10 +59,7 @@ data class DiscoveredPeer(
     /**
      * 相手が広告に載せていたもの。
      *
-     * Direct-1 では2台を見分けるために人が読める名前を入れている。**検証専用の判断。**
-     * docs/DIRECT_THREAT_MODEL.md T1 は識別できるものの発信を禁じており、Direct-2 では
-     * 友達だけが解決できる入れ替わるトークンに置き換わる。その変更が外へ波及しないよう、
-     * 項目は不透明なままにしてある。
+     * Lab は起動ごとのランダム名を使用する。アカウント・機種名は載せない。 製品の友達限定探索・定期回転・暗号学的身元確認は別途必要。
      */
     val advertisedLabel: String,
     val tier: DirectTier,
@@ -82,16 +68,13 @@ data class DiscoveredPeer(
 /**
  * 接続はできたが、**まだ認証していない**相手。
  *
- * 型を分けておくことで、確認していない相手へ誤って送れないようにする
- * （[DirectTransport.send] が取るのは [AuthenticatedPeer] で、これは違う）。
+ * 型を分けておくことで、確認していない相手へ誤って送れないようにする （[DirectTransport.send] が取るのは [AuthenticatedPeer] で、これは違う）。
  * Direct-1 で手に入れる方法は [DirectTransport.trustForTesting] だけ。Direct-2 では
  * チャレンジ・レスポンスに置き換わり、そう仮定していた呼び出し箇所をコンパイラが全部指す。
  */
-@Immutable
-data class PeerLink(val endpointId: String, val tier: DirectTier)
+@Immutable data class PeerLink(val endpointId: String, val tier: DirectTier)
 
-@Immutable
-data class AuthenticatedPeer(val endpointId: String, val tier: DirectTier)
+@Immutable data class AuthenticatedPeer(val endpointId: String, val tier: DirectTier)
 
 /** 直リンクで運ぶもの。Direct-1 では文字だけ。添付は Direct-2。 */
 @Immutable
@@ -99,13 +82,15 @@ data class DirectPayload(
     val fromEndpointId: String,
     val bytes: ByteArray,
 ) {
-    val asText: String get() = String(bytes, Charsets.UTF_8)
+    val asText: String
+        get() = String(bytes, Charsets.UTF_8)
 
     // ByteArray は参照比較なので、同じ内容の2つが「違うもの」になり、
     // set や distinct() が黙って壊れる。
     override fun equals(other: Any?): Boolean =
         this === other ||
-            (other is DirectPayload && fromEndpointId == other.fromEndpointId &&
+            (other is DirectPayload &&
+                fromEndpointId == other.fromEndpointId &&
                 bytes.contentEquals(other.bytes))
 
     override fun hashCode(): Int = 31 * fromEndpointId.hashCode() + bytes.contentHashCode()
@@ -114,14 +99,25 @@ data class DirectPayload(
     override fun toString(): String = "DirectPayload(from=$fromEndpointId, size=${bytes.size})"
 }
 
-enum class DirectConnectionState { Discovered, Connecting, Connected, Authenticated, Lost }
+enum class DirectConnectionState {
+    Discovered,
+    Connecting,
+    Connected,
+    Authenticated,
+    Lost,
+}
 
 sealed interface DirectFailure {
     data object PermissionMissing : DirectFailure
+
     data object RadiosOff : DirectFailure
+
     data object Unsupported : DirectFailure
+
     data object Rejected : DirectFailure
+
     data object Timeout : DirectFailure
+
     data object Unknown : DirectFailure
 }
 
@@ -130,8 +126,7 @@ class DirectException(val failure: DirectFailure) : Exception(failure::class.sim
 /**
  * 近くの端末へ届く手段1つ。
  *
- * `connect` と `authenticate` を分けているのは意図的。繋がっていることと、
- * 誰と繋がっているかを知っていることは別の事実で、まとめると
+ * `connect` と `authenticate` を分けているのは意図的。繋がっていることと、 誰と繋がっているかを知っていることは別の事実で、まとめると
  * 「近くにいたから信用した」が事故として書かれる。
  */
 interface DirectTransport {
@@ -153,8 +148,8 @@ interface DirectTransport {
     /**
      * Direct-1 専用。何も証明せずにリンクを受け入れる。
      *
-     * 身元の実装が入る前に通信路を測るためにある。うっかり残せない名前にしてある。
-     * Direct-2 で削除し、docs/DIRECT_ARCHITECTURE.md §6 のチャレンジ・レスポンスを置く。
+     * 身元の実装が入る前に通信路を測るためにある。うっかり残せない名前にしてある。 Direct-2 で削除し、docs/DIRECT_ARCHITECTURE.md §6
+     * のチャレンジ・レスポンスを置く。
      */
     fun trustForTesting(link: PeerLink): AuthenticatedPeer
 

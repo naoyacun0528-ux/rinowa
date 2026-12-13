@@ -1,4 +1,4 @@
-﻿package blog.nextlab.echo.core.designsystem
+package blog.nextlab.echo.core.designsystem
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -21,8 +21,7 @@ import androidx.core.view.WindowCompat
 /**
  * Rinowa 自身のテーマ。
  *
- * 下に MaterialTheme も敷いてある。使っている数少ない Material の部品が、
- * まともな色を継げるように。ただし各画面が読むのは Material の役割ではなく
+ * 下に MaterialTheme も敷いてある。使っている数少ない Material の部品が、 まともな色を継げるように。ただし各画面が読むのは Material の役割ではなく
  * [RinowaTheme]。見た目はこちらのもので、Material の雛形ではない。
  */
 object RinowaTheme {
@@ -35,9 +34,10 @@ object RinowaTheme {
 
 object RinowaDimens {
     val screenPadding = 16.dp
-    val listItemPadding = 14.dp
+    val listItemPadding = 12.dp
+    val listItemVerticalPadding = 10.dp
     val bubbleHorizontalPadding = 13.dp
-    val bubbleVerticalPadding = 9.dp
+    val bubbleVerticalPadding = 7.dp
     val bubbleCornerLarge = 20.dp
     val bubbleCornerTail = 7.dp
     val bubbleGapSameSender = 3.dp
@@ -50,7 +50,7 @@ object RinowaDimens {
 
     val glassCorner = 22.dp
     val glassCardMargin = 12.dp
-    val glassCardGap = 7.dp
+    val glassCardGap = 6.dp
 }
 
 @Composable
@@ -70,33 +70,34 @@ fun RinowaTheme(
         }
     }
 
-    val materialScheme = if (darkTheme) {
-        darkColorScheme(
-            primary = colors.accent,
-            onPrimary = colors.onAccent,
-            background = colors.background,
-            onBackground = colors.textPrimary,
-            surface = colors.surface,
-            onSurface = colors.textPrimary,
-            surfaceVariant = colors.surfaceRaised,
-            onSurfaceVariant = colors.textSecondary,
-            outline = colors.outline,
-            error = colors.danger,
-        )
-    } else {
-        lightColorScheme(
-            primary = colors.accent,
-            onPrimary = colors.onAccent,
-            background = colors.background,
-            onBackground = colors.textPrimary,
-            surface = colors.surface,
-            onSurface = colors.textPrimary,
-            surfaceVariant = colors.surfaceRaised,
-            onSurfaceVariant = colors.textSecondary,
-            outline = colors.outline,
-            error = colors.danger,
-        )
-    }
+    val materialScheme =
+        if (darkTheme) {
+            darkColorScheme(
+                primary = colors.accent,
+                onPrimary = colors.onAccent,
+                background = colors.background,
+                onBackground = colors.textPrimary,
+                surface = colors.surface,
+                onSurface = colors.textPrimary,
+                surfaceVariant = colors.surfaceRaised,
+                onSurfaceVariant = colors.textSecondary,
+                outline = colors.outline,
+                error = colors.danger,
+            )
+        } else {
+            lightColorScheme(
+                primary = colors.accent,
+                onPrimary = colors.onAccent,
+                background = colors.background,
+                onBackground = colors.textPrimary,
+                surface = colors.surface,
+                onSurface = colors.textPrimary,
+                surfaceVariant = colors.surfaceRaised,
+                onSurfaceVariant = colors.textSecondary,
+                outline = colors.outline,
+                error = colors.danger,
+            )
+        }
 
     CompositionLocalProvider(
         LocalRinowaColors provides colors,
@@ -133,5 +134,9 @@ fun RinowaText(
 }
 
 @Preview(name = "Light", showBackground = true)
-@Preview(name = "Dark", showBackground = true, uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES)
+@Preview(
+    name = "Dark",
+    showBackground = true,
+    uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES,
+)
 annotation class RinowaPreviews

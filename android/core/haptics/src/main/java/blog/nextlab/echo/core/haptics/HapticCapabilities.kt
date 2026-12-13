@@ -1,4 +1,4 @@
-﻿package blog.nextlab.echo.core.haptics
+package blog.nextlab.echo.core.haptics
 
 import android.content.Context
 import android.os.Build
@@ -9,8 +9,7 @@ import android.os.VibratorManager
 /**
  * 段階の梯子。上ほど豊か。
  *
- * 天井は API 36 のエンベロープで、そこから minSdk 24 まで段階的に落とす。
- * docs/HAPTIC_DESIGN.md。
+ * 天井は API 36 のエンベロープで、そこから minSdk 24 まで段階的に落とす。 docs/HAPTIC_DESIGN.md。
  */
 enum class HapticTier {
     /** T4 — API 36+、`VibrationEffect.BasicEnvelopeBuilder`。 */
@@ -32,8 +31,7 @@ enum class HapticTier {
     Legacy,
 
     /** 振動子が無いか、振動が使えない。 */
-    None,
-    ;
+    None;
 
     /** 1つ下の段。梯子の底なら `null`。 */
     val next: HapticTier?
@@ -43,8 +41,7 @@ enum class HapticTier {
 /**
  * この端末が実際にできること。
  *
- * API のレベルだけでは足りない。API 36 で動いていて、エンベロープに対応しない
- * 振動子を積んだ端末はありうる。なのでどの段も、本当の能力の問い合わせで判定する。
+ * API のレベルだけでは足りない。API 36 で動いていて、エンベロープに対応しない 振動子を積んだ端末はありうる。なのでどの段も、本当の能力の問い合わせで判定する。
  */
 data class HapticCapabilities(
     val hasVibrator: Boolean,
@@ -76,7 +73,8 @@ internal fun systemVibrator(context: Context): Vibrator? = runCatching {
         @Suppress("DEPRECATION")
         context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
-}.getOrNull()
+}
+    .getOrNull()
 
 internal fun detectCapabilities(vibrator: Vibrator?): HapticCapabilities {
     val api = Build.VERSION.SDK_INT
@@ -105,60 +103,74 @@ internal fun detectCapabilities(vibrator: Vibrator?): HapticCapabilities {
     var maxPointMs = HapticCapabilities.DEFAULT_ENVELOPE_MAX_POINT_MS
     var maxTotalMs = HapticCapabilities.DEFAULT_ENVELOPE_MAX_TOTAL_MS
 
-    if (api >= 36) {
-        supportsEnvelope = runCatching { vibrator.areEnvelopeEffectsSupported() }.getOrDefault(false)
+    if (Build.VERSION.SDK_INT >= 36) {
+        supportsEnvelope =
+            runCatching { vibrator.areEnvelopeEffectsSupported() }.getOrDefault(false)
         if (supportsEnvelope) {
-            runCatching { vibrator.envelopeEffectInfo }.getOrNull()?.let { info ->
-                if (info.maxSize > 0) maxPoints = info.maxSize
-                if (info.minControlPointDurationMillis > 0) minPointMs = info.minControlPointDurationMillis
-                if (info.maxControlPointDurationMillis > 0) maxPointMs = info.maxControlPointDurationMillis
-                if (info.maxDurationMillis > 0) maxTotalMs = info.maxDurationMillis
-            }
+            runCatching { vibrator.envelopeEffectInfo }
+                .getOrNull()
+                ?.let { info ->
+                    if (info.maxSize > 0) maxPoints = info.maxSize
+                    if (info.minControlPointDurationMillis > 0)
+                        minPointMs = info.minControlPointDurationMillis
+                    if (info.maxControlPointDurationMillis > 0)
+                        maxPointMs = info.maxControlPointDurationMillis
+                    if (info.maxDurationMillis > 0) maxTotalMs = info.maxDurationMillis
+                }
         }
     }
 
-    val primitives = if (api >= 30) {
-        val candidates = HapticPrimitive.entries.filter { api >= 31 || !it.requiresApi31 }
-        val ids = candidates.map { it.platformId }.toIntArray()
-        val results = runCatching { vibrator.arePrimitivesSupported(*ids) }.getOrNull()
-        if (results == null || results.size != candidates.size) {
-            emptySet()
-        } else {
-            candidates.filterIndexed { index, _ -> results[index] }.toSet()
-        }
-    } else {
-        emptySet()
-    }
-
-    val predefined = when {
-        api >= 30 -> {
-            val candidates = HapticPredefined.entries
+    val primitives =
+        if (Build.VERSION.SDK_INT >= 30) {
+            val candidates = HapticPrimitive.entries.filter { api >= 31 || !it.requiresApi31 }
             val ids = candidates.map { it.platformId }.toIntArray()
-            val results = runCatching { vibrator.areEffectsSupported(*ids) }.getOrNull()
+            // platformIdは下の網羅的なwhenでAndroid定数だけを返す。
+            @android.annotation.SuppressLint("WrongConstant")
+            val results = runCatching { vibrator.arePrimitivesSupported(*ids) }.getOrNull()
             if (results == null || results.size != candidates.size) {
-                // 対応が不明でも createPredefined() は動く。内部で勝手に落ちるだけ。
-                candidates.toSet()
+                emptySet()
             } else {
-                candidates.filterIndexed { index, _ ->
-                    results[index] != Vibrator.VIBRATION_EFFECT_SUPPORT_NO
-                }.toSet()
+                candidates.filterIndexed { index, _ -> results[index] }.toSet()
             }
+        } else {
+            emptySet()
         }
-        // API 29 には createPredefined() はあるが、対応を尋ねる方法が無い。
-        api >= 29 -> HapticPredefined.entries.toSet()
-        else -> emptySet()
-    }
 
-    val hasBasePrimitives = HapticPrimitive.Click in primitives && HapticPrimitive.Tick in primitives
+    val predefined =
+        when {
+            Build.VERSION.SDK_INT >= 30 -> {
+                val candidates = HapticPredefined.entries
+                val ids = candidates.map { it.platformId }.toIntArray()
+                @android.annotation.SuppressLint("WrongConstant")
+                val results = runCatching { vibrator.areEffectsSupported(*ids) }.getOrNull()
+                if (results == null || results.size != candidates.size) {
+                    // 対応が不明でも createPredefined() は動く。内部で勝手に落ちるだけ。
+                    candidates.toSet()
+                } else {
+                    candidates
+                        .filterIndexed { index, _ ->
+                            results[index] != Vibrator.VIBRATION_EFFECT_SUPPORT_NO
+                        }
+                        .toSet()
+                }
+            }
+            // API 29 には createPredefined() はあるが、対応を尋ねる方法が無い。
+            api >= 29 -> HapticPredefined.entries.toSet()
+            else -> emptySet()
+        }
 
-    val tier = when {
-        api >= 36 && supportsEnvelope -> HapticTier.Envelope
-        api >= 31 && hasBasePrimitives -> HapticTier.PrimitiveRich
-        api >= 30 && hasBasePrimitives -> HapticTier.Primitive
-        api >= 29 && predefined.isNotEmpty() -> HapticTier.Predefined
-        api >= 26 -> HapticTier.Waveform
-        else -> HapticTier.Legacy
-    }
+    val hasBasePrimitives =
+        HapticPrimitive.Click in primitives && HapticPrimitive.Tick in primitives
+
+    val tier =
+        when {
+            api >= 36 && supportsEnvelope -> HapticTier.Envelope
+            api >= 31 && hasBasePrimitives -> HapticTier.PrimitiveRich
+            api >= 30 && hasBasePrimitives -> HapticTier.Primitive
+            api >= 29 && predefined.isNotEmpty() -> HapticTier.Predefined
+            api >= 26 -> HapticTier.Waveform
+            else -> HapticTier.Legacy
+        }
 
     return HapticCapabilities(
         hasVibrator = true,
@@ -176,21 +188,23 @@ internal fun detectCapabilities(vibrator: Vibrator?): HapticCapabilities {
 }
 
 internal val HapticPrimitive.platformId: Int
-    get() = when (this) {
-        HapticPrimitive.Click -> VibrationEffect.Composition.PRIMITIVE_CLICK
-        HapticPrimitive.Tick -> VibrationEffect.Composition.PRIMITIVE_TICK
-        HapticPrimitive.QuickRise -> VibrationEffect.Composition.PRIMITIVE_QUICK_RISE
-        HapticPrimitive.SlowRise -> VibrationEffect.Composition.PRIMITIVE_SLOW_RISE
-        HapticPrimitive.QuickFall -> VibrationEffect.Composition.PRIMITIVE_QUICK_FALL
-        HapticPrimitive.LowTick -> VibrationEffect.Composition.PRIMITIVE_LOW_TICK
-        HapticPrimitive.Thud -> VibrationEffect.Composition.PRIMITIVE_THUD
-        HapticPrimitive.Spin -> VibrationEffect.Composition.PRIMITIVE_SPIN
-    }
+    get() =
+        when (this) {
+            HapticPrimitive.Click -> VibrationEffect.Composition.PRIMITIVE_CLICK
+            HapticPrimitive.Tick -> VibrationEffect.Composition.PRIMITIVE_TICK
+            HapticPrimitive.QuickRise -> VibrationEffect.Composition.PRIMITIVE_QUICK_RISE
+            HapticPrimitive.SlowRise -> VibrationEffect.Composition.PRIMITIVE_SLOW_RISE
+            HapticPrimitive.QuickFall -> VibrationEffect.Composition.PRIMITIVE_QUICK_FALL
+            HapticPrimitive.LowTick -> VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+            HapticPrimitive.Thud -> VibrationEffect.Composition.PRIMITIVE_THUD
+            HapticPrimitive.Spin -> VibrationEffect.Composition.PRIMITIVE_SPIN
+        }
 
 internal val HapticPredefined.platformId: Int
-    get() = when (this) {
-        HapticPredefined.Tick -> VibrationEffect.EFFECT_TICK
-        HapticPredefined.Click -> VibrationEffect.EFFECT_CLICK
-        HapticPredefined.DoubleClick -> VibrationEffect.EFFECT_DOUBLE_CLICK
-        HapticPredefined.HeavyClick -> VibrationEffect.EFFECT_HEAVY_CLICK
-    }
+    get() =
+        when (this) {
+            HapticPredefined.Tick -> VibrationEffect.EFFECT_TICK
+            HapticPredefined.Click -> VibrationEffect.EFFECT_CLICK
+            HapticPredefined.DoubleClick -> VibrationEffect.EFFECT_DOUBLE_CLICK
+            HapticPredefined.HeavyClick -> VibrationEffect.EFFECT_HEAVY_CLICK
+        }

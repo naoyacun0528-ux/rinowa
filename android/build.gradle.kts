@@ -1,6 +1,6 @@
-// AGP 9 has built-in Kotlin support, so the org.jetbrains.kotlin.android plugin is gone.
-// AGP 9.3.1 bundles KGP 2.2.10; this raises it to the latest stable Kotlin.
-// See https://developer.android.com/build/migrate-to-built-in-kotlin
+// AGP 9 は Kotlin を内蔵しているので、org.jetbrains.kotlin.android のプラグインは要らない。
+// AGP 9.3.1 に入っているのは KGP 2.2.10。ここで最新の安定版の Kotlin に上げる。
+// 参考: https://developer.android.com/build/migrate-to-built-in-kotlin
 buildscript {
     repositories {
         google()

@@ -31,21 +31,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import blog.nextlab.echo.MainActivity
+import kotlinx.coroutines.launch
 
 /**
  * 着信が出る画面。ロックされた端末の上でも出る。
  *
- * アプリ内のオーバーレイは、アプリがすでに画面に出ているときしか出せない。ポケットの
- * 中に届いた着信は、Rinowa が動き出す前に、キーガードの上へ自前の画面を出す必要がある。
+ * アプリ内のオーバーレイは、アプリがすでに画面に出ているときしか出せない。ポケットの 中に届いた着信は、Rinowa が動き出す前に、キーガードの上へ自前の画面を出す必要がある。
  * それができるのは全画面インテントで起こされた Activity だけで、これはその最小構成。
  *
  * `setShowWhenLocked` と `setTurnScreenOn` は、通話アプリが10年前から使ってきた
- * ウィンドウフラグの今の書き方。**端末のロックは解かない**し、この画面はキーガードの
- * 裏を何も見られない。名前と2つのボタンを出すだけで、標準の電話アプリも同じ場面で
- * それしか出さない。
+ * ウィンドウフラグの今の書き方。**端末のロックは解かない**し、この画面はキーガードの 裏を何も見られない。名前と2つのボタンを出すだけで、標準の電話アプリも同じ場面で それしか出さない。
  *
- * 応答すると、先にキーガードを解いてもらう。通話の裏にある会話は私的なもので、
- * ロックされた端末にそれを出すのはロックの迂回になるから。
+ * 応答すると、先にキーガードを解いてもらう。通話の裏にある会話は私的なもので、 ロックされた端末にそれを出すのはロックの迂回になるから。
  */
 class IncomingCallActivity : ComponentActivity() {
 
@@ -53,6 +50,7 @@ class IncomingCallActivity : ComponentActivity() {
     private lateinit var callId: String
     private lateinit var conversationId: String
     private lateinit var kindLabel: String
+    private var callWatch: com.google.firebase.firestore.ListenerRegistration? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,7 +74,30 @@ class IncomingCallActivity : ComponentActivity() {
             }
         }
 
-        setContent { IncomingCallScreen(callerName, kindLabel, onAnswer = ::answer, onDecline = ::decline) }
+        setContent {
+            IncomingCallScreen(callerName, kindLabel, onAnswer = ::answer, onDecline = ::decline)
+        }
+        if (callId.isNotEmpty() && conversationId.isNotEmpty()) {
+            callWatch =
+                com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                    .collection("conversations")
+                    .document(conversationId)
+                    .collection("calls")
+                    .document(callId)
+                    .addSnapshotListener { snapshot, error ->
+                        if (error != null) {
+                            blog.nextlab.echo.crypto.CryptoProblems.record("call/lockscreen-watch", error)
+                            return@addSnapshotListener
+                        }
+                        if (
+                            error == null &&
+                                snapshot != null &&
+                                (snapshot.exists() || !snapshot.metadata.isFromCache) &&
+                                snapshot.getString("state") != "ringing"
+                        )
+                            finish()
+                    }
+        }
     }
 
     private fun showOverLockScreen() {
@@ -88,21 +109,25 @@ class IncomingCallActivity : ComponentActivity() {
             window.addFlags(
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                     WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
             )
         }
     }
 
     private fun answer() {
-        IncomingCallService.stop(this)
-        PendingCall.answer(callId, conversationId)
-
         val open = {
+            // 解錠を取り消した場合は、後から勝手に応答しない。
+            IncomingCallService.stop(this)
+            PendingCall.answer(callId, conversationId)
             startActivity(
                 Intent(this, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    putExtra(blog.nextlab.echo.notifications.RinowaMessagingService.EXTRA_CONVERSATION_ID, conversationId)
-                },
+                    putExtra(
+                        blog.nextlab.echo.notifications.RinowaMessagingService
+                            .EXTRA_CONVERSATION_ID,
+                        conversationId,
+                    )
+                }
             )
             finish()
         }
@@ -115,7 +140,9 @@ class IncomingCallActivity : ComponentActivity() {
                 this,
                 object : KeyguardManager.KeyguardDismissCallback() {
                     override fun onDismissSucceeded() = open()
+
                     override fun onDismissCancelled() = finish()
+
                     override fun onDismissError() = finish()
                 },
             )
@@ -126,41 +153,47 @@ class IncomingCallActivity : ComponentActivity() {
 
     private fun decline() {
         IncomingCallService.stop(this)
-        PendingCall.decline(callId, conversationId)
+        // ロック画面では会話画面が開かないため、ここで相手に拒否を届ける。
+        val app = application as blog.nextlab.echo.RinowaApplication
+        app.appScope.launch {
+            app.services
+                ?.calls
+                ?.setState(
+                    blog.nextlab.echo.core.model.ConversationId(conversationId),
+                    CallId(callId),
+                    CallState.Ended,
+                    CallEndReason.Declined,
+                )
+                ?.onFailure { android.util.Log.w("Rinowa/calls", "could not decline the call", it) }
+        }
         finish()
+    }
+
+    override fun onDestroy() {
+        callWatch?.remove()
+        super.onDestroy()
     }
 }
 
 /**
  * 動き出したアプリが、その通話について何をすべきか。
  *
- * 通知は Rinowa がメモリ上に存在する前に押されうるので、その判断は、押されたあとに
- * アプリの残りを起こすプロセスをまたいで生き残る必要がある。ブロードキャストではなく
- * ただの入れ物にしてある。1ビットの状態を1回読むだけで、そのためにメッセージバスを
- * 用意するのは大げさ。
+ * 通知は Rinowa がメモリ上に存在する前に押されうるので、その判断は、押されたあとに アプリの残りを起こすプロセスをまたいで生き残る必要がある。ブロードキャストではなく
+ * ただの入れ物にしてある。1ビットの状態を1回読むだけで、そのためにメッセージバスを 用意するのは大げさ。
  */
 object PendingCall {
-    @Volatile var answeredCallId: String? = null
-        private set
+    data class AnswerRequest(val callId: String, val conversationId: String)
 
-    @Volatile var declinedCallId: String? = null
-        private set
-
-    @Volatile var conversationId: String? = null
-        private set
+    private val _answerRequest = kotlinx.coroutines.flow.MutableStateFlow<AnswerRequest?>(null)
+    val answerRequest: kotlinx.coroutines.flow.StateFlow<AnswerRequest?> = _answerRequest
 
     fun answer(callId: String, conversation: String) {
-        answeredCallId = callId
-        conversationId = conversation
+        _answerRequest.value = AnswerRequest(callId, conversation)
     }
 
-    fun decline(callId: String, conversation: String) {
-        declinedCallId = callId
-        conversationId = conversation
+    fun consume(request: AnswerRequest) {
+        _answerRequest.compareAndSet(request, null)
     }
-
-    fun consumeAnswer(): String? = answeredCallId.also { answeredCallId = null }
-    fun consumeDecline(): String? = declinedCallId.also { declinedCallId = null }
 }
 
 @Composable
@@ -208,11 +241,8 @@ private fun IncomingCallScreen(
 private fun LockScreenButton(label: String, tint: Color, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            modifier = Modifier
-                .size(76.dp)
-                .clip(CircleShape)
-                .background(tint)
-                .clickable(onClick = onClick),
+            modifier =
+                Modifier.size(76.dp).clip(CircleShape).background(tint).clickable(onClick = onClick)
         )
         Spacer(Modifier.height(10.dp))
         Text(label, color = Color(0xFFC8C8D0), fontSize = 14.sp)

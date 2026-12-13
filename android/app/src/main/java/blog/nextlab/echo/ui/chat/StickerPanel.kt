@@ -1,4 +1,4 @@
-﻿package blog.nextlab.echo.ui.chat
+package blog.nextlab.echo.ui.chat
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
@@ -28,13 +28,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import blog.nextlab.echo.R
 import blog.nextlab.echo.core.designsystem.RinowaMotion
 import blog.nextlab.echo.core.designsystem.RinowaTheme
-import blog.nextlab.echo.data.LocalStickerStore
 import blog.nextlab.echo.core.model.BuiltInStickers
 import blog.nextlab.echo.core.model.StickerId
+import blog.nextlab.echo.data.LocalStickerStore
 
 private val panelHeight = 268.dp
 
@@ -56,15 +58,12 @@ fun StickerPanel(
     val ids = remember { BuiltInStickers.pack.stickerIds }
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(panelHeight)
-            .background(colors.surfaceSunken),
+        modifier = modifier.fillMaxWidth().height(panelHeight).background(colors.surfaceSunken)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -101,17 +100,16 @@ private fun StickerCell(
     onClick: () -> Unit,
 ) {
     var pressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.86f else 1f,
-        animationSpec = RinowaMotion.commitSpring(),
-        label = "stickerPress",
-    )
+    val scale by
+        animateFloatAsState(
+            targetValue = if (pressed) 0.86f else 1f,
+            animationSpec = RinowaMotion.commitSpring(),
+            label = "stickerPress",
+        )
 
     Box(
-        modifier = Modifier
-            .aspectRatio(1f)
-            .padding(6.dp)
-            .pointerInput(id) {
+        modifier =
+            Modifier.aspectRatio(1f).padding(6.dp).pointerInput(id) {
                 detectTapGestures(
                     onPress = {
                         pressed = true
@@ -126,9 +124,7 @@ private fun StickerCell(
         StickerImage(
             store = store,
             id = id,
-            modifier = Modifier
-                .fillMaxSize()
-                .scale(scale),
+            modifier = Modifier.fillMaxSize().scale(scale),
         )
     }
 }
@@ -136,8 +132,7 @@ private fun StickerCell(
 /**
  * 端末の置き場からスタンプを描く。無ければ仮の表示。
  *
- * 無くても止めてはいけない。会話はスクロールし続け、あとから埋まる。
- * Prototype 0 では取得先が無いので、無いということは壊れたインストールを意味する。
+ * 無くても止めてはいけない。会話はスクロールし続け、あとから埋まる。 Prototype 0 では取得先が無いので、無いということは壊れたインストールを意味する。
  */
 @Composable
 fun StickerImage(
@@ -162,7 +157,11 @@ fun StickerImage(
             modifier = modifier.background(colors.outlineSoft),
             contentAlignment = Alignment.Center,
         ) {
-            Text(text = "…", style = RinowaTheme.type.label, color = colors.textTertiary)
+            Text(
+                text = stringResource(R.string.sticker_loading),
+                style = RinowaTheme.type.label,
+                color = colors.textTertiary,
+            )
         }
     }
 }

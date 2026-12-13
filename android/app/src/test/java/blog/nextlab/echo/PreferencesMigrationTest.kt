@@ -38,13 +38,14 @@ class PreferencesMigrationTest {
         val offenders = mutableListOf<String>()
 
         sources().forEach { file ->
-            file.readLines().forEachIndexed { index, line ->
+            val lines = file.readLines()
+            lines.forEachIndexed { index, line ->
                 if (!line.contains(DIRECT)) return@forEachIndexed
                 if (line.trimStart().startsWith("//")) return@forEachIndexed
                 if (line.contains(MARKER)) return@forEachIndexed
-                // 直前の行に書いてあってもよい。長い理由は上に置きたくなる。
-                val before = file.readLines().getOrNull(index - 1).orEmpty()
-                if (before.contains(MARKER)) return@forEachIndexed
+                // 整形で代入が改行されても、同じ宣言直前の理由を認める。
+                val before = lines.subList((index - 4).coerceAtLeast(0), index)
+                if (before.any { it.contains(MARKER) }) return@forEachIndexed
                 offenders += "${file.name}:${index + 1}"
             }
         }

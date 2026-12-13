@@ -18,37 +18,37 @@ import android.os.VibratorManager
 import blog.nextlab.echo.auth.AuthState
 import blog.nextlab.echo.bestEffort
 import blog.nextlab.echo.data.RinowaDb
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
 /**
  * 端末を鳴らし、鳴らし続けるもの。
  *
- * 通知チャンネルの音は1回しか鳴らない。メッセージにはそれでよく、通話には足りない
- * （1回鳴って黙る端末は「鳴った」ではなく「ピッと言った」）。誰かが対応するまで
+ * 通知チャンネルの音は1回しか鳴らない。メッセージにはそれでよく、通話には足りない （1回鳴って黙る端末は「鳴った」ではなく「ピッと言った」）。誰かが対応するまで
  * 鳴らし続けるには生きている何かが要り、Android ではフォアグラウンドサービス。
  *
- * アプリが開いていなくても動く必要もある。着信は push で、そのために起こされたばかりの
- * プロセスに届くので、レシーバから直接鳴らした MediaPlayer はレシーバが戻った時点で
+ * アプリが開いていなくても動く必要もある。着信は push で、そのために起こされたばかりの プロセスに届くので、レシーバから直接鳴らした MediaPlayer はレシーバが戻った時点で
  * 殺されうる。
  *
- * 種別は `mediaPlayback`。実際にやっているのは着信音の再生だから。`phoneCall` のほうが
- * 合っているように見えるが、Android 14 からは Telecom に登録された通話アプリである
- * 必要があり、Rinowa はまだそうではない（docs/CALLS_ARCHITECTURE.md の C-4）。
+ * 種別は `mediaPlayback`。実際にやっているのは着信音の再生だから。`phoneCall` のほうが 合っているように見えるが、Android 14 からは Telecom
+ * に登録された通話アプリである 必要があり、Rinowa はまだそうではない（docs/CALLS_ARCHITECTURE.md の C-4）。
  * 拒否される種別を名乗るとサービスが立たず、つまり鳴らない。
  *
- * それでも拒否されうるので `startForeground` は保護する。断られたらこのプロセスが
- * 生きている間だけ鳴らす。質は落ちるが無音ではない。API のレベルは端末の能力ではない
+ * それでも拒否されうるので `startForeground` は保護する。断られたらこのプロセスが 生きている間だけ鳴らす。質は落ちるが無音ではない。API のレベルは端末の能力ではない
  * （ACCESS_LOCAL_NETWORK の教訓はサービス種別にも当てはまる）。
  *
- * 応答・拒否・時間切れで止まる。発信側があきらめたあとも鳴っている端末は、鳴らない
- * 端末より悪い（人が走ってくる）。
+ * 応答・拒否・時間切れで止まる。発信側があきらめたあとも鳴っている端末は、鳴らない 端末より悪い（人が走ってくる）。
  *
- * 一度に鳴らすのは1件だけ。鳴っている間に別の通話が届いても、先に鳴っているほうを
- * 続ける（[ringingCallId] と [onStartCommand] を参照）。出せる場所が1つしかない以上、
- * どちらかは落ちる。落とす側を選べるなら、まだ誰も見ていないほうを落とす。
+ * 一度に鳴らすのは1件だけ。鳴っている間に別の通話が届いても、先に鳴っているほうを 続ける（[ringingCallId] と [onStartCommand]
+ * を参照）。出せる場所が1つしかない以上、 どちらかは落ちる。落とす側を選べるなら、まだ誰も見ていないほうを落とす。
  */
 class IncomingCallService : Service() {
+
+    private val work =
+        kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+        )
 
     private var player: MediaPlayer? = null
     private var vibrator: Vibrator? = null
@@ -60,31 +60,25 @@ class IncomingCallService : Service() {
     /**
      * いま鳴らしている通話。鳴っていなければ null。
      *
-     * サービスは鳴っている間ずっと生きているので、その最中に `start()` がもう一度来る。
-     * 同じ通話がもう一度届いたのか（FCM の再配信、発信側の二重 push）、別の人からの
+     * サービスは鳴っている間ずっと生きているので、その最中に `start()` がもう一度来る。 同じ通話がもう一度届いたのか（FCM の再配信、発信側の二重 push）、別の人からの
      * 2件目なのかは、この id でしか見分けが付かない。扱いが正反対なので見分ける。
      *
      * 写真を引く側は別スレッドから読むので volatile。
      */
-    @Volatile
-    private var ringingCallId: String? = null
+    @Volatile private var ringingCallId: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     /**
      * 鳴っている最中の通知に、発信者の顔を足す。
      *
-     * 顔は push ではなく端末の中から引く。push に載せると、送信側が項目を正しく
-     * 埋めているかに着信が依存する。必要なものは全部手元にある（会話に誰がいるか、
-     * 相手のドキュメントにどの写真が最新か、ファイルは一覧を描いたときの複製）。
-     * Firestore はどちらもキャッシュから答えるので、メインスレッドで数ミリ秒、
+     * 顔は push ではなく端末の中から引く。push に載せると、送信側が項目を正しく 埋めているかに着信が依存する。必要なものは全部手元にある（会話に誰がいるか、
+     * 相手のドキュメントにどの写真が最新か、ファイルは一覧を描いたときの複製）。 Firestore はどちらもキャッシュから答えるので、メインスレッドで数ミリ秒、
      * 通信は待たない。**着信は何も待ってはいけない。**
      *
-     * どこかが欠ければ null。写真を設定していない人では普通のことで、その場合は
-     * システムの仮アイコンが出る。
+     * どこかが欠ければ null。写真を設定していない人では普通のことで、その場合は システムの仮アイコンが出る。
      *
-     * 同じ id で通知を出し直すとその場で差し替わる（もう一度鳴らず、ボタンも生きたまま）。
-     * 見つからなければ、鳴っているものをそのままにする。
+     * 同じ id で通知を出し直すとその場で差し替わる（もう一度鳴らず、ボタンも生きたまま）。 見つからなければ、鳴っているものをそのままにする。
      */
     private fun refinePhoto(
         callId: String,
@@ -92,46 +86,62 @@ class IncomingCallService : Service() {
         callerName: String,
         kindLabel: String,
     ) {
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+        work.launch {
             val face = callerBitmap(conversationId) ?: return@launch
-            val withFace = IncomingCallNotifier.build(
-                this@IncomingCallService,
-                callId,
-                conversationId,
-                callerName,
-                kindLabel,
-                android.graphics.drawable.Icon.createWithAdaptiveBitmap(face),
-                face,
+            stopper.post {
+                if (ringingCallId != callId) return@post
+                callerPhoto = face
+                refreshNotification()
+            }
+        }
+    }
+
+    private var ringDetails: RingDetails? = null
+    private var callerPhoto: android.graphics.Bitmap? = null
+    private var lastPresentation: IncomingCallPresentation? = null
+
+    private data class RingDetails(
+        val callId: String,
+        val conversationId: String,
+        val name: String,
+        val kind: String,
+    )
+
+    override fun onCreate() {
+        super.onCreate()
+        IncomingCallVisibility.onChanged = { stopper.post { refreshNotification() } }
+    }
+
+    private fun refreshNotification() {
+        val details = ringDetails ?: return
+        if (ringingCallId != details.callId) return
+        val mode = IncomingCallNotifier.presentation(this)
+        val notification =
+            IncomingCallNotifier.build(
+                this,
+                details.callId,
+                details.conversationId,
+                details.name,
+                details.kind,
+                callerPhoto?.let { android.graphics.drawable.Icon.createWithAdaptiveBitmap(it) },
+                callerPhoto,
+                mode,
+                onlyAlertOnce = mode == lastPresentation,
             )
-            // 通知が許可されていなければ、写真を付け直しても出ない。
-            // 出ない理由は canPost がログに残す。
-            if (IncomingCallNotifier.denied(this@IncomingCallService)) return@launch
-            // 同じ確認をここにも書く。静的解析は関数をまたいでガードを追えないので、
-            // notify を書いた場所そのものに無いと「無防備な呼び出し」に見える。
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                androidx.core.content.ContextCompat.checkSelfPermission(
-                    this@IncomingCallService,
-                    android.Manifest.permission.POST_NOTIFICATIONS,
-                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-            ) {
-                return@launch
-            }
+        lastPresentation = mode
+        IncomingCallNotifier.showWithoutService(this, notification)
+        openInAppIfVisible(details, mode)
+    }
 
-            // 写真を引いている間に、鳴っている通話が入れ替わっていることがある（断った
-            // 直後に次の着信が来ると、前のサービスが片付く前に次が始まる）。同じ通知 id を
-            // 使うので、古いほうを出し直すと名前も応答ボタンの行き先も前の通話に戻る。
-            // **鳴っている人と、応答が繋がる先が食い違う**のが一番悪い。
-            if (ringingCallId != callId) return@launch
-
-            runCatching {
-                androidx.core.app.NotificationManagerCompat.from(this@IncomingCallService)
-                    .notify(IncomingCallNotifier.NOTIFICATION_ID, withFace)
-            }
-                // すでに出ている着信は、写真を付けられなかったからといって
-                // 間違いになるわけではない。
-                .onFailure {
-                    android.util.Log.w("Rinowa/calls", "could not attach the caller photo", it)
+    private fun openInAppIfVisible(details: RingDetails, mode: IncomingCallPresentation) {
+        if (mode != IncomingCallPresentation.InApp || CallPresence.hangUp != null) return
+        bestEffort("open the incoming conversation") {
+            startActivity(
+                Intent(this, blog.nextlab.echo.MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    putExtra(IncomingCallNotifier.EXTRA_CONVERSATION_ID, details.conversationId)
                 }
+            )
         }
     }
 
@@ -148,36 +158,41 @@ class IncomingCallService : Service() {
         }
 
         if (conversationId.isEmpty()) return give("no conversation")
-        val app = applicationContext as? blog.nextlab.echo.RinowaApplication
-            ?: return give("no application")
+        val app =
+            applicationContext as? blog.nextlab.echo.RinowaApplication
+                ?: return give("no application")
         val services = app.services ?: return give("no services")
-        val me = (services.auth.state.value as? AuthState.SignedIn)
-            ?.user?.uid ?: return give("signed out")
+        val me =
+            (services.auth.state.value as? AuthState.SignedIn)?.user?.uid
+                ?: return give("signed out")
 
         return runCatching {
             val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
-            val conversation = kotlinx.coroutines.withTimeoutOrNull(PHOTO_LOOKUP_MS) {
-                db.collection(RinowaDb.Conversations.COLLECTION)
-                    .document(conversationId)
-                    .get(com.google.firebase.firestore.Source.CACHE)
-                    .await()
-            } ?: return give("conversation not in cache")
+            val conversation =
+                kotlinx.coroutines.withTimeoutOrNull(PHOTO_LOOKUP_MS) {
+                    db.collection(RinowaDb.Conversations.COLLECTION)
+                        .document(conversationId)
+                        .get(com.google.firebase.firestore.Source.CACHE)
+                        .await()
+                } ?: return give("conversation not in cache")
 
             @Suppress("UNCHECKED_CAST")
-            val members = conversation.get(
-                RinowaDb.Conversations.MEMBER_IDS,
-            ) as? List<String> ?: return give("no members")
+            val members =
+                conversation.get(RinowaDb.Conversations.MEMBER_IDS) as? List<String>
+                    ?: return give("no members")
             val peer = members.firstOrNull { it != me } ?: return give("no peer")
 
-            val profile = kotlinx.coroutines.withTimeoutOrNull(PHOTO_LOOKUP_MS) {
-                db.collection(RinowaDb.Users.COLLECTION)
-                    .document(peer)
-                    .get(com.google.firebase.firestore.Source.CACHE)
-                    .await()
-            } ?: return give("peer profile not in cache")
+            val profile =
+                kotlinx.coroutines.withTimeoutOrNull(PHOTO_LOOKUP_MS) {
+                    db.collection(RinowaDb.Users.COLLECTION)
+                        .document(peer)
+                        .get(com.google.firebase.firestore.Source.CACHE)
+                        .await()
+                } ?: return give("peer profile not in cache")
 
-            val hash = profile.getString(RinowaDb.Users.PHOTO_HASH)
-                ?.takeIf { it.isNotEmpty() } ?: return give("peer has no photo")
+            val hash =
+                profile.getString(RinowaDb.Users.PHOTO_HASH)?.takeIf { it.isNotEmpty() }
+                    ?: return give("peer has no photo")
 
             val file = java.io.File(java.io.File(filesDir, AVATAR_DIR), hash + ".webp")
             if (!file.exists()) return give("photo " + hash.take(8) + " not downloaded")
@@ -201,7 +216,8 @@ class IncomingCallService : Service() {
         }
 
         val callId = intent?.getStringExtra(IncomingCallNotifier.EXTRA_CALL_ID).orEmpty()
-        val conversationId = intent?.getStringExtra(IncomingCallNotifier.EXTRA_CONVERSATION_ID).orEmpty()
+        val conversationId =
+            intent?.getStringExtra(IncomingCallNotifier.EXTRA_CONVERSATION_ID).orEmpty()
         val callerName = intent?.getStringExtra(IncomingCallNotifier.EXTRA_CALLER_NAME) ?: "着信"
         val kindLabel = intent?.getStringExtra(IncomingCallNotifier.EXTRA_KIND_LABEL) ?: "着信"
 
@@ -227,6 +243,9 @@ class IncomingCallService : Service() {
             return START_NOT_STICKY
         }
         ringingCallId = callId
+        ringDetails = RingDetails(callId, conversationId, callerName, kindLabel)
+        callerPhoto = null
+        lastPresentation = IncomingCallNotifier.presentation(this)
 
         // 着信通知は写真なしで組み立て、すぐ出す。
         //
@@ -239,15 +258,16 @@ class IncomingCallService : Service() {
         // ここは必ず写真なし。**null を渡していることが読めるように、そう書く。**
         // 変数を挟んで ?.let を通すと「写真があれば付ける」ように見えるが、
         // 上のとおり必ず無い。あとから refinePhoto が同じ通知を差し替える。
-        val notification = IncomingCallNotifier.build(
-            this,
-            callId,
-            conversationId,
-            callerName,
-            kindLabel,
-            null,
-            null,
-        )
+        val notification =
+            IncomingCallNotifier.build(
+                this,
+                callId,
+                conversationId,
+                callerName,
+                kindLabel,
+                null,
+                null,
+            )
 
         refinePhoto(callId, conversationId, callerName, kindLabel)
 
@@ -261,7 +281,8 @@ class IncomingCallService : Service() {
             } else {
                 startForeground(IncomingCallNotifier.NOTIFICATION_ID, notification)
             }
-        }.isSuccess
+        }
+            .isSuccess
 
         if (!started) {
             // サービスは立たなくても、通知と音は出せる。種別を断られただけで着信が
@@ -269,6 +290,7 @@ class IncomingCallService : Service() {
             IncomingCallNotifier.showWithoutService(this, notification)
         }
 
+        ringDetails?.let { openInAppIfVisible(it, lastPresentation!!) }
         startRinging()
         watchUntilAnswered(callId, conversationId)
 
@@ -292,11 +314,9 @@ class IncomingCallService : Service() {
     /**
      * 発信側が切ったら鳴りやむ。
      *
-     * これが無いと、掛けた人が切ったあとも相手の端末は 30 秒鳴り続けた。切った側の
-     * 画面はもう終わっているので、鳴っている人は誰も居ない電話に出ることになる。
+     * これが無いと、掛けた人が切ったあとも相手の端末は 30 秒鳴り続けた。切った側の 画面はもう終わっているので、鳴っている人は誰も居ない電話に出ることになる。
      *
-     * 見るのは通話ドキュメント1件だけ。ringing でなくなった時点で用済み——終了でも、
-     * 別の端末が応答した場合でも同じ。文書が消えていても止める（通話が片付けられた）。
+     * 見るのは通話ドキュメント1件だけ。ringing でなくなった時点で用済み——終了でも、 別の端末が応答した場合でも同じ。文書が消えていても止める（通話が片付けられた）。
      */
     private fun watchUntilAnswered(callId: String, conversationId: String) {
         // 見張れるかどうかを決める前に、前の購読を捨てる。前の通話のものが生きていると、
@@ -305,35 +325,48 @@ class IncomingCallService : Service() {
         callWatch = null
         if (callId.isEmpty() || conversationId.isEmpty()) return
         // swallow-ok: 見張れなくても着信そのものは出す。上の時間切れが受け止める。
-        callWatch = runCatching {
-            com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                .collection(RinowaDb.Conversations.COLLECTION)
-                .document(conversationId)
-                .collection(CALLS)
-                .document(callId)
-                .addSnapshotListener { snapshot, error ->
-                    if (error != null) return@addSnapshotListener
-                    val ringing = snapshot != null &&
-                        snapshot.exists() &&
-                        snapshot.getString(FIELD_STATE) == STATE_RINGING
-                    // 止めるのを onDestroy 任せにしない。掛けた人が切ってすぐ掛け直す
-                    // のはよくあることで、その2件目が届く頃にまだ「1件目を鳴らして
-                    // いる」ことになっていると、掛け直したほうが黙って捨てられる。
-                    if (!ringing) {
-                        stopEverything()
-                        stopSelf()
+        callWatch =
+            runCatching {
+                com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                    .collection(RinowaDb.Conversations.COLLECTION)
+                    .document(conversationId)
+                    .collection(CALLS)
+                    .document(callId)
+                    .addSnapshotListener { snapshot, error ->
+                        if (error != null) {
+                            blog.nextlab.echo.crypto.CryptoProblems.record(
+                                "call/incoming-listener",
+                                error,
+                            )
+                            return@addSnapshotListener
+                        }
+                        // 新しい通話はローカルキャッシュにまだ無いことがある。
+                        // サーバーの最初の結果を待たずに着信を終了させない。
+                        if (
+                            snapshot == null ||
+                                (!snapshot.exists() && snapshot.metadata.isFromCache)
+                        ) {
+                            return@addSnapshotListener
+                        }
+                        val ringing =
+                            snapshot.exists() && snapshot.getString(FIELD_STATE) == STATE_RINGING
+                        // 止めるのを onDestroy 任せにしない。掛けた人が切ってすぐ掛け直す
+                        // のはよくあることで、その2件目が届く頃にまだ「1件目を鳴らして
+                        // いる」ことになっていると、掛け直したほうが黙って捨てられる。
+                        if (!ringing) {
+                            stopEverything()
+                            stopSelf()
+                        }
                     }
-                }
-        }
-            .onFailure { android.util.Log.w("Rinowa/calls", "could not watch the call", it) }
-            .getOrNull()
+            }
+                .onFailure { android.util.Log.w("Rinowa/calls", "could not watch the call", it) }
+                .getOrNull()
     }
 
     /**
      * 着信音と振動。どちらも繰り返す。
      *
-     * 同梱の音ではなく端末の着信音を使う。このアプリからの通話も通話として
-     * 分かるべきで、人が通話だと知っている音は端末のもの。
+     * 同梱の音ではなく端末の着信音を使う。このアプリからの通話も通話として 分かるべきで、人が通話だと知っている音は端末のもの。
      */
     private fun startRinging() {
         // 鳴らす前に、前のものを必ず止める。呼び出し側が二重に来ないよう見張ってはいるが、
@@ -349,41 +382,41 @@ class IncomingCallService : Service() {
 
         if (!silent && !vibrateOnly) {
             // 鳴らないまま届いた着信は、届かなかった着信と区別が付かない。
-            player = runCatching {
-                MediaPlayer().apply {
-                    setDataSource(
-                        this@IncomingCallService,
-                        RingtoneManager.getActualDefaultRingtoneUri(
+            player =
+                runCatching {
+                    MediaPlayer().apply {
+                        setDataSource(
                             this@IncomingCallService,
-                            RingtoneManager.TYPE_RINGTONE,
-                        ) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
-                    )
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build(),
-                    )
-                    isLooping = true
-                    prepare()
-                    start()
+                            RingtoneManager.getActualDefaultRingtoneUri(
+                                this@IncomingCallService,
+                                RingtoneManager.TYPE_RINGTONE,
+                            ) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                        )
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        isLooping = true
+                        prepare()
+                        start()
+                    }
                 }
-            }
-                .onFailure { android.util.Log.w("Rinowa/calls", "ringtone failed", it) }
-                .getOrNull()
+                    .onFailure { android.util.Log.w("Rinowa/calls", "ringtone failed", it) }
+                    .getOrNull()
         }
 
         if (!silent) {
             vibrator = resolveVibrator()
             // 添字0から繰り返す。ブッ、休み、ブッ、休み、を鳴っている間ずっと。
             // ポケットの中で感じるのはここ。
-            val pattern = longArrayOf(0, 800, 900)
+            val pattern = blog.nextlab.echo.core.haptics.HapticTokens.incomingCallPattern
             bestEffort("vibrate") {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
                 } else {
-                    @Suppress("DEPRECATION")
-                    vibrator?.vibrate(pattern, 0)
+                    @Suppress("DEPRECATION") vibrator?.vibrate(pattern, 0)
                 }
             }
         }
@@ -400,11 +433,9 @@ class IncomingCallService : Service() {
     /**
      * 音と振動を止める。何度呼んでもよい。
      *
-     * 先に持ち手を手放してから止めにかかる。stop() が投げたときに、解放済みのものを
-     * 指したままの player が残らないように（次に来たものがそれを止めようとする）。
+     * 先に持ち手を手放してから止めにかかる。stop() が投げたときに、解放済みのものを 指したままの player が残らないように（次に来たものがそれを止めようとする）。
      *
-     * 振動子はシステムのものを借りているだけなので解放は要らない。ただし止めるのは要る。
-     * 同じ端末で vibrate() を呼び直せば前の波形は置き換わるが、着信音だけ鳴らす設定に
+     * 振動子はシステムのものを借りているだけなので解放は要らない。ただし止めるのは要る。 同じ端末で vibrate() を呼び直せば前の波形は置き換わるが、着信音だけ鳴らす設定に
      * 変わっていると次の vibrate() が来ないので、前の振動が残る。
      */
     private fun stopSound() {
@@ -425,9 +456,14 @@ class IncomingCallService : Service() {
         stopper.removeCallbacksAndMessages(null)
         stopSound()
         ringingCallId = null
+        ringDetails = null
+        callerPhoto = null
+        lastPresentation = null
     }
 
     override fun onDestroy() {
+        work.cancel()
+        IncomingCallVisibility.onChanged = null
         stopEverything()
         IncomingCallNotifier.dismiss(this)
         super.onDestroy()
@@ -439,16 +475,14 @@ class IncomingCallService : Service() {
         /**
          * 冷えたプロセスがローカルストアを開けるだけの時間。
          *
-         * 誰もこれを待たない（着信はもう出ている）。通知を良くする試みをどこで
-         * 打ち切るかであって、鳴らす時間の上限ではない。
+         * 誰もこれを待たない（着信はもう出ている）。通知を良くする試みをどこで 打ち切るかであって、鳴らす時間の上限ではない。
          */
         private const val PHOTO_LOOKUP_MS = 3_000L
 
         /**
          * ProfilePhotos がファイルを置く場所。
          *
-         * そのクラスを呼ばずに名前だけ書く。あちらは Firestore のハンドルとデコードの
-         * キャッシュを持っていて、鳴っている最中にこのサービスが作るようなものではない。
+         * そのクラスを呼ばずに名前だけ書く。あちらは Firestore のハンドルとデコードの キャッシュを持っていて、鳴っている最中にこのサービスが作るようなものではない。
          * 置き場所を変えるときはここが2箇所目。検索で両方に当たるよう名前を書き下す。
          */
         private const val AVATAR_DIR = "avatars"
@@ -468,14 +502,15 @@ class IncomingCallService : Service() {
             callerName: String,
             kindLabel: String = "着信",
         ) {
-            val intent = Intent(context, IncomingCallService::class.java).apply {
-                putExtra(IncomingCallNotifier.EXTRA_CALL_ID, callId)
-                putExtra(IncomingCallNotifier.EXTRA_CONVERSATION_ID, conversationId)
-                putExtra(IncomingCallNotifier.EXTRA_CALLER_NAME, callerName)
-                putExtra(IncomingCallNotifier.EXTRA_KIND_LABEL, kindLabel)
-            }
-        // ここで失敗すると端末が鳴らない。振動子を解放するのと同じ書き方をしていたが、
-        // まったく別のこと。
+            val intent =
+                Intent(context, IncomingCallService::class.java).apply {
+                    putExtra(IncomingCallNotifier.EXTRA_CALL_ID, callId)
+                    putExtra(IncomingCallNotifier.EXTRA_CONVERSATION_ID, conversationId)
+                    putExtra(IncomingCallNotifier.EXTRA_CALLER_NAME, callerName)
+                    putExtra(IncomingCallNotifier.EXTRA_KIND_LABEL, kindLabel)
+                }
+            // ここで失敗すると端末が鳴らない。振動子を解放するのと同じ書き方をしていたが、
+            // まったく別のこと。
             bestEffort("start the ringing service") {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
@@ -488,7 +523,7 @@ class IncomingCallService : Service() {
         fun stop(context: Context) {
             bestEffort("stop the ringing service") {
                 context.startService(
-                    Intent(context, IncomingCallService::class.java).setAction(ACTION_STOP),
+                    Intent(context, IncomingCallService::class.java).setAction(ACTION_STOP)
                 )
             }
             IncomingCallNotifier.dismiss(context)

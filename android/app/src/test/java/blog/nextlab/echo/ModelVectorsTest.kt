@@ -9,7 +9,6 @@ import blog.nextlab.echo.core.model.ReactionPalette
 import blog.nextlab.echo.core.model.StickerId
 import blog.nextlab.echo.core.model.StickerLimits
 import blog.nextlab.echo.core.model.previewText
-import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,7 +26,7 @@ import org.junit.Test
  */
 class ModelVectorsTest {
 
-    private val file = File("../../research/vectors/model.json")
+    private val file = researchFixture("vectors/model.json")
 
     private fun root(): JSONObject {
         assertTrue("research/vectors/model.json が無い", file.exists())
