@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, deleteField, serverTimestamp, Timestamp, Bytes } from 'firebase/firestore';
@@ -152,5 +153,14 @@ try {
   await denied(updateDoc(doc(bob, 'conversations/room'), { lastMessageAt: Timestamp.fromMillis(9999999999999) }));
   await denied(updateDoc(doc(bob, 'conversations/room'), { updatedAt: 'smuggled' }));
   await denied(setDoc(doc(alice, 'conversations/room/messages/smuggle'), { senderId: 'alice', kind: 'text', text: 'hi', ciphertext: 'X'.repeat(1000), reactions: {}, sentAt: serverTimestamp() }));
+  // 匿名フィードバック: 投稿 ID ごとの SHA-256 ハッシュのみ許可し、生の uid は拒否する。
+  const fbAuthor = createHash('sha256').update('rinowa-feedback-author-v1:fb_sec:alice').digest('hex');
+  const fbVote = createHash('sha256').update('rinowa-feedback-vote-v1:fb_sec:bob').digest('hex');
+  await denied(setDoc(doc(alice, 'feedback/fb_sec'), { authorId: 'alice', title: 'raw', body: '', category: 'ui', createdAt: serverTimestamp() }));
+  await allowed(setDoc(doc(alice, 'feedback/fb_sec'), { authorHash: fbAuthor, title: 'anon', body: 'ok', category: 'ui', createdAt: serverTimestamp() }));
+  await denied(setDoc(doc(bob, 'feedback/fb_sec/votes/bob'), { createdAt: serverTimestamp() }));
+  await allowed(setDoc(doc(bob, 'feedback/fb_sec/votes/' + fbVote), { createdAt: serverTimestamp() }));
+  await denied(deleteDoc(doc(bob, 'feedback/fb_sec')));
+  await allowed(deleteDoc(doc(alice, 'feedback/fb_sec')));
   console.log(`PASS: ${checks} Firestore provider, membership, retraction, call, mailbox and local-owner authorization checks.`);
 } finally { await env.cleanup(); }

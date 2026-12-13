@@ -731,31 +731,46 @@ service cloud.firestore {
     // 本文が保存される唯一の場所であり、会話とは別系統。
     // ユーザーが「開発者に届ける意図で」書いたものなので開発者が読む。
     // 会話の本文とは性質が違う。混同しない。→ docs/ANALYTICS_SCHEMA.md §6
+    //
+    // 匿名化: 一覧は全利用者から読めるため、生の uid を置くと利用者の列挙に悪用される。
+    // 投稿 ID ごとに SHA-256 でハッシュ化した識別子だけを持ち、uid の逆算も別投稿との紐づけも防ぐ。
+    function feedbackAuthorHash(feedbackId) {
+      return hashing.sha256('rinowa-feedback-author-v1:' + feedbackId + ':' + uid()).toHexString().lower();
+    }
+
+    function feedbackVoteHash(feedbackId) {
+      return hashing.sha256('rinowa-feedback-vote-v1:' + feedbackId + ':' + uid()).toHexString().lower();
+    }
+
     match /feedback/{feedbackId} {
       allow read: if signedIn();
 
       allow create: if signedIn()
-        && incoming().keys().hasOnly(['authorId', 'title', 'body', 'category', 'createdAt'])
+        && incoming().keys().hasOnly(['authorHash', 'title', 'body', 'category', 'createdAt'])
         && incoming().createdAt == request.time
-        && incoming().authorId == uid()
-        && incoming().title is string && incoming().title.size() <= 120
+        && incoming().authorHash == feedbackAuthorHash(feedbackId)
+        && incoming().title is string && incoming().title.size() > 0 && incoming().title.size() <= 120
         && incoming().body is string && incoming().body.size() <= 4000
         // AnalyticsEnums.kt の FeedbackCategory.wireName と一致させること。
         && incoming().category in ['bug', 'feature', 'ui', 'haptic', 'other'];
 
       allow update: if false;
-      allow delete: if signedIn() && resource.data.authorId == uid();
+      // 現行の匿名ハッシュ投稿に加え、移行前の旧 authorId 投稿も本人だけ取り下げられる。
+      allow delete: if signedIn()
+        && (resource.data.get('authorHash', '') == feedbackAuthorHash(feedbackId)
+            || resource.data.get('authorId', '') == uid());
 
       // 票は1人1件。件数は集計クエリで数えるので、
       // 親ドキュメントに書き込み可能なカウンタを置かない。
-      // カウンタを置くと、それが誰でも書き換えられる穴になる。
-      match /votes/{userId} {
+      // 文書 ID も投稿ごとのハッシュにし、一覧（集計）から生の uid を拾えないようにする。
+      match /votes/{voterId} {
         allow read: if signedIn();
-        allow create: if signedIn() && userId == uid()
+        allow create: if signedIn() && voterId == feedbackVoteHash(feedbackId)
           && exists(/databases/$(database)/documents/feedback/$(feedbackId))
           && incoming().keys().hasOnly(['createdAt'])
           && incoming().createdAt == request.time;
-        allow delete: if signedIn() && userId == uid();
+        allow delete: if signedIn()
+          && (voterId == feedbackVoteHash(feedbackId) || voterId == uid());
         allow update: if false;
       }
     }

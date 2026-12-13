@@ -7,7 +7,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build && node build-worker.mjs",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node tests/indexed-db.mjs && node tests/drive-erase.mjs && node tests/backup-stop.mjs && node tests/send-resilience.mjs && node tests/update-download.mjs && node tests/crypto-wasm-loader.mjs && node tests/push-preview.mjs && node tests/popup-gesture.mjs && node tests/device-verification.mjs && node tests/crypto-store.mjs && node tests/call-privacy.mjs && node tests/backup-interop.mjs && node tests/security-rules.mjs && node tests/history-security.mjs && node tests/device-login-gate.mjs && node tests/hardening.mjs && node tests/messaging.mjs",
+    "test": "node tests/indexed-db.mjs && node tests/drive-erase.mjs && node tests/backup-stop.mjs && node tests/send-resilience.mjs && node tests/update-download.mjs && node tests/crypto-wasm-loader.mjs && node tests/push-preview.mjs && node tests/feedback-identity.mjs && node tests/popup-gesture.mjs && node tests/device-verification.mjs && node tests/crypto-store.mjs && node tests/call-privacy.mjs && node tests/backup-interop.mjs && node tests/security-rules.mjs && node tests/history-security.mjs && node tests/device-login-gate.mjs && node tests/hardening.mjs && node tests/messaging.mjs",
     "test:rules": "node tests/security-rules.mjs"
   },
   "dependencies": {

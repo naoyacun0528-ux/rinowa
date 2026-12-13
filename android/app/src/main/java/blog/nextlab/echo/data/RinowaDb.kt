@@ -192,6 +192,7 @@ object RinowaDb {
     object Feedback {
         const val COLLECTION = "feedback"
         const val AUTHOR_ID = "authorId"
+        const val AUTHOR_HASH = "authorHash"
         const val TITLE = "title"
         const val BODY = "body"
         const val CATEGORY = "category"

@@ -13,6 +13,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import {
   initializeTestEnvironment,
   assertFails,
@@ -41,6 +42,10 @@ setLogLevel('error');
 const ALICE = 'uid_alice';
 const BOB = 'uid_bob';
 const MALLORY = 'uid_mallory';
+const feedbackAuthorHash = (id, uid) =>
+  createHash('sha256').update(`rinowa-feedback-author-v1:${id}:${uid}`).digest('hex');
+const feedbackVoteHash = (id, uid) =>
+  createHash('sha256').update(`rinowa-feedback-vote-v1:${id}:${uid}`).digest('hex');
 const CONVERSATION = 'conv_alice_bob';
 // 脱退は会話の状態を変えてしまうので、そのための会話を分けて持つ。
 const LEAVING = 'conv_leaving';
@@ -770,17 +775,19 @@ await check("cannot delete somebody else's sticker", async () => {
   await assertFails(deleteDoc(doc(mallory, 'stickers', 'stk1')));
 });
 
-// --- 投票。1人1件を、他人の名前で入れられないこと。
-await check('cannot vote as somebody else', async () => {
+// --- 投票。1人1件を、匿名ハッシュで管理し、他人の名前や生の uid では入れられないこと。
+await check('cannot vote as somebody else or with raw uid', async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await setDoc(doc(ctx.firestore(), 'feedback', 'fb1'), {
-      authorId: ALICE,
+      authorHash: feedbackAuthorHash('fb1', ALICE),
       title: 't',
       body: 'b',
       category: 'bug',
     });
   });
-  await assertFails(setDoc(doc(mallory, 'feedback', 'fb1', 'votes', ALICE), { at: new Date() }));
+  await assertFails(setDoc(doc(mallory, 'feedback', 'fb1', 'votes', ALICE), { createdAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(mallory, 'feedback', 'fb1', 'votes', MALLORY), { createdAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(mallory, 'feedback', 'fb1', 'votes', feedbackVoteHash('fb1', ALICE)), { createdAt: serverTimestamp() }));
 });
 
 // --- to-device の受信箱。差出人は自分の投函だけ読み返せる約束になっている。
@@ -825,23 +832,48 @@ await check('can mark your own read position', () =>
 
 console.log('\nFEEDBACK');
 
-await check('can submit feedback as yourself', () =>
-  assertSucceeds(addDoc(collection(alice, 'feedback'), {
-    authorId: ALICE,
+await check('can submit anonymous feedback with per-post authorHash and withdraw it', async () => {
+  const ref = doc(alice, 'feedback', 'fb_anon_1');
+  await assertSucceeds(setDoc(ref, {
+    authorHash: feedbackAuthorHash('fb_anon_1', ALICE),
     title: 'スワイプが気持ちいい',
     body: '',
     category: 'ui',
     createdAt: serverTimestamp(),
-  })));
+  }));
+  await assertFails(deleteDoc(doc(bob, 'feedback', 'fb_anon_1')));
+  await assertSucceeds(deleteDoc(ref));
+});
 
-await check('cannot submit feedback as somebody else', () =>
-  assertFails(addDoc(collection(alice, 'feedback'), {
-    authorId: BOB,
+await check('cannot submit feedback with raw authorId or another user hash', async () => {
+  await assertFails(setDoc(doc(alice, 'feedback', 'fb_raw'), {
+    authorId: ALICE,
+    title: 'raw uid',
+    body: '',
+    category: 'ui',
+    createdAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(doc(alice, 'feedback', 'fb_forged'), {
+    authorHash: feedbackAuthorHash('fb_forged', BOB),
     title: 'forged',
     body: '',
     category: 'ui',
     createdAt: serverTimestamp(),
-  })));
+  }));
+});
+
+await check('legacy feedback with authorId can still be withdrawn only by its author', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'feedback', 'fb_legacy'), {
+      authorId: ALICE,
+      title: 'old',
+      body: '',
+      category: 'other',
+    });
+  });
+  await assertFails(deleteDoc(doc(bob, 'feedback', 'fb_legacy')));
+  await assertSucceeds(deleteDoc(doc(alice, 'feedback', 'fb_legacy')));
+});
 
 console.log('\nCALL LIFECYCLE');
 const callRef = db => doc(db, 'conversations', CONVERSATION, 'calls', 'synthetic_call');
@@ -914,13 +946,27 @@ await check('string fields of other message kinds have ceilings too', async () =
   await assertFails(addDoc(messages, { senderId: ALICE, kind: 'sticker', stickerId: 'ok', text: 'S'.repeat(500000), sentAt: serverTimestamp(), reactions: {} }));
 });
 
-await check('a vote needs an existing post and carries nothing else', async () => {
-  await assertFails(setDoc(doc(bob, 'feedback', 'no-parent', 'votes', BOB), { createdAt: serverTimestamp() }));
+await check('a vote needs an existing post, uses anonymous voteHash, and carries nothing else', async () => {
+  const noParentKey = feedbackVoteHash('no-parent', BOB);
+  await assertFails(setDoc(doc(bob, 'feedback', 'no-parent', 'votes', noParentKey), { createdAt: serverTimestamp() }));
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await setDoc(doc(ctx.firestore(), 'feedback', 'fb2'), { authorId: ALICE, title: 't', body: 'b', category: 'bug' });
+    await setDoc(doc(ctx.firestore(), 'feedback', 'fb2'), {
+      authorHash: feedbackAuthorHash('fb2', ALICE),
+      title: 't',
+      body: 'b',
+      category: 'bug',
+    });
+    await setDoc(doc(ctx.firestore(), 'feedback', 'fb2', 'votes', ALICE), { createdAt: serverTimestamp() });
   });
-  await assertFails(setDoc(doc(bob, 'feedback', 'fb2', 'votes', BOB), { createdAt: serverTimestamp(), unvalidated: Bytes.fromUint8Array(new Uint8Array(500000)) }));
-  await assertSucceeds(setDoc(doc(bob, 'feedback', 'fb2', 'votes', BOB), { createdAt: serverTimestamp() }));
+  const voteKey = feedbackVoteHash('fb2', BOB);
+  await assertFails(setDoc(doc(bob, 'feedback', 'fb2', 'votes', BOB), { createdAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(bob, 'feedback', 'fb2', 'votes', voteKey), { createdAt: serverTimestamp(), unvalidated: Bytes.fromUint8Array(new Uint8Array(500000)) }));
+  await assertSucceeds(setDoc(doc(bob, 'feedback', 'fb2', 'votes', voteKey), { createdAt: serverTimestamp() }));
+  await assertFails(deleteDoc(doc(alice, 'feedback', 'fb2', 'votes', voteKey)));
+  await assertSucceeds(deleteDoc(doc(bob, 'feedback', 'fb2', 'votes', voteKey)));
+  // 移行前の生の uid 票も本人だけ取り消せる。
+  await assertFails(deleteDoc(doc(bob, 'feedback', 'fb2', 'votes', ALICE)));
+  await assertSucceeds(deleteDoc(doc(alice, 'feedback', 'fb2', 'votes', ALICE)));
 });
 
 console.log('\nAUDIT 2026-12-13');

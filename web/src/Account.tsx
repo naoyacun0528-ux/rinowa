@@ -1,4 +1,5 @@
 import { friendlyMessage } from "./errorText";
+import { feedbackAuthorHash, feedbackVoteHash } from "./feedbackIdentity";
 import { DeviceSettings } from "./DeviceSettings";
 import { useUpdateBlocker } from "./appCache";
 import { AccountDeletion } from "./AccountDeletion";
@@ -22,7 +23,6 @@ import {
   type User,
 } from "firebase/auth";
 import {
-  addDoc,
   Bytes,
   collection,
   deleteDoc,
@@ -877,8 +877,10 @@ export function Account({
             disabled={busy || !title.trim() || !body.trim()}
             onClick={() =>
               action(async () => {
-                await addDoc(collection(db, "feedback"), {
-                  authorId: user.uid,
+                // 投稿 ID ごとに匿名ハッシュを作り、生の uid を公開一覧へ載せない。
+                const reference = doc(collection(db, "feedback"));
+                await setDoc(reference, {
+                  authorHash: await feedbackAuthorHash(reference.id, user.uid),
                   title: title.trim(),
                   body: body.trim(),
                   category,
@@ -898,17 +900,25 @@ export function Account({
               <button
                 onClick={() =>
                   action(async () => {
+                    const voteKey = await feedbackVoteHash(item.id, user.uid);
                     const reference = doc(
                       db,
                       "feedback",
                       item.id,
                       "votes",
-                      user.uid,
+                      voteKey,
                     );
-                    if ((await getDoc(reference)).exists())
+                    if ((await getDoc(reference)).exists()) {
                       await deleteDoc(reference);
-                    else
-                      await setDoc(reference, { createdAt: serverTimestamp() });
+                      return;
+                    }
+                    // 移行前に生の uid で入れた票があれば、そちらを取り消す。
+                    const legacy = doc(db, "feedback", item.id, "votes", user.uid);
+                    if ((await getDoc(legacy)).exists()) {
+                      await deleteDoc(legacy);
+                      return;
+                    }
+                    await setDoc(reference, { createdAt: serverTimestamp() });
                   })
                 }
               >

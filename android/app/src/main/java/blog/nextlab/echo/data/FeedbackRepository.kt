@@ -7,12 +7,12 @@ import com.google.firebase.firestore.AggregateSource
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import java.security.MessageDigest
 import kotlinx.coroutines.tasks.await
 
 @Immutable
 data class FeedbackItem(
     val id: String,
-    val authorId: UserId,
     val title: String,
     val body: String,
     val category: FeedbackCategory,
@@ -21,6 +21,34 @@ data class FeedbackItem(
     val votedByMe: Boolean,
     val mine: Boolean,
 )
+
+/**
+ * フィードバックの匿名識別子。
+ *
+ * 投稿や投票の一覧は全利用者から読めるため、生の uid を置くと利用者の列挙に使われる。
+ * 投稿 ID を混ぜた SHA-256 にすることで、uid の逆算も、別々の投稿・投票を同一人物と
+ * 紐づけることもできない形を保つ（firestore.rules の feedbackAuthorHash / feedbackVoteHash と一致）。
+ */
+internal object FeedbackIdentity {
+    fun authorHash(feedbackId: String, uid: String): String =
+        sha256Hex("rinowa-feedback-author-v1:$feedbackId:$uid")
+
+    fun voteHash(feedbackId: String, uid: String): String =
+        sha256Hex("rinowa-feedback-vote-v1:$feedbackId:$uid")
+
+    private fun sha256Hex(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return buildString(digest.size * 2) {
+            for (byte in digest) {
+                val value = byte.toInt() and 0xff
+                append(HEX[value ushr 4])
+                append(HEX[value and 0x0f])
+            }
+        }
+    }
+
+    private const val HEX = "0123456789abcdef"
+}
 
 /**
  * フィードバックと、それへの投票。
@@ -49,9 +77,11 @@ class FeedbackRepository(private val db: FirebaseFirestore) {
         val cleanBody = body.trim().take(RinowaDb.Feedback.MAX_BODY_LENGTH)
         require(cleanTitle.isNotEmpty())
 
-        val document = collection.add(
+        // 文書 ID を先に採番し、投稿ごとに異なる匿名ハッシュを作って書き込む。
+        val document = collection.document()
+        document.set(
             mapOf(
-                RinowaDb.Feedback.AUTHOR_ID to author.value,
+                RinowaDb.Feedback.AUTHOR_HASH to FeedbackIdentity.authorHash(document.id, author.value),
                 RinowaDb.Feedback.TITLE to cleanTitle,
                 RinowaDb.Feedback.BODY to cleanBody,
                 RinowaDb.Feedback.CATEGORY to category.wireName,
@@ -82,16 +112,20 @@ class FeedbackRepository(private val db: FirebaseFirestore) {
             val count = runCatching {
                 votes.count().get(AggregateSource.SERVER).await().count.toInt()
             }.getOrDefault(0)
+            val voteKey = FeedbackIdentity.voteHash(document.id, me.value)
             // swallow-ok: 上と同じ。「不明」は「未投票」と同じ見た目になり、
             // 押せば報告のある経路を通って表示も直る。
             val mineVote = runCatching {
-                votes.document(me.value).get().await().exists()
+                votes.document(voteKey).get().await().exists() ||
+                    votes.document(me.value).get().await().exists()
             }.getOrDefault(false)
 
-            val authorId = UserId(document.getString(RinowaDb.Feedback.AUTHOR_ID).orEmpty())
+            val expectedAuthor = FeedbackIdentity.authorHash(document.id, me.value)
+            val isMine =
+                document.getString(RinowaDb.Feedback.AUTHOR_HASH) == expectedAuthor ||
+                    document.getString(RinowaDb.Feedback.AUTHOR_ID) == me.value
             FeedbackItem(
                 id = document.id,
-                authorId = authorId,
                 title = document.getString(RinowaDb.Feedback.TITLE).orEmpty(),
                 body = document.getString(RinowaDb.Feedback.BODY).orEmpty(),
                 category = categoryOf(document.getString(RinowaDb.Feedback.CATEGORY)),
@@ -99,24 +133,27 @@ class FeedbackRepository(private val db: FirebaseFirestore) {
                     ?.toDate()?.time ?: 0L,
                 voteCount = count,
                 votedByMe = mineVote,
-                mine = authorId == me,
+                mine = isMine,
             )
         }.sortedWith(compareByDescending<FeedbackItem> { it.voteCount }.thenByDescending { it.createdAtMs })
     }
 
     /** @return 変更後の投票の状態。 */
     suspend fun toggleVote(me: UserId, feedbackId: String): Result<Boolean> = runCatching {
-        val vote = collection.document(feedbackId)
-            .collection(RinowaDb.Feedback.VOTES)
-            .document(me.value)
-
-        if (vote.get().await().exists()) {
-            vote.delete().await()
-            false
-        } else {
-            vote.set(mapOf(RinowaDb.Feedback.VOTE_CREATED_AT to FieldValue.serverTimestamp())).await()
-            true
+        val votes = collection.document(feedbackId).collection(RinowaDb.Feedback.VOTES)
+        val hashed = votes.document(FeedbackIdentity.voteHash(feedbackId, me.value))
+        if (hashed.get().await().exists()) {
+            hashed.delete().await()
+            return@runCatching false
         }
+        // 移行前に生の uid で入れた票があれば、そちらを取り消す。
+        val legacy = votes.document(me.value)
+        if (legacy.get().await().exists()) {
+            legacy.delete().await()
+            return@runCatching false
+        }
+        hashed.set(mapOf(RinowaDb.Feedback.VOTE_CREATED_AT to FieldValue.serverTimestamp())).await()
+        true
     }
 
     suspend fun withdraw(feedbackId: String): Result<Unit> = runCatching {
