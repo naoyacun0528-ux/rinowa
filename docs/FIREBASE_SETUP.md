@@ -1,5 +1,7 @@
 # Firebase セットアップ
 
+**2026-10-08整理:** 初期接続手順の履歴を含む。現行スタンプはFirestore Blob、メディアはXServer、認証メールはPHP補助経路。Cloud Storageは利用済みではない。現行設定はACCOUNT_ONBOARDING.mdと両HARDENING資料を参照。
+
 プロジェクト: **`echo-cfe37`**
 
 Firebase CLI で自動化できる範囲は自動化しました。**残りは3つだけ**です。
@@ -93,7 +95,7 @@ blog.nextlab.echo.debug  1:321506749950:android:6cf4716d2c1d5e706764af
 > [PRIVACY_PRINCIPLES.md](PRIVACY_PRINCIPLES.md) と正面から衝突します。
 >
 > 本番モードは最初「誰も読み書きできない」状態です。それが正しい出発点で、
-> 必要な穴だけを Security Rules で開けます。ルールは私が書いて反映します。
+> 必要なアクセスだけを Security Rules で許可し、ルールを反映します。
 
 > **ロケーションは後から変更できません。** 東京以外にする理由が無ければ `asia-northeast1` で。
 
@@ -120,8 +122,8 @@ blog.nextlab.echo.debug  1:321506749950:android:6cf4716d2c1d5e706764af
 > **従量課金プラン（Blaze）への切り替え**を求められることがあります。
 > これは**クレジットカードの登録**を伴います。
 >
-> - **保護者の判断が必要な話です。** 勝手に進めないでください
-> - 私は支払い情報を扱いません
+> - 課金設定は契約管理者が確認します
+> - 支払い情報をソースやログに保存しません
 >
 > **Storage が無くても Prototype 1 は進められます。**
 > 必要になるのはカスタムスタンプをクラウドへ置く段階だけで、
@@ -133,20 +135,19 @@ blog.nextlab.echo.debug  1:321506749950:android:6cf4716d2c1d5e706764af
 
 ---
 
-## 終わったら
+## 設定後の確認
 
-**「1と2が終わった」と伝えてください。** CLI で確認します。
+Firestoreの作成結果をCLIで確認します。
 
 ```bash
 firebase firestore:databases:list --project echo-cfe37
 ```
 
-3 が Blaze 要求で止まった場合も、そう伝えてもらえれば
-スタンプをローカル限定にしたまま先へ進めます。
+当時のPrototype 1では、Storageが未設定の場合はスタンプをローカル限定にしていました。
 
 ---
 
-## この先、私が CLI でやること
+## 当時のCLI設定手順
 
 2と3が済めば、以降はコマンドで進められます。
 
@@ -158,8 +159,8 @@ firebase deploy --only firestore:rules,storage --project echo-cfe37
 - Firestore インデックスの定義
 - App Check（Prototype 2）
 
-`firebase login` は**すでに済んでいます**（このプロジェクトの所有者のアカウント）。
-**私がパスワードや認証情報を扱うことはありません。**
+実行前に対象プロジェクトとCLIの認証状態を確認します。
+パスワードや認証情報をソースやログに残しません。
 
 ---
 

@@ -8,3 +8,4 @@
 # Blank lines and lines starting with # are ignored. This file excludes itself.
 
 CLAUDE.md
+tools/deploy-web-hardening.php

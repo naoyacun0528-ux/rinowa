@@ -1,0 +1,51 @@
+name: Web and Firestore
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", "rules-tests/**", "firestore.rules", ".github/workflows/web.yml"]
+  pull_request:
+    paths: ["web/**", "rules-tests/**", "firestore.rules", ".github/workflows/web.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - run: npm ci
+        working-directory: web
+      - run: npm ci
+        working-directory: rules-tests
+      - run: npm run build
+        working-directory: web
+      - run: npx playwright-core install --with-deps chromium
+        working-directory: web
+      - name: Synthetic media fixture encoder
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Test against local emulators
+        env:
+          VITE_FIREBASE_EMULATOR: "1"
+          FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080"
+        run: |
+          npm run dev -- --mode test > /tmp/rinowa-vite.log 2>&1 &
+          for n in $(seq 1 30); do curl -fsS http://127.0.0.1:5173/rinowa/app/ >/dev/null && break; sleep 1; done
+          npx --yes firebase-tools@15.33.0 emulators:exec --config ../firebase.json --only auth,firestore --project echo-cfe37 "npm test && node ../rules-tests/run.js"
+        working-directory: web
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: web-failure-logs
+          path: |
+            web/*-debug.log
+            outputs/web-tests/

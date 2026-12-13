@@ -1,5 +1,7 @@
 # STICKER ARCHITECTURE
 
+**2026-10-08整理:** Androidにpublish処理はあるがCustom Sticker ComposerのUI呼び出しは未確認。Webは「作る」→PhotoEditor→Firestore保存を実装済み。両方未実装という旧記述は撤回。Prototype節は当時の計画。保持・共有パック・moderationは未決。
+
 スタンプは装飾ではなく、**主要なコミュニケーション手段**として扱う。
 
 LINE 等で実証されているとおり、スタンプは文章の代替ではなく独立した表現である。
@@ -41,7 +43,7 @@ CACHE LOCALLY,             一度取得したら端末に持つ。表示のた�
 
 1. **同じスタンプを1,000回送れば、1,000回分の容量を払う**
 2. **Firestore のドキュメントサイズ上限を圧迫し、会話の読み込みが重くなる**
-3. **将来 E2EE を入れるとき、本文と添付の扱いが分離できていないと設計が詰む**
+3. **現在のE2EE本文が参照IDを運び、Assetを分離する設計を維持する**
 
 受信側は `stickerId` を見て自分のローカルから解決する。
 **送信者は「相手がこのスタンプを持っているか」を確認しない。**
@@ -80,7 +82,7 @@ MISS 中はプレースホルダを出す。**メッセージ一覧そのもの�
 |---|---|---|---|
 | **A. Persistent Local Asset** | `filesDir/stickers/` | クラウドから再取得できる | 取得済みスタンプ画像 |
 | **B. Cache** | `cacheDir/` | 何も失われない | サムネイル、デコード結果 |
-| **C. Master（正本）** | Cloud Storage | **失われる** | カスタムスタンプの完成画像 |
+| **C. Master（正本）** | Firestore Blob（現行・200KB上限） | **失われる** | カスタムスタンプの完成画像 |
 
 Android の `cacheDir` は OS が容量逼迫時に予告なく削除する。
 スタンプ画像を `cacheDir` にだけ置くと、**通信できない場所で表示できなくなる。**
@@ -231,7 +233,7 @@ Android では ML Kit の Subject Segmentation 等、端末内で完結する手
 | 元写真の保存 | **しない** |
 | β期間中のアカウント当たり枚数 | 上限を設ける |
 
-Cloud Storage Security Rules でも重ねて検証する。
+現行Firestore Security Rulesでも所有者・Blob型・寸法・サイズを検証する。以下のMIME/パス条件はCloud Storageへ移行する場合の設計。
 
 - 認証されているか
 - そのパスの所有者か
@@ -277,7 +279,7 @@ CELEBRATION / LAUGH / LOVE / SURPRISE
 
 ## 10. Prototype での範囲
 
-### Prototype 0（現在）— ネットワークなし
+### Prototype 0の履歴 — 当時はネットワークなし
 
 - [x] Sticker ID / Asset モデルの抽象化（**メッセージに画像を埋め込まない形を今から確立する**）
 - [x] Local Sticker Store（`filesDir`、HIT/MISS を表現できる形）
@@ -294,7 +296,7 @@ Cloud Storage は接続しない。
 1. Authentication
 2. Account データモデル
 3. 実メッセージング
-4. Sticker Master Asset（Cloud Storage）
+4. Sticker Master Asset（現行はFirestore Blob）
 5. Local Sticker Store の MISS 経路を実接続
 6. ID ベースのスタンプメッセージ
 7. 再インストール／ログイン後の復元
@@ -330,7 +332,7 @@ sticker_sent { sticker_id: "st_7f3a..." }                                       
 
 ## 12. 未決事項（勝手に決めない）
 
-以下は製品思想・プライバシー・セキュリティに関わるため、開発者本人の判断を要する。
+以下は製品思想・プライバシー・セキュリティに関わるため、仕様として決定する。
 
 - **カスタムスタンプの保持期間** — アカウント削除時、送信済みスタンプは相手の画面からどうなるか
 - **不適切コンテンツの報告と削除** — 誰が判断し、どう実行するか

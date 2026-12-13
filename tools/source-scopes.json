@@ -1,0 +1,56 @@
+{
+  "commonFiles": [
+    ".gitattributes", ".gitignore",
+    "docs/PRODUCT_VISION.md", "docs/PRIVACY_PRINCIPLES.md", "docs/NAMES.md",
+    "docs/WIRE_FORMATS.md", "docs/YOSEGI_V1_SPEC.md", "docs/RINOWA_SIGIL.md",
+    "docs/SOURCE_PACKAGES.md", "docs/RINOWA_OVERVIEW.md",
+    "docs/CURRENT_STATUS.md", "docs/ROADMAP.md", "docs/STATE.md", "docs/MODULES.md",
+    "docs/AUDIT_REMEDIATION_2026_10_09.md", "docs/AUDIT_VALIDATION_2026_10_10.md", "docs/HISTORY_DEVICE_APPROVAL.md",
+    "docs/AUDIT_REMAINING_REASONS_2026_10_10.md",
+    "docs/AUDIT_CODE_FOLLOWUP_2026_10_10.md",
+    "docs/CLOUD_THREAT_MODEL.md", "docs/SYNC_AND_BACKUP.md", "docs/UI_REFRESH_NOTES.md", "docs/CHAT_INTERACTION_FIXES.md", "docs/BACKUP_TURN_MEDIA_FIXES.md"
+  ],
+  "Android": {
+    "roots": ["android/", "research/vectors/", "research/backup/"],
+    "files": [
+      ".github/workflows/android.yml", ".github/scripts/firebase-placeholder.py", ".github/scripts/test-firebase-placeholder.py",
+      ".firebaserc", "firebase.json", "firestore.rules", "firestore.indexes.json",
+      "tools/release.ps1", "tools/source-scopes.json",
+      "research/wire/cloud-fixtures.json", "research/wire/generate-cloud-fixtures.js", "research/wire/yosegi.js", "research/wire/rangecoder.js",
+      "docs/ANDROID_HARDENING.md", "docs/CLOUD_THREAT_MODEL.md", "docs/SIGNING.md", "docs/TOOLCHAIN.md",
+      "docs/CACHE_POLICY.md", "docs/STARTUP_PRESENTATION.md", "docs/HAPTIC_DESIGN.md",
+      "docs/ACCOUNT_ONBOARDING.md", "docs/SYNC_AND_BACKUP.md", "docs/BACKUP_OPTIONS.md",
+      "docs/HISTORY_DEVICE_APPROVAL.md", "docs/NOTIFICATION_DELIVERY_FIXES.md", "docs/READ_RECEIPT_DELIVERY.md",
+      "docs/CALL_LIFECYCLE_FIXES.md", "docs/CALL_SCREEN_SHARING.md", "docs/CALL_MESSAGE_PRESENTATION.md",
+      "docs/UI_REFRESH_NOTES.md", "docs/MEDIA_ARCHITECTURE.md", "docs/STICKER_ARCHITECTURE.md",
+      "docs/YOSEGI_CLOUD_EXPERIMENT.md", "docs/DIRECT_ARCHITECTURE.md", "docs/DIRECT_THREAT_MODEL.md",
+      "docs/DIRECT_EXPERIMENT_2026_10_09.md", "docs/NEXT_DEVICE_CHECK_2026_10_09.md"
+    ]
+  },
+  "Web": {
+    "roots": ["web/", "server/", "rules-tests/", "research/backup/"],
+    "files": [
+      ".github/workflows/media.yml", ".github/workflows/web.yml",
+      ".firebaserc", "firebase.json", "firestore.rules", "firestore.indexes.json",
+      "tools/deploy-release-rule.mjs", "tools/client-policy.ps1",
+      "tools/firestore-rules-audit.php", "tools/firestore-indexes.php", "tools/media-inventory.php",
+      "tools/DeployFiles.php", "tools/web-deploy.php", "tools/deploy.example.json",
+      "research/wire/cloud-fixtures.json", "research/wire/generate-cloud-fixtures.js", "research/wire/yosegi.js", "research/wire/rangecoder.js",
+      "docs/WEB.md", "docs/WEB_HARDENING.md", "docs/WEB_UPDATES.md", "docs/WEB_TOUCH_VIEWPORT.md",
+      "docs/ACCOUNT_ONBOARDING.md", "docs/SYNC_AND_BACKUP.md", "docs/BACKUP_OPTIONS.md",
+      "docs/CLOUD_THREAT_MODEL.md", "docs/HISTORY_DEVICE_APPROVAL.md", "docs/NOTIFICATION_DELIVERY_FIXES.md",
+      "docs/READ_RECEIPT_DELIVERY.md", "docs/RETRACTION_READ_RACE.md", "docs/CALL_SCREEN_SHARING.md",
+      "docs/CALL_MESSAGE_PRESENTATION.md", "docs/UI_REFRESH_NOTES.md", "docs/CACHE_POLICY.md",
+      "docs/STARTUP_PRESENTATION.md", "docs/MEDIA_ARCHITECTURE.md", "docs/STICKER_ARCHITECTURE.md",
+      "docs/YOSEGI_CLOUD_EXPERIMENT.md"
+    ]
+  },
+  "iOS": {
+    "roots": ["ios/", "research/vectors/"],
+    "files": [
+      ".github/workflows/ios.yml",
+      "docs/IOS_PARITY.md", "docs/HAPTIC_DESIGN.md", "docs/UI_REFRESH_NOTES.md",
+      "docs/SYNC_AND_BACKUP.md", "docs/MEDIA_ARCHITECTURE.md", "docs/CALLS_ARCHITECTURE.md"
+    ]
+  }
+}

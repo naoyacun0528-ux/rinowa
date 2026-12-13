@@ -3,7 +3,8 @@
 > **Device can be replaced. Account persists.**
 
 端末依存アプリにしない。故障・機種変更・アプリ再インストールのあとでも、
-アカウントへ再ログインすれば主要データが戻る構造にする。
+プロフィール・設定は再ログインで同期する。暗号化履歴には既存の鍵・読める同一アカウント端末・有効な鍵バックアップのいずれかが必要。
+現行版の新端末認証は登録メールの6桁コード。[方式と限界](HISTORY_DEVICE_APPROVAL.md)を参照。0.23.4 / 3.2.5以降の新規SDK保存庫は追加の鍵で保護するが、既存庫は安全な再鍵化ができるまで従来方式で継続する。
 
 このドキュメントは [PRIVACY_PRINCIPLES.md](PRIVACY_PRINCIPLES.md) に従属する。
 
@@ -41,10 +42,10 @@ UI でも内部設計でも、この3つは別物として扱う。混ぜると�
 | Friends / Relationships | **Cloud sync** | |
 | Groups | **Cloud sync** | |
 | Sticker ownership | **Cloud sync** | `ownedStickerIds` / `favoriteStickerIds` / `recentStickerIds`。**画像本体ではなく参照情報** |
-| Custom Sticker Master Asset | **Cloud Storage** | 正本。→ [STICKER_ARCHITECTURE.md](STICKER_ARCHITECTURE.md) |
+| Custom Sticker Master Asset | **Firestore Blob** | 現行正本、200KB上限。→ [STICKER_ARCHITECTURE.md](STICKER_ARCHITECTURE.md) |
 | Local Sticker Cache | **同期しない** | 新端末では必要になったものから再取得 |
 | Feedback / Votes | Cloud sync（アカウントに紐づく範囲） | |
-| Message history | §5 を参照 | 将来の E2EE を妨げない形にする |
+| Message history | §5 を参照 | Firestoreの暗号文＋端末の鍵 |
 | **Analytics / Diagnostics** | **完全に別系統** | §6 |
 
 **触覚設定が同期対象である**ことは意図的である。
@@ -95,36 +96,14 @@ Android の auto backup 対象からも除外する（`filesDir/stickers/` を�
 
 ---
 
-## 5. Message History と将来の E2EE
+## 5. 現在の暗号化履歴と復元
 
-初期 Prototype では E2EE を実装しない可能性が高い。
-しかし **将来 E2EE を追加できなくなるような Message Model にしない。**
+本文はOlm/Megolmで暗号化しFirestoreに保存。写真・動画の鍵も暗号化本文に含める。SDK鍵ストアと表示用本文キャッシュは別。
 
-とくに次の前提を置かない。
+同一アカウントの読める既存端末からSDK経由で鍵を同期する。cross-signingの承認制ではなく、強化案はHISTORY_DEVICE_APPROVAL.md。鍵を全部失い有効なバックアップもない場合、ログインだけでは履歴を復元できない。
 
-> ❌ 「Cloud Backup が欲しいから、将来もサーバーは本文を復号できる」
+鍵を含む書庫を端末で暗号化してDriveまたはファイルへ保存する。メディア原本を全部複製する完全なファイルバックアップではない。独自暗号・運営による復号・鍵の平文保管は導入しない。限界はCLOUD_THREAT_MODEL.md。
 
-これを前提にすると、E2EE を入れる日にバックアップ機能を壊すか、
-E2EE を諦めるかの二択になる。
-
-将来必要になるのは:
-
-```
-Encrypted Message  +  Encrypted Backup  +  Secure Key Recovery
-```
-
-の3点セットである。
-
-**現時点では独自の E2EE / Key Recovery を作らない。**
-既存の十分に検証されたプロトコルを候補とし、別途セキュリティ設計を行う。
-→ [PRIVACY_PRINCIPLES.md](PRIVACY_PRINCIPLES.md)
-
-そのため、いま守るべき設計上の制約は次の1点に集約される。
-
-> **メッセージ本文は、他のあらゆるメタデータから分離した1つのフィールドに閉じ込める。**
-> 検索・集計・表示のためにサーバー側が本文を読む前提の機能を作らない。
-
----
 
 ## 6. ユーザーデータと Analytics を分離する
 
@@ -190,24 +169,15 @@ Storage used        1.4 MB
 
 ## 8. Firebase の使い方
 
-Prototype 1 以降の候補:
+現在の採用はAuthentication / Cloud Firestore / Cloud Messaging / Analytics。認証メール・通知補助・メディアにはXServerのPHPを使用する。スタンプはFirestore Blob、写真・動画はXServer。
 
-```
-Authentication / Cloud Firestore / Cloud Storage / Cloud Functions
-Cloud Messaging / Crashlytics / Analytics / App Check
-```
-
-> **「Firebase にあるから全部使う」という判断は禁止。**
-
-各サービスについて、
-**それが無いと何ができないのか**を言えるまで採用しない。
-採用しなかった理由も残す。
+Cloud Storage / Cloud Functions / Crashlyticsを使用済みと扱わない。App Checkは導入コード・監視があるが通常配布での強制化は未了。必要性と配布方式を確認してから有効化する。
 
 ---
 
 ## 9. 運営側バックアップ（Disaster Recovery）
 
-**Prototype 0 では不要。** Prototype 1 以降、実データが乗ってから設計する。
+実ユーザーデータがある段階。運営側の障害復元手順と復元リハーサルは未完了。
 
 - database backup
 - scheduled backup
@@ -225,7 +195,22 @@ Cloud Messaging / Crashlytics / Analytics / App Check
 - **Account recovery のセキュリティ** — 端末を失った人をどう本人確認するか。
   ここを緩めると、なりすましでアカウントを奪える経路になる
 - **Cloud data retention** — 退会後にデータをいつまで保持するか
-- **Message history をクラウドに置くか** — 置く場合、E2EE 導入時の移行方法とセットで決める
+- **履歴・メディアの保持と削除・復元範囲** — 現在の暗号文保存を前提に旧データ移行と参照者が残る場合の削除方針を決める
 - **Download my data の範囲と形式**
-- **未成年利用に関する扱い** — 開発者本人が13歳であることを含め、
-  公開段階では保護者の関与と併せて検討する（→ [ROADMAP.md](ROADMAP.md)）
+- **未成年利用に関する扱い** — 公開段階で利用条件と運用を検討する
+  （→ [ROADMAP.md](ROADMAP.md)）
+
+
+## 11. 2026-10-05の実装（Android 0.20.12 / Web 0.2.2）
+
+同期方式の説明。キャッシュ上限と最新検証はCACHE_POLICY.md、STARTUP_PRESENTATION.mdを優先する。履歴の暗号文はFirestoreに保存し、鍵はMatrix SDKの端末内ストアに保存。同じアカウントにログインした新端末の依頼を、同じアカウントの読める旧端末が監視する。SDKの部屋鍵エクスポート・暗号化エクスポート・Olm暗号化の端末間送信・SDKのインポートを使用し、自作の暗号方式は加えない。
+ログイン済み本人端末は過去の鍵の同期先になる。サーバーの本人専用設定に置くのは依頼識別子、端末の公開識別子・公開鍵、作成時刻のみ。鍵ファイルの復号用に生成したランダム値もOlm暗号文の内側だけに含め、平文でサーバーへ置かない。これはクロス署名済みの端末承認ではない。
+旧端末が最新版でオンラインになるまで同期は待機する。旧端末の鍵もバックアップも失われている場合は本文を復元できない。通常の履歴同期にGoogleドライブとバックアップパスワードは不要。
+Drive保存先（Googleアカウントの識別子・メール）は本人専用アカウント設定で共有するが、OAuthトークンとバックアップパスワードは共有しない。Androidで取得済みの許可は起動時にも共有設定へ移行する。新規作成のバックアップパスワードは半角8〜16文字で英字・数字・記号を各1文字以上必須とし、復元は既存の暗証番号にも対応する。
+Androidの会話キャッシュはアカウントと会話ごとに、表示済みの末尾60件まで端末内SQLiteへ保存。最大32会話・32MB、会話ごと4MB。表示は保存を待たない。Android OSバックアップから除外し、サーバーへキャッシュを送らない。新着はFirestoreで監視し、手元で復号済みの本文を再利用する。新着を先に復号し、鍵が来た時点で再試行する。既読は表示済みの位置を上限とし、未復号の新着を開く前に現在時刻で進めない。
+iOSネイティブは画面試作で、この同期経路はまだ未実装。iPhoneからの利用はWeb版が対象。
+
+
+## 2026-10-05: 登録と自動保存
+
+Android 0.21.0 / Web 3.0.0の実装、利用者が操作する条件、確認済みと残件の正本は `docs/ACCOUNT_ONBOARDING.md`。Webの起動キャッシュは画面とプログラムを保存し、新着の取得は起動後に継続する。端末やブラウザに応じて初回案内を切り替える。

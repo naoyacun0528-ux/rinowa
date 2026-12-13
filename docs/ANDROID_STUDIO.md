@@ -7,7 +7,7 @@
 入っている場所:
 
 ```
-C:\Users\yukii\AppData\Local\Programs\android-studio\bin\studio64.exe
+%LOCALAPPDATA%\Programs\android-studio\bin\studio64.exe
 ```
 
 スタートメニューに「Android Studio」がある。

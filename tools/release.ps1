@@ -7,10 +7,12 @@
       rinowa-<version>-source.zip
     リリースノート（RELEASE-<version>.md）は隣に手で書く。
 
-    どこからでも:
-      powershell -File C:\dev\echo\tools\release.ps1
+    どこからでも (PowerShell 7):
+      pwsh -File C:\dev\echo\tools\release.ps1
 
-    版は app\build.gradle.kts から読む。直す場所を1つにするため。
+    版は Android / Web のビルド設定から読む。
+    -SourceScope Web / iOS / All は各専用書庫 / 全部入りを作る。
+    梱包範囲は source-scopes.json、説明は docs/SOURCE_PACKAGES.md。
 #>
 
 param(
@@ -19,7 +21,13 @@ param(
     # 過去に壊れたのは箱詰めの部分（デバッグログと、会話の断片がファイル名になった
     # 空ファイル2つが zip に入って出た）。その確認に Gradle のフルビルドを払わせない。
     # 10分かかる確認は、誰もやらない確認になる。
-    [switch]$SourceOnly
+    [switch]$SourceOnly,
+    [switch]$WebSourceOnly,
+    [ValidateSet('Android', 'Web', 'iOS', 'All')]
+    [string]$SourceScope = 'Android',
+    # 同日の試作/全部入りを書き換えず、別の確認済み成果物として残す。
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')]
+    [string]$ArtifactTag
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,9 +43,35 @@ $env:ANDROID_HOME = 'C:\Android\Sdk'
 $match = Select-String -Path $gradleFile -Pattern 'versionName\s*=\s*"([^"]+)"'
 if (-not $match) { throw "versionName not found in $gradleFile" }
 $version = $match.Matches[0].Groups[1].Value
+if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid Android version' }
+$androidVersion = $version
+if ($WebSourceOnly) {
+    $SourceScope = 'Web'
+}
+if ($SourceScope -ne 'Android') {
+    $SourceOnly = $true
+}
+if ($SourceScope -in @('Web', 'All')) {
+    $webVersion = (Get-Content (Join-Path $repo 'web/package.json') -Raw | ConvertFrom-Json).version
+    if ($webVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid web version' }
+}
+if ($SourceScope -eq 'Web') {
+    $version = "web-$webVersion"
+} elseif ($SourceScope -eq 'iOS') {
+    $version = 'ios-' + (Get-Date -Format 'yyyy-MM-dd')
+} elseif ($SourceScope -eq 'All') {
+    $version = 'all-' + (Get-Date -Format 'yyyy-MM-dd')
+}
+if ($ArtifactTag) { $version += '-' + $ArtifactTag }
 Write-Host "version: $version"
 
 $outDir = Join-Path $repo "outputs\$version"
+
+# ---- docs freshness ---------------------------------------------------------
+# Docs that describe the current state must carry the current version (tools/check-docs.mjs).
+# ASCII only here, see the note below about Windows PowerShell 5.1.
+& node (Join-Path $repo "tools\check-docs.mjs")
+if ($LASTEXITCODE -ne 0) { throw "docs are out of date: re-read the docs listed above, then fix their docs-current marker" }
 
 # ---- STATE.md ---------------------------------------------------------------
 # 版は1箇所にあり、そこから写す。
@@ -47,7 +81,7 @@ $outDir = Join-Path $repo "outputs\$version"
 # あのファイルは、あとから引き継ぐ人が現在地を知るためにある。そこの版が違うのは、
 # ファイルが無いより悪い（自信たっぷりに間違っている）。
 $stateFile = Join-Path $repo "docs\STATE.md"
-if (Test-Path $stateFile) {
+if ($SourceScope -eq 'Android' -and (Test-Path $stateFile)) {
     # ここは ASCII だけ。意図的。
     #
     # Windows PowerShell 5.1 は BOM の無い .ps1 をシステムのコードページとして読むので、
@@ -73,7 +107,7 @@ if ($SourceOnly) {
 
 # ---- ビルド（端末は要らない）-------------------------------------------------
 Write-Host 'building...'
-& (Join-Path $android 'gradlew.bat') -p $android assembleDebug | Out-Null
+& (Join-Path $android 'gradlew.bat') -p $android assembleDebug --console=plain 2>&1 | Tee-Object -FilePath (Join-Path $outDir "build-debug.log")
 if ($LASTEXITCODE -ne 0) { throw "gradle assembleDebug failed ($LASTEXITCODE)" }
 
 # ABI 分割が debug 側にも効くので app-debug.apk はもう出ない。
@@ -98,7 +132,7 @@ if (-not $hasReleaseFirebase) {
 }
 
 if ($hasKeystore -and $hasReleaseFirebase) {
-    & (Join-Path $android 'gradlew.bat') -p $android assembleRelease | Out-Null
+    & (Join-Path $android 'gradlew.bat') -p $android assembleRelease --console=plain 2>&1 | Tee-Object -FilePath (Join-Path $outDir "build-release.log")
     if ($LASTEXITCODE -ne 0) { throw "gradle assembleRelease failed ($LASTEXITCODE)" }
 
     # ABI ごとに分かれている。配るのは arm64 版。
@@ -112,6 +146,21 @@ if ($hasKeystore -and $hasReleaseFirebase) {
     if (-not (Test-Path $rel)) { throw "release APK not found at $rel" }
     $relOut = Join-Path $outDir "rinowa-$version-release.apk"
     Copy-Item $rel $relOut -Force
+    $buildTools = Get-ChildItem -LiteralPath (Join-Path $env:ANDROID_HOME 'build-tools') -Directory |
+        Sort-Object { [version]($_.Name -replace '-.*$', '') } -Descending | Select-Object -First 1
+    $signer = Join-Path $buildTools.FullName 'apksigner.bat'
+    # apksigner は Java の警告を標準エラーに出す。Windows PowerShell 5.1 は、それを 2>&1 で受けると、
+    # 成功していても（$ErrorActionPreference = 'Stop' のもとでは）例外にしてしまう。判定は終了コードで行う。
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & $signer verify --verbose --print-certs $relOut 2>&1 | Tee-Object -FilePath (Join-Path $outDir 'signature-verification.txt')
+    $signatureExit = $LASTEXITCODE
+    $ErrorActionPreference = $previousPreference
+    if ($signatureExit -ne 0) { throw 'Release APK signature verification failed' }
+    $mapping = Join-Path $android 'app/build/outputs/mapping/release/mapping.txt'
+    if (-not (Test-Path -LiteralPath $mapping)) { throw 'Release obfuscation mapping is missing' }
+    Copy-Item -LiteralPath $mapping -Destination (Join-Path $outDir 'mapping.txt') -Force
+
     Write-Host "release: $relOut  ($([math]::Round((Get-Item $relOut).Length / 1MB, 2)) MB)  [arm64-v8a]"
 
     $uni = Join-Path $relDir 'app-universal-release.apk'
@@ -130,6 +179,12 @@ if ($hasKeystore -and $hasReleaseFirebase) {
 # 先に一時ディレクトリへ並べる。書庫にビルド出力も git の履歴も、この機械固有のものも
 # 入れないため。
 $staging = Join-Path $env:TEMP "rinowa-src-$version"
+$staging = [System.IO.Path]::GetFullPath($staging)
+$stagingRoot = [System.IO.Path]::GetFullPath($env:TEMP).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+if (-not $staging.StartsWith($stagingRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+    [System.IO.Path]::GetFileName($staging) -ne "rinowa-src-$version") {
+    throw 'Source staging directory is outside the temporary workspace'
+}
 if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $staging | Out-Null
 
@@ -171,14 +226,14 @@ if (-not $git) {
 if (-not $git) { throw "git not found; set \$env:RINOWA_GIT in tools/local.ps1. The archive is built from git's view of the tree, so there is nothing to build it from" }
 
 Push-Location $repo
-$listed = & $git ls-files --cached --others --exclude-standard
+$listed = & $git -c core.quotepath=false ls-files --cached --others --exclude-standard
 $listExit = $LASTEXITCODE
 Pop-Location
 if ($listExit -ne 0) { throw "git ls-files failed; refusing to build an archive by guessing" }
 
 # これに当たるものは、この機械を出る zip に絶対入れない。
 # 書庫を作ったあとにもう一度確認する（下の防護を参照）。
-$secretPattern = '(^|[\\/])(keystore\.properties|local\.properties|google-services\.json|turn_cloudflare\.php|turn_secret\.php)$|\.jks$|\.keystore$'
+$secretPattern = '(^|[\\/])(keystore\.properties|local\.properties|google-services\.json|GoogleService-Info\.plist|service[-_]account[^\\/]*\.json|drive-oauth\.json|turn_cloudflare\.php|turn_secret\.php|deploy\.local\.json|deploy\.json|local\.ps1|\.env(?:\..*)?)$|\.(?:jks|keystore|pem|p12|pfx|key)$'
 
 # ただのパスに見えない名前は、そもそもファイルとして意図されていない名前。
 #
@@ -191,7 +246,7 @@ $secretPattern = '(^|[\\/])(keystore\.properties|local\.properties|google-servic
 # 正当に足す日が来たら、意識して書き換えるのがこの行。
 $allowedName = "^[A-Za-z0-9._/-]+$"
 
-$junk = $listed | Where-Object { $_ -notmatch $allowedName }
+$junk = $listed | Where-Object { $_ -notlike 'outputs/*' -and $_ -notmatch $allowedName }
 if ($junk) {
     throw "refusing to package, these names do not look like source files: " + ($junk -join " | ")
 }
@@ -209,6 +264,19 @@ if (Test-Path $excludeList) {
 }
 
 $copied = 0
+$scopesFile = Join-Path $PSScriptRoot 'source-scopes.json'
+if (-not (Test-Path -LiteralPath $scopesFile)) { throw 'Missing source-scopes.json' }
+$scopes = Get-Content -LiteralPath $scopesFile -Raw | ConvertFrom-Json
+if ($SourceScope -ne 'All') {
+    $scopeDefinition = $scopes.$SourceScope
+    $scopeFiles = @($scopes.commonFiles) + @($scopeDefinition.files)
+    $scopeRoots = @($scopeDefinition.roots)
+    foreach ($required in $scopeFiles) {
+        if ($listed -notcontains $required -or -not (Test-Path -LiteralPath (Join-Path $repo $required) -PathType Leaf)) {
+            throw "Required $SourceScope source file missing from Git view: $required"
+        }
+    }
+}
 foreach ($relative in $listed) {
     if ($relative -match $secretPattern) { continue }
     # outputs\ には、このスクリプトが書いた過去のリリースが入っている。その下の
@@ -216,6 +284,13 @@ foreach ($relative in $listed) {
     if ($relative -like 'outputs/*') { continue }
 
     if ($archiveExcluded -contains $relative) { continue }
+    if ($SourceScope -ne 'All') {
+        $included = $scopeFiles -contains $relative
+        foreach ($prefix in $scopeRoots) {
+            if ($relative.StartsWith($prefix, [System.StringComparison]::Ordinal)) { $included = $true; break }
+        }
+        if (-not $included) { continue }
+    }
 
     $sourceFile = Join-Path $repo ($relative -replace '/', '\')
     if (-not (Test-Path $sourceFile)) { continue }
@@ -224,11 +299,34 @@ foreach ($relative in $listed) {
     Copy-Item $sourceFile $target -Force
     $copied++
 }
-Write-Host "source : $copied files from git's view of the tree"
+
+$manifest = [ordered]@{
+    scope = $SourceScope
+    created = Get-Date -Format 'yyyy-MM-dd'
+    androidVersion = if ($SourceScope -in @('Android', 'All')) { $androidVersion } else { $null }
+    webVersion = if ($SourceScope -in @('Web', 'All')) { $webVersion } else { $null }
+    iosStatus = if ($SourceScope -in @('iOS', 'All')) { 'native prototype, not released' } else { $null }
+    sourceFiles = $copied
+    sharedBackend = if ($SourceScope -in @('Web', 'All')) { 'server/ and Firestore rules included' } else { 'use the Web or All package for backend deployment' }
+}
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText((Join-Path $staging 'SOURCE-PACKAGE.json'), ($manifest | ConvertTo-Json -Depth 4), $utf8)
+if ($SourceScope -ne 'All') {
+    $instructions = switch ($SourceScope) {
+        'Android' { 'Android client and Gradle modules are in android/. Build: cd android; ./gradlew :app:assembleDebug :app:testDebugUnitTest. Shared test vectors remain at research/vectors/ and research/wire/. Firebase configuration and production signing keys are not included.' }
+        'Web' { 'Browser/PWA client is in web/. Build: cd web; npm ci; npm run build. Shared PHP backend is in server/, with Firestore rules and rules-tests/ at the root. Private server credentials and browser build dependencies are not included.' }
+        'iOS' { 'Native SwiftUI prototype is in ios/App/. The Swift core is in ios/RinowaCore/. Test: cd ios/RinowaCore; swift test. Generate the Xcode project with xcodegen from ios/App/project.yml on macOS. Shared test vectors remain at research/vectors/. Service integration and signed iOS distribution are not complete.' }
+    }
+    $readme = "# Rinowa $SourceScope source`n`nStart with [Rinowa overview](docs/RINOWA_OVERVIEW.md) for the whole product, architecture, current status and remaining work. CURRENT_STATUS.md, ROADMAP.md, STATE.md and MODULES.md are shared across all packages.`n`n$instructions`n`nThis package contains only this platform implementation, shared product documents, specifications and required fixtures. Other platform source code is in the All package. Detailed cross-platform document links may refer to files provided only in the All package.`n`nSee SOURCE-PACKAGE.json and docs/SOURCE_PACKAGES.md for package boundaries.`n"
+    [System.IO.File]::WriteAllText((Join-Path $staging 'README.md'), $readme, $utf8)
+}
+Write-Host "source : $SourceScope / $copied repository files"
 
 $zipOut = Join-Path $outDir "rinowa-$version-source.zip"
 if (Test-Path $zipOut) { Remove-Item $zipOut -Force }
-Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $zipOut
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+# Include dotfiles and CI workflows too; only the explicit filters choose package contents.
+[System.IO.Compression.ZipFile]::CreateFromDirectory($staging, $zipOut, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 Remove-Item $staging -Recurse -Force
 
 # 最後の砦。上の除外一覧は、誰かが更新を覚えていないと効かない濾し器。こちらは

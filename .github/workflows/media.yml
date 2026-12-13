@@ -1,0 +1,51 @@
+name: Media backend
+on:
+  push:
+    branches: [main]
+    paths: ["server/**", "tools/DeployFiles.php", "tools/web-deploy.php", ".github/workflows/media.yml"]
+  pull_request:
+    paths: ["server/**", "tools/DeployFiles.php", "tools/web-deploy.php", ".github/workflows/media.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  quota-and-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        php: ["8.4", "8.5"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_sqlite, curl, posix
+          coverage: none
+      - run: php server/tests/media_quota_test.php
+      - run: php server/tests/media_pool_test.php
+      - run: php server/tests/request_identity_test.php
+      - run: php server/tests/media_http_test.php
+      - run: php server/tests/api_security_test.php
+      - run: php server/tests/ice_expiry_test.php
+      - run: php server/tests/turn_cache_test.php
+      - run: php server/tests/http_batch_test.php
+      - run: php server/tests/device_verification_test.php
+      - run: php server/tests/trusted_devices_test.php
+      - run: php server/tests/device_revoke_test.php
+      - run: php server/tests/account_status_test.php
+      - run: php server/tests/drive_session_store_test.php
+      - run: php server/tests/account_token_status_test.php
+      - run: php server/tests/deploy_files_test.php
+      - run: php server/tests/mail_recipient_quota_test.php
+      - run: php server/tests/fcm_registration_test.php
+      - run: php server/tests/push_recipients_test.php
+      - run: php server/tests/request_headers_test.php
+      - run: php server/tests/service_token_test.php
+      - run: php server/tests/android_release_test.php
+      - run: php server/tests/android_update_http_test.php
+      - name: Install server SDK in a synthetic private directory
+        run: composer install --working-dir=server --no-interaction --prefer-dist
+      - name: App Check SDK compatibility
+        run: php server/tests/app_check_sdk_test.php server --synthetic

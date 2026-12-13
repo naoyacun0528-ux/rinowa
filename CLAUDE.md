@@ -60,7 +60,7 @@ adb shell screencap -p /sdcard/s.png && adb pull /sdcard/s.png
 ## Versions
 
 Deliberately the latest stable of everything (the developer asked for this):
-Gradle 9.7.0, AGP 9.3.1, Kotlin 2.4.10, JDK 25, compileSdk/targetSdk 37, minSdk 24,
+Gradle 9.7.0, AGP 9.3.1, Kotlin 2.4.10, JDK 25, compileSdk/targetSdk 37, minSdk 26,
 Compose BOM 2026.08.00.
 
 Two things that are easy to get wrong:
@@ -185,6 +185,5 @@ found. That guard exists because an exclusion list alone already failed once.
 
 ## Current phase
 
-**Prototype 0** — local only, no network, Android only. See [docs/ROADMAP.md](docs/ROADMAP.md).
-Do not start Prototype 1 work (Firebase, accounts, push) until the developer confirms the
-feel of Prototype 0 on the device.
+Android and Web/PWA implement cloud messaging, E2EE, media, calls and backups. Native iOS is a UI/core prototype without production services. Public Beta gates remain open.
+See [docs/CURRENT_STATUS.md](docs/CURRENT_STATUS.md). Prototype 0 restrictions are historical; Android and Web development are already authorized.

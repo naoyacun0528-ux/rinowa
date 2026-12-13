@@ -1,5 +1,6 @@
 *.iml
 .gradle/
+.kotlin/
 /local.properties
 android/local.properties
 .idea/
@@ -23,11 +24,11 @@ keystore.properties
 # notes are tracked. Remove these two lines if the builds should be kept in history.
 outputs/**/*.apk
 outputs/**/*.zip
+.local-test-results/
 
 # Rules test dependencies
 rules-tests/node_modules/
 research/wire/node_modules/
-rules-tests/package-lock.json
 firestore-debug.log
 firebase-debug.log
 .firebase/
@@ -50,6 +51,7 @@ ios/**/.build/
 
 # Machine-local paths for tools/release.ps1. Never in the archive, never committed.
 tools/local.ps1
+tools/deploy.local.json
 
 # ---------------------------------------------------------------- 公開しないもの
 #
@@ -81,3 +83,20 @@ ios/**/.build/
 ios/**/.build-ios/
 *.xcuserdatad
 outputs/**/*.png
+
+# Generated Web media verification fixtures
+outputs/web-*/**/*.mp4
+outputs/web-*/**/*.mov
+outputs/web-*/media-results.json
+
+
+# Local deployment config (non-.local name too)
+tools/deploy.json
+
+# Keep only release notes (RELEASE-*.md) under outputs/; ignore all generated artifacts,
+# R8 mapping files, unpacked source checks, audit scratch bundles, and verification logs.
+outputs/*
+!outputs/README.md
+!outputs/*/
+outputs/*/*
+!outputs/*/RELEASE-*.md

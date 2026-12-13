@@ -72,6 +72,18 @@ ssh -i "$KEY" -p "$PORT" -o BatchMode=yes "$HOST" "
     echo $VERSION > VERSION.txt
 " 2>&1 | quiet
 
+# アプリ内更新の案内。APK を上げたあとで置く（案内が指す APK が、先に必ずある状態にする）。
+# 版・SHA-256・大きさは APK 自身から読み、公開領域の外に置く。server/android-update.php が、その形を検査して返す。
+MANIFEST="$(mktemp)"
+node "$REPO/tools/android-release-manifest.mjs" "$VERSION" "$MANIFEST"
+SECRETS="/home/nextlab/echo-secrets"
+scp -i "$KEY" -P "$PORT" -o BatchMode=yes "$MANIFEST" "$HOST:$SECRETS/android-release.json.tmp" 2>&1 | quiet
+ssh -i "$KEY" -p "$PORT" -o BatchMode=yes "$HOST" "
+    chmod 600 $SECRETS/android-release.json.tmp &&
+    mv -f $SECRETS/android-release.json.tmp $SECRETS/android-release.json
+" 2>&1 | quiet
+rm -f "$MANIFEST"
+
 BASE="https://echo.nextlab.blog/$SLUG/download.php?f="
 echo
 echo "  release ${BASE}rinowa-latest-release.apk"
@@ -79,6 +91,8 @@ echo "  notes   ${BASE}RELEASE-latest.md"
 echo
 
 curl -sk -o /dev/null -w "  check: http %{http_code}\n" -r 0-100 "${BASE}rinowa-latest-release.apk"
+# 案内の窓口（200 なら、アプリがこの版を見つける。204 なら、サーバーに android-update.php が無いか、案内が壊れている）。
+curl -sk -o /dev/null -w "  update announcement: http %{http_code} (200 expected)\n" "https://echo.nextlab.blog/android-update.php"
 
 # 上でサーバーから debug のリンクを消してある。仮定せず確認する。ここで 404 になるのが
 # 目的で、200 なら、その URL を持っている人にまだ debuggable なビルドが配られている。
