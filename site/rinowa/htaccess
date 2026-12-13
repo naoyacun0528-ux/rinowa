@@ -1,0 +1,18 @@
+# 画像・文字・動きは名前を変えない限り中身が変わらないので、長く持たせる。
+<FilesMatch "\.(webp|jpg|png|svg)$">
+    <IfModule mod_headers.c>
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </IfModule>
+</FilesMatch>
+# 動画は録り直すことがあるので、1日だけ持たせる。
+<FilesMatch "\.(mp4|webm)$">
+    <IfModule mod_headers.c>
+        Header set Cache-Control "public, max-age=86400"
+    </IfModule>
+</FilesMatch>
+# ページと css・js は書き換える。古い写しを見せない。
+<FilesMatch "\.(html|css|js)$">
+    <IfModule mod_headers.c>
+        Header set Cache-Control "public, max-age=300"
+    </IfModule>
+</FilesMatch>
