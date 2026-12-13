@@ -1,0 +1,102 @@
+<?php
+declare(strict_types=1);
+header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store');
+require_once __DIR__ . '/account_service.php';
+require_once __DIR__ . '/api_guard.php';
+require_once __DIR__ . '/RequestHeaders.php';
+// 共通部品がどれを読み込むかに頼らない。ここで使うものは全部ここで読む。
+require_once __DIR__ . '/MailRecipientQuota.php';
+require_once __DIR__ . '/DeviceVerification.php';
+require_once __DIR__ . '/TrustedDevices.php';
+requirePost();
+// Web は Origin が付く。Android は付かないので、あるときだけ自サイトと照合する。
+// 独自ヘッダーは別サイトのページからは付けられない。
+requireSameSite(true);
+apiRate('device');
+$uid = verifyIdToken(bearerToken()); apiAuthorized('device', $uid);
+
+try {
+    $user = accountUser($uid);
+    if (!($user['emailVerified'] ?? false) && !empty($user['passwordHash'])) fail(403, 'email_unverified');
+    $input = boundedJson(4096);
+    $kind = (string) ($input['kind'] ?? '');
+    $device = (string) ($input['device'] ?? ''); $curve = (string) ($input['curve25519'] ?? '');
+    $ed25519 = (string) ($input['ed25519'] ?? '');
+    if (!DeviceVerification::validDevice($device) || !DeviceVerification::validCurve($curve)) fail(400, 'bad_request');
+    if ($ed25519 !== '' && !DeviceVerification::validCurve($ed25519)) fail(400, 'bad_request');
+
+    // 一覧で見分けるための名前。端末が名乗るだけのもので、確認には使わない。
+    $label = TrustedDevices::label((string) ($input['label'] ?? ''));
+    $platform = TrustedDevices::platform((string) ($input['platform'] ?? ''));
+
+    $trusted = TrustedDevices::live();
+    // 確認済みか。このアカウントで最初の端末なら、守る相手がいないのでその場で確認済みにする。
+    if ($kind === 'status') {
+        echo json_encode(['verified' => $trusted->check($uid, $device, $curve, time(), $label, $platform, $ed25519)]); exit;
+    }
+    // 端末の一覧と取り消しは、確認済みの端末からだけ。
+    // パスワードを知っているだけの新しい端末に、本人の端末を締め出させない。
+    if ($kind === 'list' || $kind === 'revoke') {
+        if (!$trusted->trusted($uid, $device, $curve)) fail(403, 'not_trusted');
+        if ($kind === 'list') {
+            $rows = array_map(static fn(array $row): array => $row + ['current' => $row['device'] === $device], $trusted->list($uid));
+            echo json_encode(['devices' => $rows], JSON_UNESCAPED_UNICODE); exit;
+        }
+        $target = (string) ($input['target'] ?? '');
+        if (!DeviceVerification::validDevice($target)) fail(400, 'bad_request');
+        // 自分自身はログアウトで外す。ここで取り消すと、確認済みの端末が1台も残らないことがある。
+        if ($target === $device) fail(400, 'self');
+        echo json_encode(['revoked' => $trusted->revoke($uid, $target, time())]); exit;
+    }
+
+    $secrets = '/home/nextlab/echo-secrets';
+    $keyPath = $secrets . '/device-verify.key';
+    if (!is_readable($keyPath)) {
+        // 初回生成の競合と権限露出を防ぐため、排他ロックの下で 0600 の一時ファイルから原子的に配置する。
+        $lock = @fopen($keyPath . '.lock', 'c+b');
+        if ($lock === false || !flock($lock, LOCK_EX)) fail(503, 'service_unavailable');
+        try {
+            @chmod($keyPath . '.lock', 0600);
+            if (!is_readable($keyPath)) {
+                $tmp = $keyPath . '.tmp.' . bin2hex(random_bytes(8));
+                if (file_put_contents($tmp, bin2hex(random_bytes(32))) === false || !chmod($tmp, 0600) || !rename($tmp, $keyPath)) {
+                    @unlink($tmp);
+                    fail(503, 'service_unavailable');
+                }
+            }
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+    $key = trim((string) file_get_contents($keyPath));
+    if ($key === '') fail(503, 'service_unavailable');
+    $verification = new DeviceVerification($secrets . '/device-verify', $key);
+
+    if ($kind === 'request') {
+        $email = (string) ($user['email'] ?? '');
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) fail(409, 'no_email');
+        // 連打は端末ごとの間隔制限で先に止め、メールの宛先上限は実際に送るときだけ使う。
+        $issued = $verification->issue($uid, $device, $curve, time());
+        if (isset($issued['retryAfter'])) { header('Retry-After: ' . $issued['retryAfter']); fail(429, 'too_soon'); }
+        $retry = MailRecipientQuota::consume($secrets . '/device-mail-quota', $email, time());
+        if ($retry > 0) { header('Retry-After: ' . $retry); fail(429, 'mail_limit'); }
+        try {
+            accountSend($email, 'Rinowa の認証コード', "Rinowa の認証コード: {$issued['code']}\n\n" .
+                "このコードは10分間有効です。新しい端末でRinowaにログインするために、画面に入力してください。\n" .
+                "心当たりがない場合は、このメールを無視してください。コードは他の人に教えないでください。\n");
+        } catch (Throwable $error) { fail(503, 'mail_unavailable'); }
+        echo json_encode(['ok' => true, 'retryAfter' => 60]); exit;
+    }
+    if ($kind === 'verify') {
+        $result = $verification->verify($uid, $device, $curve, (string) ($input['code'] ?? ''), time());
+        if ($result !== 'ok') { echo json_encode(['verified' => false, 'reason' => $result]); exit; }
+        $trusted->trust($uid, $device, $curve, time(), $label, $platform, $ed25519);
+        echo json_encode(['verified' => true]); exit;
+    }
+} catch (Throwable $error) {
+    // 原因は記録し、利用者へはコードだけ返す。コードやメールアドレスは書かない。
+    error_log('device-verify: ' . get_class($error) . ': ' . $error->getMessage());
+    fail(503, 'service_unavailable');
+}
+fail(400, 'bad_request');

@@ -39,7 +39,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET' && ($_SERVER['REQUEST_METHOD'] 
     fail(405, 'method_not_allowed');
 }
 
-mediaRequireUid();
+$uid = mediaRequireUid();
 
 $id = (string) ($_GET['id'] ?? '');
 $class = (string) ($_GET['class'] ?? 'perm');
@@ -54,6 +54,15 @@ if (!is_file($path)) {
 }
 
 $size = (int) filesize($path);
+$metadataFile = mediaMetaPath($id, $class);
+$metadata = is_file($metadataFile) ? json_decode((string)file_get_contents($metadataFile), true) : null;
+if (!is_array($metadata)) fail(503, 'metadata_unavailable');
+if (!mediaCanRead($metadata, $uid)) fail(403, 'not_a_member');
+// 定期の掃除とは関係なく、GET・HEAD・Range のどれでも期限を守らせる。
+if ($class === 'orig' && mediaOriginalExpiry($path, $metadata) <= time()) {
+    header('Cache-Control: no-store');
+    fail(404, 'original_expired');
+}
 
 // わざと不透明にする。サーバーはここで写真と動画を区別できないし（持っているのは
 // 暗号文）、読めない名前から型を推測するのは嘘をつくこと。
@@ -61,7 +70,7 @@ header('Content-Type: application/octet-stream');
 header('Accept-Ranges: bytes');
 // 内容アドレスなので、この名前のバイト列が変わることはない。キャッシュは好きなだけ
 // 持っていてよい。download.php とは逆（あちらは latest の名前のまま中身が変わる）。
-header('Cache-Control: private, max-age=31536000, immutable');
+header($class === 'orig' ? 'Cache-Control: private, no-store' : 'Cache-Control: private, max-age=31536000, immutable');
 header('ETag: "' . $id . '"');
 
 $start = 0;
@@ -105,9 +114,10 @@ if ($range !== '') {
 }
 
 $length = $end - $start + 1;
-header('Content-Length: ' . $length);
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'HEAD') { header('Content-Length: ' . $length); exit; }
 
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'HEAD') exit;
+mediaLimited(fn(MediaQuota $quota) => $quota->download($uid, $length));
+header('Content-Length: ' . $length);
 
 $handle = fopen($path, 'rb');
 if ($handle === false) fail(500, 'read_failed');

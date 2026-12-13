@@ -21,22 +21,110 @@ rules_version = '2';
 // 開発者が困るというのは、この制約を緩める理由にならない。
 //
 // なお Firebase Admin SDK（サーバー側の資格情報）はこのルールを迂回できる。
-// だからこそ Rinowa は **Admin SDK を使うサーバーを持たない**。Cloud Functions を
-// 導入する日が来ても、conversations 配下へ触れる関数を書いてはいけない。
+// サーバーの資格情報は認証メールと通知に必要なメタデータだけに使う。
+// 会話本文の取得・復号や、conversations 配下を読む管理機能を作ってはいけない。
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() {
-      return request.auth != null;
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider in ['password', 'google.com', 'apple.com', 'oidc.line']
+        && (request.auth.token.firebase.sign_in_provider != 'password' || request.auth.token.email_verified == true);
     }
 
     function uid() {
-      return request.auth.uid;
+      return signedIn() ? request.auth.uid : null;
     }
 
     function incoming() {
       return request.resource.data;
+    }
+
+    function optionalString(data, key, maximum) {
+      return !(key in data) || data[key] == null
+        || (data[key] is string && data[key].size() <= maximum);
+    }
+
+    function optionalBoolean(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function optionalTimestamp(data, key) {
+      return !(key in data) || data[key] is timestamp;
+    }
+
+    function boundedReferences(data, key, maximum) {
+      return !(key in data) || (data[key] is list && data[key].size() <= maximum
+        && data[key].join('').size() <= maximum * 128);
+    }
+
+    function validSettings(document, data) {
+      return (document == 'app'
+          && data.keys().hasOnly(['hapticsEnabled', 'hapticIntensity', 'analyticsOptedOut', 'notificationShowsBody', 'updatedAt'])
+          && optionalBoolean(data, 'hapticsEnabled')
+          && optionalBoolean(data, 'analyticsOptedOut')
+          && optionalBoolean(data, 'notificationShowsBody')
+          && (!('hapticIntensity' in data) || data.hapticIntensity in ['Off', 'Subtle', 'Normal', 'Strong'])
+          && optionalTimestamp(data, 'updatedAt'))
+        || (document == 'backup'
+          && data.keys().hasOnly(['provider', 'email', 'accountId', 'setupComplete', 'updatedAt'])
+          && data.provider == 'google-drive'
+          && data.email is string && data.email.size() > 0 && data.email.size() <= 320
+          && data.accountId is string && data.accountId.size() > 0 && data.accountId.size() <= 128
+          && optionalBoolean(data, 'setupComplete') && optionalTimestamp(data, 'updatedAt'))
+        || (document == 'history-sync-' + data.get('device', '')
+          && data.keys().hasOnly(['kind', 'device', 'request', 'curve25519', 'createdAt'])
+          && data.kind == 'history-sync-v1'
+          && data.device is string && data.device.matches('^[A-Za-z0-9_-]{1,64}$')
+          && data.request is string && data.request.size() > 0 && data.request.size() <= 100
+          && data.curve25519 is string && data.curve25519.matches('^[A-Za-z0-9+/]{43}=?$')
+          && data.createdAt == request.time);
+    }
+
+    // メールのコードで確認済みの端末だけが、暗号鍵を公開できる。
+    // 記録は users/{owner}/trustedDevices/{端末ID} にあり、書けるのはサーバーだけ。
+    // 公開する鍵の束に、確認したときの公開鍵が入っていることも見る。
+    // 確認済みの端末IDに、別の鍵を載せ替えさせないため。
+    function trustedPath(owner, device) {
+      return /databases/$(database)/documents/users/$(owner)/trustedDevices/$(device);
+    }
+
+    // 鍵の束（JSON）の形を、端末が公開するものと**まったく同じ形**に固定する。
+    //
+    // 以前は「束のどこかに、確認した公開鍵を含む文字列がある」だけを見ていた。JSON は同じ
+    // 名前の項目を2つ書け、Rules は最初の項目を、JSON.parse と暗号の部品は最後の項目を読む。
+    // そのため、先頭に確認済みの鍵を置いた「おとり」の keys を付け、後ろに自分の鍵を置くと、
+    // 確認済みの端末IDに別の鍵を載せ替えられた（パスワードだけで、メールの確認を迂回できた）。
+    //
+    // いまは、先頭から末尾まで、項目の順序と文字種を固定した1つの正規表現に当てる。
+    // algorithms・signatures・user_id の中は、括弧とコロンを含められない文字種に限るので、
+    // そこに別の "keys" を忍ばせることはできない。順序は SDK が出すもの（アルファベット順）。
+    // base64 の「/」は、書き方によって「\/」にもなるので、バックスラッシュは任意にしている。
+    function deviceKeysShape(device, curvePattern, ed25519Pattern, json) {
+      return json.matches(
+        '\\{"algorithms":\\[[A-Za-z0-9.,"_-]*\\],"device_id":"' + device
+        + '","keys":\\{"curve25519:' + device + '":"' + curvePattern
+        + '","ed25519:' + device + '":"' + ed25519Pattern
+        + '"\\},"signatures":\\{[^{}]*\\{[^{}]*\\}\\}'
+        + '(?:,"unsigned":\\{[^{}]*\\})?,"user_id":"[^"\\\\]*"\\}');
+    }
+
+    function trustedKey(owner, device, json) {
+      return device.matches('[A-Za-z0-9_-]{1,64}')
+        && exists(trustedPath(owner, device))
+        && get(trustedPath(owner, device)).data.get('revoked', false) == false
+        && deviceKeysShape(
+             device,
+             get(trustedPath(owner, device)).data.curvePattern,
+             get(trustedPath(owner, device)).data.get('ed25519Pattern', '(?:[A-Za-z0-9+=]|\\\\?/)+'),
+             json);
+    }
+
+    // Public build metadata only. Clients cannot announce or replace a release.
+    match /appReleases/web {
+      allow get: if true;
+      allow list, write: if false;
     }
 
     // ------------------------------------------------------------------ users
@@ -60,7 +148,12 @@ service cloud.firestore {
         && (!('statusMessage' in incoming())
             || incoming().statusMessage == null
             || (incoming().statusMessage is string
-                && incoming().statusMessage.size() <= 120));
+                && incoming().statusMessage.size() <= 120))
+        && optionalString(incoming(), 'photoUrl', 2048)
+        && optionalString(incoming(), 'photoHash', 64)
+        && optionalString(incoming(), 'inviteCode', 32)
+        && optionalTimestamp(incoming(), 'createdAt')
+        && optionalTimestamp(incoming(), 'updatedAt');
 
       allow delete: if signedIn() && userId == uid();
 
@@ -71,27 +164,37 @@ service cloud.firestore {
       // users/{uid} は名前を引くたびに読まれるので、そこに画像を混ぜると
       // 一覧を開くだけで人数分の画像を落とすことになる。
       match /public/{docId} {
-        allow read: if signedIn();
-        // **項目を絞る。** 大きさだけ見て中身を見ていなかったので、署名済みの誰もが
-        // 自分の公開文書を好きな形にできた。読めるのは全利用者なので、
-        // 「誰でも読める置き場」として使える状態だった。写真以外は入れない。
-        allow write: if signedIn()
+        allow get: if signedIn();
+        allow list: if false;
+        // **項目と文書名を絞る。** 写真は photo 文書だけとし、updatedAt にも時刻型を強制する。
+        // 全利用者から get できるため、型未検査の項目があると「誰でも読める置き場」になる。
+        allow delete: if signedIn() && userId == uid() && docId == 'photo';
+        allow create, update: if signedIn()
           && userId == uid()
+          && docId == 'photo'
           && incoming().keys().hasOnly(['bytes', 'updatedAt'])
           && (!('bytes' in incoming())
               // 256px の正方形に縮めてから上げる。上限はその余裕分。
-              || (incoming().bytes is bytes && incoming().bytes.size() <= 262144));
+              || (incoming().bytes is bytes && incoming().bytes.size() <= 262144))
+          && optionalTimestamp(incoming(), 'updatedAt');
       }
 
       // 端末をまたいで戻すもの。docs/SYNC_AND_BACKUP.md §2 の「Cloud sync」列。
       // 本人以外は読めない。設定は本人のものであって、公開情報ではない。
       match /settings/{docId} {
-        allow read, write: if signedIn() && userId == uid();
+        allow read, delete: if signedIn() && userId == uid();
+        allow create, update: if signedIn() && userId == uid() && validSettings(docId, incoming());
       }
 
       // 所有スタンプ・お気に入り・履歴。**画像そのものではなく参照情報**。
       match /stickerLibrary/{docId} {
-        allow read, write: if signedIn() && userId == uid();
+        allow read, delete: if signedIn() && userId == uid();
+        allow create, update: if signedIn() && userId == uid() && docId == 'owned'
+          && incoming().keys().hasOnly(['ownedStickerIds', 'favoriteStickerIds', 'recentStickerIds', 'updatedAt'])
+          && boundedReferences(incoming(), 'ownedStickerIds', 500)
+          && boundedReferences(incoming(), 'favoriteStickerIds', 500)
+          && boundedReferences(incoming(), 'recentStickerIds', 30)
+          && optionalTimestamp(incoming(), 'updatedAt');
       }
 
       // この人が使っている端末。プッシュ通知の送り先であり、
@@ -104,7 +207,13 @@ service cloud.firestore {
       // server/push.php はここと conversations しか読まない。
       // → docs/DIRECT_ARCHITECTURE.md §5.2
       match /devices/{deviceId} {
-        allow read, write: if signedIn() && userId == uid();
+        allow read, delete: if signedIn() && userId == uid();
+        allow create, update: if signedIn() && userId == uid() && deviceId.size() <= 128
+          && incoming().keys().hasOnly(['fcmToken', 'platform', 'osApiLevel', 'updatedAt'])
+          && incoming().fcmToken is string && incoming().fcmToken.size() > 0 && incoming().fcmToken.size() <= 4096
+          && incoming().platform in ['android', 'web', 'ios']
+          && (!('osApiLevel' in incoming()) || (incoming().osApiLevel is int && incoming().osApiLevel >= 26 && incoming().osApiLevel <= 100))
+          && optionalTimestamp(incoming(), 'updatedAt');
       }
 
       // ---------------------------------------------------------------- E2EE
@@ -120,17 +229,28 @@ service cloud.firestore {
       // 「読めるもの」と「読めてはいけないもの」を同じ文書に入れない。
       match /cryptoDevices/{deviceId} {
         allow read: if signedIn();
-        allow write: if signedIn()
+        allow delete: if signedIn() && userId == uid();
+        allow create, update: if signedIn()
           && userId == uid()
           && incoming().keys().hasOnly(['deviceId', 'json', 'updatedAt'])
           && incoming().deviceId is string
+          && incoming().deviceId == deviceId
           && incoming().deviceId.size() <= 64
           // 署名つきの鍵束をそのまま保管する。**組み立て直してはいけない。**
           // 署名は特定のバイト列に対して付いているので、フィールドに分解して
           // 戻すと空白や順序が変わり、相手側の検証が落ちる——しかも
           // 「鍵が壊れている」ではなく「なりすましの疑い」として落ちる。
           && incoming().json is string
-          && incoming().json.size() <= 8192;
+          && incoming().json.size() <= 8192
+          && optionalTimestamp(incoming(), 'updatedAt')
+          && trustedKey(userId, deviceId, incoming().json);
+      }
+
+      // メールのコードで確認済みの端末。本人は読めるが、書けるのはサーバーだけ。
+      // サーバーの資格情報は Rules を迂回できるので、そこから書く。
+      match /trustedDevices/{deviceId} {
+        allow read: if signedIn() && userId == uid();
+        allow write: if false;
       }
 
       // ワンタイム鍵。相手が **1つ取って消す**。
@@ -179,9 +299,18 @@ service cloud.firestore {
           && (userId == uid() || resource.data.senderId == uid());
         allow delete: if signedIn() && userId == uid();
         allow create: if signedIn()
+          && incoming().keys().hasOnly(['senderId', 'recipientDeviceId', 'eventType', 'body', 'createdAt'])
           && incoming().senderId == uid()
+          && incoming().eventType is string && incoming().eventType.size() <= 128
+          && incoming().createdAt == request.time
+          && (!('recipientDeviceId' in incoming()) ||
+              (incoming().recipientDeviceId is string && incoming().recipientDeviceId.size() > 0 && incoming().recipientDeviceId.size() <= 64))
+          && incoming().eventType.matches('m[.][A-Za-z0-9_.]+')
           && incoming().body is string
-          && incoming().body.size() <= 65536;
+          && incoming().body.size() <= 65536
+          // 中身は暗号文で検査できないが、JSON の入れ物（{ ... }）の形ではあること。
+          // 「{」だけの本文を置かれると、受け取った側は読めないまま溜め込むことになる。
+          && incoming().body.matches('[{].*[}]');
         // 投函したものを後から書き換えられてはいけない。
         allow update: if false;
       }
@@ -194,7 +323,9 @@ service cloud.firestore {
     match /inviteCodes/{code} {
       allow get: if signedIn();
       allow list: if false;
-      allow create: if signedIn() && incoming().uid == uid();
+      allow create: if signedIn() && incoming().uid == uid()
+        && incoming().keys().hasOnly(['uid', 'createdAt'])
+        && incoming().createdAt == request.time;
       allow delete: if signedIn() && resource.data.uid == uid();
       allow update: if false;
     }
@@ -243,9 +374,19 @@ service cloud.firestore {
       allow read: if isMember();
 
       allow create: if staysMember()
+        && incoming().keys().hasOnly(['type', 'title', 'memberIds', 'acceptedBy', 'createdAt', 'updatedAt', 'lastMessageAt', 'lastMessage'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastMessageAt == request.time
+        && incoming().memberIds is list
         && incoming().memberIds.size() >= 2
         && incoming().memberIds.size() <= 100
+        && incoming().memberIds.size() == incoming().memberIds.toSet().size()
         && incoming().type in ['direct', 'group']
+        && (incoming().type != 'direct' || incoming().memberIds.size() == 2)
+        && incoming().get('lastMessage', null) == null
+        && (incoming().get('title', null) == null
+            || (incoming().title is string && incoming().title.size() <= 80))
         // 作成者だけが最初から承認済み。相手を勝手に承認済みにはできない。
         && incoming().acceptedBy == [uid()];
 
@@ -258,10 +399,21 @@ service cloud.firestore {
         // acceptedBy に触れるのは自分の分だけ。
         // 他人を「承認した」ことにされると、承認という行為が意味を失う。
         && (!touches('acceptedBy')
-            || incoming().acceptedBy.toSet()
-                 .difference(resource.data.acceptedBy.toSet()).hasOnly([uid()]))
+            || (incoming().acceptedBy is list
+                && incoming().acceptedBy.size() <= 100
+                && incoming().acceptedBy.size() == incoming().acceptedBy.toSet().size()
+                && incoming().acceptedBy.toSet()
+                     .difference(resource.data.acceptedBy.toSet()).hasOnly([uid()])
+                && resource.data.acceptedBy.toSet()
+                     .difference(incoming().acceptedBy.toSet()).hasOnly([uid()])))
+        && (!touches('title') || incoming().title == null
+            || (incoming().title is string && incoming().title.size() <= 80))
         // 参加者に触れるなら、自分が抜けるとき以外は認めない。
         && (!touches('memberIds') || onlyLeftMyself())
+        // 時刻はサーバー時刻に限る。未来の時刻（9999年など）でスパム会話を先頭に固定したり、
+        // 時刻欄へ任意の巨大データを押し込んだりさせない。
+        && (!touches('updatedAt') || incoming().updatedAt == request.time)
+        && (!touches('lastMessageAt') || incoming().lastMessageAt == request.time)
         // 一覧に出る最後の1行。**中身を検査していなかった。**
         //
         // 参加者は誰でも、任意の文と任意の送信者名でここを書けた。会話を開けば
@@ -272,12 +424,15 @@ service cloud.firestore {
         // 送信者は自分に限る。自分が送った1行だけを書ける。
         && (!touches('lastMessage')
             || incoming().lastMessage == null
-            || (incoming().lastMessage.keys().hasOnly(['preview', 'senderId', 'kind', 'sentAt'])
+            || (incoming().lastMessage is map
+                && incoming().lastMessage.keys().hasOnly(['preview', 'senderId', 'kind', 'sentAt'])
                 && incoming().lastMessage.senderId == uid()
                 && incoming().lastMessage.preview is string
                 && incoming().lastMessage.preview.size() <= 200
                 && incoming().lastMessage.kind is string
-                && incoming().lastMessage.kind.size() <= 16));
+                && incoming().lastMessage.kind.size() <= 16
+                && (!('sentAt' in incoming().lastMessage)
+                    || incoming().lastMessage.sentAt == request.time)));
 
       // 会話は消さない。抜けるのは memberIds の update である。
       // 片方が消せてしまうと、相手の履歴まで巻き添えで消える。
@@ -299,7 +454,18 @@ service cloud.firestore {
 
         allow read: if callMember();
 
+        // 全員が承認した会話でだけ呼び出せる。承認していない招待で、相手の端末を鳴らせてはいけない。
+        // 招待は誰でも作れる（相手を承認済みにはできない）ので、ここで止めないと、
+        // 知らない相手の端末に着信を出し続けられる。
+        function everyoneAccepted() {
+          // acceptedBy が無い古い会話は、全員が最初から入っている扱い（クライアントと同じ）。
+          return callParent().get('acceptedBy', callParent().memberIds).toSet().hasAll(callParent().memberIds.toSet());
+        }
+
         allow create: if callMember()
+          && everyoneAccepted()
+          && incoming().keys().hasOnly(['callerId', 'kind', 'state', 'startedAt'])
+          && incoming().startedAt == request.time
           && incoming().callerId == uid()
           && incoming().kind in ['audio', 'video']
           && incoming().state == 'ringing';
@@ -307,7 +473,17 @@ service cloud.firestore {
         // 状態だけ。誰が誰にかけたかは後から書き換えられない。
         allow update: if callMember()
           && incoming().diff(resource.data).affectedKeys()
-               .hasOnly(['state', 'endedAt', 'endReason', 'answeredBy']);
+               .hasOnly(['state', 'endedAt', 'endReason', 'answeredBy'])
+          && incoming().state in ['ringing', 'connecting', 'active', 'ended']
+          && (!('endReason' in incoming()) || (incoming().endReason is string && incoming().endReason.size() <= 120))
+          && (!('endedAt' in incoming()) || incoming().endedAt is timestamp)
+          && (resource.data.state == incoming().state
+              || (resource.data.state == 'ringing' && incoming().state in ['connecting', 'active', 'ended'])
+              || (resource.data.state == 'connecting' && incoming().state in ['active', 'ended'])
+              || (resource.data.state == 'active' && incoming().state == 'ended'))
+          && (!incoming().diff(resource.data).affectedKeys().hasAny(['answeredBy'])
+              || (incoming().answeredBy == uid() && resource.data.callerId != uid()
+                  && !('answeredBy' in resource.data)));
 
         // 通話が終わったら SDP と ICE は消す。残す理由が無い。
         allow delete: if callMember();
@@ -317,7 +493,27 @@ service cloud.firestore {
         // **通話を横取りできる**。リアクションで「自分のキーだけ」としたのと同じ規則。
         match /signals/{who} {
           allow read: if callMember();
-          allow write: if callMember() && who == uid();
+          allow delete: if callMember() && who == uid();
+          function validCandidate(candidate) {
+            return candidate is map && candidate.keys().hasOnly(['candidate', 'sdpMid', 'sdpMLineIndex'])
+              && candidate.candidate is string && candidate.candidate.size() > 0 && candidate.candidate.size() <= 32768
+              && candidate.sdpMid is string && candidate.sdpMid.size() <= 256
+              && candidate.sdpMLineIndex is int && candidate.sdpMLineIndex >= 0 && candidate.sdpMLineIndex <= 256;
+          }
+          function validCandidates() {
+            let before = resource == null ? [] : resource.data.get('candidates', []);
+            let after = incoming().get('candidates', []);
+            // SDKはarrayUnionで1候補ずつ追加する。過去の候補の差し替えを認めない。
+            return after is list && after.size() <= 256 && (after == before
+              || (after.size() == before.size() + 1 && validCandidate(after[after.size() - 1])
+                && after.removeAll([after[after.size() - 1]]) == before));
+          }
+          allow create, update: if callMember() && who == uid()
+            && incoming().keys().hasOnly(['sdpType', 'sdp', 'candidates', 'cameraOn', 'screenSharing'])
+            && (!('sdpType' in incoming()) || incoming().sdpType in ['offer', 'answer'])
+            && optionalString(incoming(), 'sdp', 262144)
+            && optionalBoolean(incoming(), 'cameraOn') && optionalBoolean(incoming(), 'screenSharing')
+            && validCandidates();
         }
       }
       match /messages/{messageId} {
@@ -334,6 +530,35 @@ service cloud.firestore {
 
         allow create: if memberOfParent()
           && incoming().senderId == uid()
+          && incoming().sentAt == request.time
+          && incoming().keys().hasOnly([
+               'senderId', 'kind', 'sentAt', 'reactions', 'replyToId', 'replyToName', 'replyToExcerpt',
+               'text', 'stickerId', 'mediaId', 'mediaW', 'mediaH', 'mediaBytes', 'mediaThumb',
+               'callKind', 'callOutcome', 'callSeconds', 'ciphertext'
+             ])
+          // 暗号化したメッセージは、封（ciphertext）と返信の目印しか持てない。
+          // 以前は text や media* も書けて、暗号化したと言いながら平文を最大1MB 置けた。
+          && (incoming().kind != 'enc'
+              || incoming().keys().hasOnly([
+                   'senderId', 'kind', 'sentAt', 'reactions', 'ciphertext',
+                   'replyToId', 'replyToName', 'replyToExcerpt'
+                 ]))
+          // 逆に、暗号化以外の種類へ ciphertext 等を混ぜて上限検査をすり抜ける手口も塞ぐ。
+          && (incoming().kind == 'enc' || !('ciphertext' in incoming()))
+          && (incoming().kind == 'text' || !('text' in incoming()))
+          && (incoming().kind == 'sticker' || !('stickerId' in incoming()))
+          && (incoming().kind == 'image'
+              || !incoming().keys().hasAny(['mediaId', 'mediaW', 'mediaH', 'mediaBytes', 'mediaThumb']))
+          && (incoming().kind == 'call'
+              || !incoming().keys().hasAny(['callKind', 'callOutcome', 'callSeconds']))
+          // どの種類でも、文字列の項目には上限を置く（種類で検査していない項目は、無制限だった）。
+          && optionalString(incoming(), 'text', 4000)
+          && optionalString(incoming(), 'stickerId', 128)
+          && optionalString(incoming(), 'mediaId', 64)
+          && (!('mediaThumb' in incoming()) || (incoming().mediaThumb is bytes && incoming().mediaThumb.size() <= 8192))
+          && (!('replyToId' in incoming()) || (incoming().replyToId is string && incoming().replyToId.size() <= 128))
+          && (!('replyToName' in incoming()) || (incoming().replyToName is string && incoming().replyToName.size() <= 80))
+          && (!('replyToExcerpt' in incoming()) || (incoming().replyToExcerpt is string && incoming().replyToExcerpt.size() <= 200))
           && incoming().kind in ['text', 'sticker', 'image', 'call', 'enc']
           // 本文は 4000 字まで。上限が無いとストレージ濫用の入口になる。
           && (incoming().kind != 'text'
@@ -375,7 +600,7 @@ service cloud.firestore {
                   && incoming().callSeconds is int
                   && incoming().callSeconds >= 0
                   && incoming().callSeconds <= 86400))
-          && incoming().reactions.size() == 0;
+          && incoming().reactions is map && incoming().reactions.size() == 0;
 
         // 送信済みメッセージの本文は書き換えられない。変えられるのは
         // reactions だけで、しかも自分の1件だけ。
@@ -384,6 +609,9 @@ service cloud.firestore {
           && (
             // リアクション: 自分の1件だけ
             (incoming().diff(resource.data).affectedKeys().hasOnly(['reactions'])
+             && incoming().reactions is map
+             && (! (uid() in incoming().reactions)
+                 || (incoming().reactions[uid()] is int && incoming().reactions[uid()] >= 0 && incoming().reactions[uid()] < 6))
              && incoming().reactions.diff(resource.data.reactions)
                   .affectedKeys().hasOnly([uid()]))
             ||
@@ -394,11 +622,33 @@ service cloud.firestore {
             // 「取り消した」と表示しながら中身が見えていることになる。
             (resource.data.senderId == uid()
              && incoming().diff(resource.data).affectedKeys()
-                  .hasOnly(['retractedAt', 'text', 'stickerId', 'mediaThumb'])
+                  .hasOnly(['retractedAt', 'retractedSeenBy', 'text', 'stickerId', 'mediaThumb', 'ciphertext'])
              && incoming().retractedAt is timestamp
+             // 旧版の据え置きは許すが、暗号文の差し替え・復活は許さない。
+             && (!('ciphertext' in incoming())
+                 || ('ciphertext' in resource.data && incoming().ciphertext == resource.data.ciphertext))
+             && (!('retractedSeenBy' in resource.data)
+                 || ('retractedSeenBy' in incoming()
+                     && incoming().retractedSeenBy.toSet().hasAll(resource.data.retractedSeenBy)))
+             && (!('retractedSeenBy' in incoming())
+                 || (incoming().retractedSeenBy is list
+                     && incoming().retractedSeenBy.size() <= 500
+                     && incoming().retractedSeenBy.toSet().hasOnly(
+                         get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberIds)
+                     && !(uid() in incoming().retractedSeenBy)))
              && !('text' in incoming())
              && !('stickerId' in incoming())
              && !('mediaThumb' in incoming()))
+            ||
+            // A recipient may acknowledge only their own viewing after a delayed receipt.
+            (resource.data.retractedAt is timestamp
+             && resource.data.senderId != uid()
+             && resource.data.retractedSeenBy is list
+             && incoming().diff(resource.data).affectedKeys().hasOnly(['retractedSeenBy'])
+             && incoming().retractedSeenBy is list
+             && incoming().retractedSeenBy.size() <= 500
+             && incoming().retractedSeenBy.size() == incoming().retractedSeenBy.toSet().size()
+             && incoming().retractedSeenBy.toSet() == resource.data.retractedSeenBy.toSet().union([uid()].toSet()))
           );
 
         allow delete: if memberOfParent() && resource.data.senderId == uid();
@@ -413,7 +663,16 @@ service cloud.firestore {
               .data.memberIds;
         }
         allow read: if memberOfParent();
-        allow write: if signedIn() && userId == uid() && memberOfParent();
+        function ownReceipt() { return signedIn() && userId == uid() && memberOfParent(); }
+        function validReceipt() {
+          return request.resource.data.keys().hasOnly(['lastReadAt']) &&
+            request.resource.data.lastReadAt is timestamp;
+        }
+        allow create: if ownReceipt() && validReceipt();
+        // A stale write from another device must never undo a newer read position.
+        allow update: if ownReceipt() && validReceipt() &&
+          (!('lastReadAt' in resource.data) || request.resource.data.lastReadAt >= resource.data.lastReadAt);
+        allow delete: if ownReceipt();
       }
     }
 
@@ -451,12 +710,14 @@ service cloud.firestore {
 
       allow create: if signedIn()
         && incoming().ownerId == uid()
+        && incoming().keys().hasOnly(['ownerId', 'bytes', 'contentHash', 'widthPx', 'heightPx', 'format', 'createdAt'])
         && incoming().bytes is bytes
         // StickerLimits.MAX_BYTES と同じ 200KB。Firestore の 1MB 制限にも収まる。
         && incoming().bytes.size() <= 204800
-        && incoming().contentHash is string
-        && incoming().widthPx is int && incoming().widthPx <= 512
-        && incoming().heightPx is int && incoming().heightPx <= 512;
+        && incoming().contentHash is string && incoming().contentHash.matches('^[0-9a-f]{64}$')
+        && incoming().widthPx is int && incoming().widthPx > 0 && incoming().widthPx <= 512
+        && incoming().heightPx is int && incoming().heightPx > 0 && incoming().heightPx <= 512
+        && incoming().format in ['Png', 'Webp'] && incoming().createdAt == request.time;
 
       // 差し替え禁止。同じ id の中身が後から変わると、端末に持っている
       // コピーとずれる。作り直すなら新しい id になる。
@@ -474,6 +735,8 @@ service cloud.firestore {
       allow read: if signedIn();
 
       allow create: if signedIn()
+        && incoming().keys().hasOnly(['authorId', 'title', 'body', 'category', 'createdAt'])
+        && incoming().createdAt == request.time
         && incoming().authorId == uid()
         && incoming().title is string && incoming().title.size() <= 120
         && incoming().body is string && incoming().body.size() <= 4000
@@ -488,7 +751,11 @@ service cloud.firestore {
       // カウンタを置くと、それが誰でも書き換えられる穴になる。
       match /votes/{userId} {
         allow read: if signedIn();
-        allow create, delete: if signedIn() && userId == uid();
+        allow create: if signedIn() && userId == uid()
+          && exists(/databases/$(database)/documents/feedback/$(feedbackId))
+          && incoming().keys().hasOnly(['createdAt'])
+          && incoming().createdAt == request.time;
+        allow delete: if signedIn() && userId == uid();
         allow update: if false;
       }
     }

@@ -20,6 +20,8 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   Bytes,
+  Timestamp,
+  serverTimestamp,
   deleteField,
   doc,
   getDoc,
@@ -76,25 +78,25 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
     displayName: 'Alice',
     photoUrl: null,
     inviteCode: 'AAAA1111',
-    createdAt: new Date(),
-    updatedAt: new Date(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
   });
   await setDoc(doc(db, 'users', BOB), {
     displayName: 'Bob',
     photoUrl: null,
     inviteCode: 'BBBB2222',
-    createdAt: new Date(),
-    updatedAt: new Date(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
   });
-  await setDoc(doc(db, 'inviteCodes', 'BBBB2222'), { uid: BOB, createdAt: new Date() });
+  await setDoc(doc(db, 'inviteCodes', 'BBBB2222'), { uid: BOB, createdAt: serverTimestamp() });
   await setDoc(doc(db, 'conversations', CONVERSATION), {
     type: 'direct',
     title: null,
     memberIds: [ALICE, BOB],
     acceptedBy: [ALICE],
-    createdAt: new Date(),
-    updatedAt: new Date(),
-    lastMessageAt: new Date(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    lastMessageAt: serverTimestamp(),
     lastMessage: null,
   });
   for (const id of [LEAVING, LEAVING2]) {
@@ -103,9 +105,9 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
       title: null,
       memberIds: [ALICE, BOB],
       acceptedBy: [ALICE, BOB],
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      lastMessageAt: new Date(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      lastMessageAt: serverTimestamp(),
       lastMessage: null,
     });
   }
@@ -113,17 +115,52 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
     senderId: ALICE,
     kind: 'text',
     text: 'これは本文です',
-    sentAt: new Date(),
+    sentAt: serverTimestamp(),
     reactions: {},
   });
+  await setDoc(doc(db, 'appReleases', 'web'), { version: '3.0.7', revision: 'a'.repeat(20) });
 });
 
-const alice = testEnv.authenticatedContext(ALICE).firestore();
-const bob = testEnv.authenticatedContext(BOB).firestore();
-const mallory = testEnv.authenticatedContext(MALLORY).firestore();
+const claims = {email_verified: true, firebase: {sign_in_provider: 'google.com'}};
+const alice = testEnv.authenticatedContext(ALICE, claims).firestore();
+const bob = testEnv.authenticatedContext(BOB, claims).firestore();
+const mallory = testEnv.authenticatedContext(MALLORY, claims).firestore();
 const anonymous = testEnv.unauthenticatedContext().firestore();
+const unverified = testEnv.authenticatedContext(ALICE, { email_verified: false, firebase: { sign_in_provider: 'password' } }).firestore();
+const verified = testEnv.authenticatedContext(ALICE, { email_verified: true, firebase: { sign_in_provider: 'password' } }).firestore();
+await check('signed-out can read the public Web release metadata', () => assertSucceeds(getDoc(doc(anonymous, 'appReleases', 'web'))));
+await check('unverified can read the public Web release metadata', () => assertSucceeds(getDoc(doc(unverified, 'appReleases', 'web'))));
+await check('client cannot publish a Web release', () => assertFails(setDoc(doc(alice, 'appReleases', 'web'), { version: '99.0.0', revision: 'b'.repeat(20) })));
+await check('signed-out cannot overwrite or delete a Web release', async () => { await assertFails(setDoc(doc(anonymous, 'appReleases', 'web'), { version: '99.0.0' })); await assertFails(deleteDoc(doc(anonymous, 'appReleases', 'web'))); });
+await check('release collection cannot be listed or other release documents read', async () => { await assertFails(getDocs(collection(anonymous, 'appReleases'))); await assertFails(getDoc(doc(alice, 'appReleases', 'other'))); });
+await check('unverified password account cannot read its own conversation', () => assertFails(getDoc(doc(unverified, 'conversations', CONVERSATION, 'messages', 'msg1'))));
+await check('unverified password account cannot write its profile', () => assertFails(updateDoc(doc(unverified, 'users', ALICE), { displayName: 'not verified' })));
+await check('unverified password account cannot write backup settings', () => assertFails(setDoc(doc(unverified, 'users', ALICE, 'settings', 'backup'), { provider: 'google-drive', email: 'test@example.test', accountId: 'synthetic' })));
+await check('verified password account can read its own conversation', () => assertSucceeds(getDoc(doc(verified, 'conversations', CONVERSATION, 'messages', 'msg1'))));
 
 console.log('\nMESSAGE BODIES');
+
+console.log('\nMONOTONIC READ RECEIPTS');
+const aliceReceipt = doc(alice, 'conversations', CONVERSATION, 'reads', ALICE);
+await check('own receipt can be created with a timestamp', () => assertSucceeds(setDoc(aliceReceipt, { lastReadAt: Timestamp.fromMillis(1000) })));
+await check('receipt can advance without a transaction', () => assertSucceeds(setDoc(aliceReceipt, { lastReadAt: Timestamp.fromMillis(2000) })));
+await check('equal receipts are idempotent', () => assertSucceeds(setDoc(aliceReceipt, { lastReadAt: Timestamp.fromMillis(2000) })));
+await check('stale concurrent device cannot regress receipt', () => assertFails(setDoc(aliceReceipt, { lastReadAt: Timestamp.fromMillis(1000) })));
+await check('participant can read but cannot forge another user receipt', async () => {
+  await assertSucceeds(getDoc(doc(bob, 'conversations', CONVERSATION, 'reads', ALICE)));
+  await assertFails(setDoc(doc(bob, 'conversations', CONVERSATION, 'reads', ALICE), { lastReadAt: Timestamp.fromMillis(3000) }));
+});
+await check('outsider cannot read or write a receipt', async () => {
+  await assertFails(getDoc(doc(mallory, 'conversations', CONVERSATION, 'reads', ALICE)));
+  await assertFails(setDoc(doc(mallory, 'conversations', CONVERSATION, 'reads', MALLORY), { lastReadAt: Timestamp.fromMillis(3000) }));
+});
+await check('receipt rejects missing timestamp, wrong type, and arbitrary fields', async () => {
+  await assertFails(setDoc(aliceReceipt, {}));
+  await assertFails(setDoc(aliceReceipt, { lastReadAt: 3000 }));
+  await assertFails(setDoc(aliceReceipt, { lastReadAt: Timestamp.fromMillis(3000), extra: true }));
+});
+await check('legacy server timestamp receipt remains compatible', () => assertSucceeds(setDoc(aliceReceipt, { lastReadAt: serverTimestamp() })));
+await check('own receipt can be erased during account deletion', () => assertSucceeds(deleteDoc(aliceReceipt)));
 
 await check('participant can read a message', () =>
   assertSucceeds(getDoc(doc(bob, 'conversations', CONVERSATION, 'messages', 'msg1'))));
@@ -145,7 +182,7 @@ await check('NON-participant cannot write into the conversation', () =>
     senderId: MALLORY,
     kind: 'text',
     text: 'intrusion',
-    sentAt: new Date(),
+    sentAt: serverTimestamp(),
     reactions: {},
   })));
 
@@ -154,7 +191,7 @@ console.log('\nNO ADMIN BACK DOOR');
 // staff のクレームも、admin の uid も、それを認める規則も無い。管理者を名乗る
 // トークンも、結局はサインインした他人でしかない。
 const fakeAdmin = testEnv
-  .authenticatedContext('uid_fake_admin', { admin: true, staff: true, role: 'support' })
+  .authenticatedContext('uid_fake_admin', { ...claims, admin: true, staff: true, role: 'support' })
   .firestore();
 
 await check('a token claiming admin cannot read a message', () =>
@@ -185,7 +222,7 @@ await check('cannot send a message as somebody else', () =>
     senderId: BOB,
     kind: 'text',
     text: 'forged',
-    sentAt: new Date(),
+    sentAt: serverTimestamp(),
     reactions: {},
   })));
 
@@ -194,7 +231,7 @@ await check('cannot send a body over the length limit', () =>
     senderId: ALICE,
     kind: 'text',
     text: 'x'.repeat(4001),
-    sentAt: new Date(),
+    sentAt: serverTimestamp(),
     reactions: {},
   })));
 
@@ -214,7 +251,7 @@ const photo = (overrides = {}) => ({
   mediaH: 1536,
   mediaBytes: 412000,
   mediaThumb: Bytes.fromUint8Array(new Uint8Array(4096)),
-  sentAt: new Date(),
+  sentAt: serverTimestamp(),
   reactions: {},
   ...overrides,
 });
@@ -255,7 +292,7 @@ const call = (overrides = {}) => ({
   callKind: 'audio',
   callOutcome: 'completed',
   callSeconds: 192,
-  sentAt: new Date(),
+  sentAt: serverTimestamp(),
   reactions: {},
   ...overrides,
 });
@@ -302,7 +339,7 @@ const enc = (overrides = {}) => ({
   senderId: ALICE,
   kind: 'enc',
   ciphertext: '{"algorithm":"m.megolm.v1.aes-sha2","ciphertext":"AwgAEn..."}',
-  sentAt: new Date(),
+  sentAt: serverTimestamp(),
   reactions: {},
   ...overrides,
 });
@@ -354,14 +391,66 @@ await check('cannot publish a device identity key as somebody else', () =>
   assertFails(setDoc(doc(bob, 'users', ALICE, 'cryptoDevices', 'DEV1'), {
     deviceId: 'DEV1',
     json: '{"user_id":"@a:lowan.local"}',
-    updatedAt: new Date(),
+    updatedAt: serverTimestamp(),
   })));
 
-await check('can publish your own device identity key', () =>
+// 鍵を公開できるのは、メールのコードで確認済みの端末だけ。確認済みの記録はサーバーだけが書く。
+// SDK が出す形（項目の順序もそのまま）。署名の値や ed25519 の鍵は、検査に関係しないので適当な base64。
+const deviceJson = (curve, { device = 'DEV1', ed = 'zzz', sig = 'sig+/AA', escapeSlash = false } = {}) => {
+  const text = `{"algorithms":["m.olm.v1.curve25519-aes-sha2","m.megolm.v1.aes-sha2"],"device_id":"${device}",` +
+    `"keys":{"curve25519:${device}":"${curve}","ed25519:${device}":"${ed}"},` +
+    `"signatures":{"@a:lowan.local":{"ed25519:${device}":"${sig}"}},"user_id":"@a:lowan.local"}`;
+  // Android の JSONObject は「/」を「\/」と書く。
+  return escapeSlash ? text.replaceAll('/', '\\/') : text;
+};
+const DEV1_JSON = deviceJson('abc+def/ghi');
+await check('an unverified device cannot publish its identity key', () =>
+  assertFails(setDoc(doc(alice, 'users', ALICE, 'cryptoDevices', 'DEV1'), {
+    deviceId: 'DEV1', json: DEV1_JSON, updatedAt: serverTimestamp(),
+  })));
+
+await check('a device cannot mark itself verified', () =>
+  assertFails(setDoc(doc(alice, 'users', ALICE, 'trustedDevices', 'DEV1'), {
+    curve25519: 'abc+def/ghi', curvePattern: '.*', verifiedAt: serverTimestamp(),
+  })));
+
+await testEnv.withSecurityRulesDisabled(async (ctx) => {
+  await setDoc(doc(ctx.firestore(), 'users', ALICE, 'trustedDevices', 'DEV1'), {
+    curve25519: 'abc+def/ghi', curvePattern: 'abc\\+def\\\\?/ghi', verifiedAt: Timestamp.fromMillis(5),
+  });
+});
+
+await check('a verified device can publish its own identity key', () =>
   assertSucceeds(setDoc(doc(alice, 'users', ALICE, 'cryptoDevices', 'DEV1'), {
-    deviceId: 'DEV1',
-    json: '{"user_id":"@a:lowan.local"}',
-    updatedAt: new Date(),
+    deviceId: 'DEV1', json: DEV1_JSON, updatedAt: serverTimestamp(),
+  })));
+
+await check("a verified device id cannot carry somebody else's key", () =>
+  assertFails(setDoc(doc(alice, 'users', ALICE, 'cryptoDevices', 'DEV1'), {
+    deviceId: 'DEV1', json: deviceJson('attacker'), updatedAt: serverTimestamp(),
+  })));
+
+// 同じ名前の項目を2つ書くと、Rules は先頭を、JSON.parse と暗号の部品は末尾を読む。
+// 確認済みの鍵を先頭に置いた「おとり」を付けて、後ろに自分の鍵を置く手口を通さない。
+await check('a decoy keys object before the real one is rejected', () =>
+  assertFails(setDoc(doc(alice, 'users', ALICE, 'cryptoDevices', 'DEV1'), {
+    deviceId: 'DEV1', json: '{"keys":{"curve25519:DEV1":"abc+def/ghi"},' + deviceJson('attacker').slice(1), updatedAt: serverTimestamp(),
+  })));
+await check('a decoy keys object after the real one is rejected', () =>
+  assertFails(setDoc(doc(alice, 'users', ALICE, 'cryptoDevices', 'DEV1'), {
+    deviceId: 'DEV1', json: DEV1_JSON.slice(0, -1) + ',"keys":{"curve25519:DEV1":"attacker"}}', updatedAt: serverTimestamp(),
+  })));
+await check('the pinned key text hidden inside another field is rejected', () =>
+  assertFails(setDoc(doc(alice, 'users', ALICE, 'cryptoDevices', 'DEV1'), {
+    deviceId: 'DEV1', json: deviceJson('attacker', { sig: 'abc+def/ghi' }).replace('"user_id"', '"note":"curve25519:DEV1:abc+def/ghi","user_id"'), updatedAt: serverTimestamp(),
+  })));
+await check('a key bundle written the way Android writes it (escaped slash) is accepted', () =>
+  assertSucceeds(setDoc(doc(alice, 'users', ALICE, 'cryptoDevices', 'DEV1'), {
+    deviceId: 'DEV1', json: deviceJson('abc+def/ghi', { escapeSlash: true }), updatedAt: serverTimestamp(),
+  })));
+await check('a key bundle for a different device id is rejected', () =>
+  assertFails(setDoc(doc(alice, 'users', ALICE, 'cryptoDevices', 'DEV1'), {
+    deviceId: 'DEV1', json: deviceJson('abc+def/ghi', { device: 'DEV2' }), updatedAt: serverTimestamp(),
   })));
 
 // FCM トークンの devices/ と混ぜていないことの確認。あちらは他人から読めてはいけない。
@@ -392,13 +481,26 @@ await check("cannot plant a one-time key in somebody else's account", () =>
 await check('can post an encrypted to-device message to somebody', () =>
   assertSucceeds(setDoc(doc(bob, 'users', ALICE, 'toDevice', 'EV1'), {
     senderId: BOB,
-    body: 'ciphertext',
+    body: '{"algorithm":"m.olm.v1.curve25519-aes-sha2","ciphertext":{}}', eventType: 'm.room.encrypted', createdAt: serverTimestamp(),
+  })));
+
+// 受け取った側が読めない本文を、他人が好きなだけ置けてはいけない（消されずに溜まる）。
+await check('a to-device body that is not a JSON object is rejected', async () => {
+  for (const body of ['{', 'ciphertext', '[]', '']) {
+    await assertFails(setDoc(doc(bob, 'users', ALICE, 'toDevice', 'EV_BAD'), {
+      senderId: BOB, body, eventType: 'm.room.encrypted', createdAt: serverTimestamp(),
+    }));
+  }
+});
+await check('a to-device event type must look like a Matrix event type', () =>
+  assertFails(setDoc(doc(bob, 'users', ALICE, 'toDevice', 'EV_TYPE'), {
+    senderId: BOB, body: '{}', eventType: 'x'.repeat(100), createdAt: serverTimestamp(),
   })));
 
 await check('cannot post as somebody else', () =>
   assertFails(setDoc(doc(bob, 'users', ALICE, 'toDevice', 'EV2'), {
     senderId: ALICE,
-    body: 'ciphertext',
+    body: '{}', eventType: 'm.room.encrypted', createdAt: serverTimestamp(),
   })));
 
 // 送った本人は、自分が投函したものを読み返せる。端末が自分の配達を確認する方法で、
@@ -422,14 +524,14 @@ await check('can read your own to-device mailbox', () =>
 await check('a posted to-device message cannot be rewritten afterwards', () =>
   assertFails(setDoc(doc(bob, 'users', ALICE, 'toDevice', 'EV1'), {
     senderId: BOB,
-    body: 'swapped',
+    body: '{"swapped":true}',
   })));
 
 // 鍵配布の本文に本文を積めないこと。上限が無ければここが抜け道になる。
 await check('a to-device body has a ceiling', () =>
   assertFails(setDoc(doc(bob, 'users', ALICE, 'toDevice', 'EV3'), {
     senderId: BOB,
-    body: 'x'.repeat(65537),
+    body: '{' + 'x'.repeat(65537) + '}',
   })));
 
 
@@ -460,6 +562,33 @@ await check('somebody else cannot withdraw your photo', () =>
 
 console.log('\nCONVERSATIONS');
 
+console.log('\nRETRACTION READ RACE');
+const cancelled = doc(alice, 'conversations', CONVERSATION, 'messages', 'cancelled-race');
+await assertSucceeds(setDoc(cancelled, enc()));
+await check('sender can retain a hidden cancellation without a read receipt', () =>
+  assertSucceeds(updateDoc(cancelled, { retractedAt: new Date(), retractedSeenBy: [], text: deleteField(), stickerId: deleteField(), mediaThumb: deleteField() })));
+await check('an unread cancellation remains stored without the original plaintext', async () => {
+  const value = (await assertSucceeds(getDoc(doc(bob, cancelled.path)))).data();
+  if (!value.retractedAt || value.retractedSeenBy.length || 'text' in value || 'mediaThumb' in value) throw Error('Bad cancellation metadata');
+});
+await check('a delayed reader can acknowledge only their own viewing', () =>
+  assertSucceeds(updateDoc(doc(bob, cancelled.path), { retractedSeenBy: [BOB] })));
+await check('reader cannot erase a viewing acknowledgement', () =>
+  assertFails(updateDoc(doc(bob, cancelled.path), { retractedSeenBy: [] })));
+await check('sender cannot erase a delayed viewing acknowledgement', () =>
+  assertFails(updateDoc(cancelled, { retractedAt: new Date(), retractedSeenBy: [] })));
+await check('reader cannot claim a different participant saw the original', () =>
+  assertFails(updateDoc(doc(bob, cancelled.path), { retractedSeenBy: [BOB, ALICE] })));
+await check('reader cannot restore content while acknowledging a cancellation', () =>
+  assertFails(updateDoc(doc(bob, cancelled.path), { text: 'synthetic', retractedSeenBy: [BOB] })));
+await check('an outsider cannot acknowledge viewing', () =>
+  assertFails(updateDoc(doc(mallory, cancelled.path), { retractedSeenBy: [BOB, MALLORY] })));
+await check('viewing acknowledgement cannot be added before cancellation', async () => {
+  const reference = doc(alice, 'conversations', CONVERSATION, 'messages', 'not-cancelled');
+  await assertSucceeds(setDoc(reference, enc()));
+  await assertFails(updateDoc(doc(bob, reference.path), { retractedSeenBy: [BOB] }));
+});
+
 await check('a member can query their own conversations', () =>
   assertSucceeds(getDocs(query(
     collection(alice, 'conversations'),
@@ -477,9 +606,9 @@ await check('cannot create a conversation you are not a member of', () =>
     type: 'direct',
     memberIds: [ALICE, BOB],
     acceptedBy: [MALLORY],
-    createdAt: new Date(),
-    updatedAt: new Date(),
-    lastMessageAt: new Date(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    lastMessageAt: serverTimestamp(),
   })));
 
 await check('cannot start a conversation with the other side pre-accepted', () =>
@@ -487,9 +616,9 @@ await check('cannot start a conversation with the other side pre-accepted', () =
     type: 'direct',
     memberIds: [ALICE, BOB],
     acceptedBy: [ALICE, BOB],
-    createdAt: new Date(),
-    updatedAt: new Date(),
-    lastMessageAt: new Date(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    lastMessageAt: serverTimestamp(),
   })));
 
 await check('the invited side can accept for itself', () =>
@@ -525,7 +654,7 @@ await check('an outsider cannot add themselves', () =>
 await check('a member can leave by removing only themselves', () =>
   assertSucceeds(updateDoc(doc(bob, 'conversations', LEAVING), {
     memberIds: [ALICE],
-    updatedAt: new Date(),
+    updatedAt: serverTimestamp(),
   })));
 
 await check('leaving cannot smuggle in a new member', () =>
@@ -574,31 +703,31 @@ console.log('\nAUDIT — 会話以外の節');
 // --- 会話一覧に出る「最後の1行」。中身の検査が無い。
 await check('can write your own last-message preview', () =>
   assertSucceeds(updateDoc(doc(bob, 'conversations', CONVERSATION), {
-    lastMessage: { preview: '🔒 メッセージ', senderId: BOB, kind: 'enc', sentAt: new Date() },
-    lastMessageAt: new Date(),
-    updatedAt: new Date(),
+    lastMessage: { preview: '🔒 メッセージ', senderId: BOB, kind: 'enc', sentAt: serverTimestamp() },
+    lastMessageAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
   })));
 
 await check('cannot smuggle extra fields into the last-message preview', () =>
   assertFails(updateDoc(doc(bob, 'conversations', CONVERSATION), {
-    lastMessage: { preview: 'x', senderId: BOB, kind: 'enc', sentAt: new Date(), extra: 'y' },
+    lastMessage: { preview: 'x', senderId: BOB, kind: 'enc', sentAt: serverTimestamp(), extra: 'y' },
   })));
 
 await check('a last-message preview has a length ceiling', () =>
   assertFails(updateDoc(doc(bob, 'conversations', CONVERSATION), {
-    lastMessage: { preview: 'x'.repeat(201), senderId: BOB, kind: 'enc', sentAt: new Date() },
+    lastMessage: { preview: 'x'.repeat(201), senderId: BOB, kind: 'enc', sentAt: serverTimestamp() },
   })));
 
 await check('can still write your own profile photo', () =>
   assertSucceeds(setDoc(doc(alice, 'users', ALICE, 'public', 'photo'), {
     bytes: Bytes.fromUint8Array(new Uint8Array(32)),
-    updatedAt: new Date(),
+    updatedAt: serverTimestamp(),
   })));
 
 await check('cannot forge the last-message preview', () =>
   assertFails(updateDoc(doc(bob, 'conversations', CONVERSATION), {
     lastMessage: { preview: '今日は休みます', senderId: ALICE, kind: 'text' },
-    lastMessageAt: new Date(),
+    lastMessageAt: serverTimestamp(),
   })));
 
 // --- 招待コード。プロフィールの欄と、コードの台帳が別々に存在する。
@@ -606,8 +735,8 @@ await check("can put somebody else's invite code in your own profile（既知・
   assertSucceeds(setDoc(doc(mallory, 'users', MALLORY), {
     displayName: 'Mallory',
     inviteCode: 'BBBB2222',
-    createdAt: new Date(),
-    updatedAt: new Date(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
   })));
 
 await check('cannot take over an invite code that is already taken', () =>
@@ -659,7 +788,7 @@ await check("cannot read somebody else's mailbox entry", async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await setDoc(doc(ctx.firestore(), 'users', ALICE, 'toDevice', 'ev9'), {
       senderId: BOB,
-      body: 'ciphertext',
+      body: 'ciphertext', eventType: 'm.room.encrypted', createdAt: serverTimestamp(),
     });
   });
   await assertFails(getDoc(doc(mallory, 'users', ALICE, 'toDevice', 'ev9')));
@@ -702,7 +831,7 @@ await check('can submit feedback as yourself', () =>
     title: 'スワイプが気持ちいい',
     body: '',
     category: 'ui',
-    createdAt: new Date(),
+    createdAt: serverTimestamp(),
   })));
 
 await check('cannot submit feedback as somebody else', () =>
@@ -711,8 +840,170 @@ await check('cannot submit feedback as somebody else', () =>
     title: 'forged',
     body: '',
     category: 'ui',
-    createdAt: new Date(),
+    createdAt: serverTimestamp(),
   })));
+
+console.log('\nCALL LIFECYCLE');
+const callRef = db => doc(db, 'conversations', CONVERSATION, 'calls', 'synthetic_call');
+await check('caller can create a ringing call', () => assertSucceeds(setDoc(callRef(alice), {
+  callerId: ALICE, kind: 'audio', state: 'ringing', startedAt: serverTimestamp(),
+})));
+await check('callee can answer', () => assertSucceeds(updateDoc(callRef(bob), { state: 'connecting', answeredBy: BOB })));
+await check('a peer cannot claim another account answered', () => assertFails(updateDoc(callRef(alice), { answeredBy: MALLORY })));
+await check('call can connect', () => assertSucceeds(updateDoc(callRef(alice), { state: 'active' })));
+await check('late setup cannot regress a connected call', () => assertFails(updateDoc(callRef(bob), { state: 'connecting' })));
+await check('caller can end the call during setup or conversation', () => assertSucceeds(updateDoc(callRef(alice), { state: 'ended', endedAt: new Date(), endReason: 'hangup' })));
+await check('late answer cannot resurrect an ended call', () => assertFails(updateDoc(callRef(bob), { state: 'connecting', answeredBy: BOB })));
+await check('late connection callback cannot resurrect an ended call', () => assertFails(updateDoc(callRef(alice), { state: 'active' })));
+await check('next video call is independent of ended voice call', () => assertSucceeds(setDoc(doc(bob, 'conversations', CONVERSATION, 'calls', 'synthetic_video'), {
+  callerId: BOB, kind: 'video', state: 'ringing', startedAt: serverTimestamp(),
+})));
+
+await check('a member cannot remove another member acceptance', () => assertFails(updateDoc(doc(alice, 'conversations', CONVERSATION), { acceptedBy: [ALICE] })));
+await check('direct conversations cannot have three members', () => assertFails(setDoc(doc(alice, 'conversations', 'synthetic-three'), { type: 'direct', memberIds: [ALICE, BOB, MALLORY], acceptedBy: [ALICE], lastMessage: null })));
+await check('new conversation cannot contain a forged preview', () => assertFails(setDoc(doc(alice, 'conversations', 'synthetic-preview'), { type: 'direct', memberIds: [ALICE, BOB], acceptedBy: [ALICE], lastMessage: { senderId: BOB, preview: 'Synthetic forgery' } })));
+await check('conversation members cannot contain duplicates', () => assertFails(setDoc(doc(alice, 'conversations', 'synthetic-duplicates'), { type: 'group', memberIds: [ALICE, BOB, BOB], acceptedBy: [ALICE] })));
+
+// ---------------------------------------------------------------------------------
+// 監査で見つかった穴の再現。どれも、直す前は通っていた。
+
+console.log('\nAUDIT 2026-10-11');
+
+await check('an unaccepted invitation cannot ring the invited account', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'conversations', 'conv_pending'), {
+      type: 'direct', title: null, memberIds: [MALLORY, BOB], acceptedBy: [MALLORY],
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(), lastMessageAt: serverTimestamp(), lastMessage: null,
+    });
+  });
+  await assertFails(setDoc(doc(mallory, 'conversations', 'conv_pending', 'calls', 'c1'), {
+    callerId: MALLORY, kind: 'audio', state: 'ringing', startedAt: serverTimestamp(),
+  }));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), 'conversations', 'conv_pending'), { acceptedBy: [MALLORY, BOB] });
+  });
+  await assertSucceeds(setDoc(doc(mallory, 'conversations', 'conv_pending', 'calls', 'c1'), {
+    callerId: MALLORY, kind: 'audio', state: 'ringing', startedAt: serverTimestamp(),
+  }));
+});
+
+await check('a conversation from before acceptance existed counts as accepted by everyone', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'conversations', 'conv_old'), {
+      type: 'direct', title: null, memberIds: [ALICE, BOB],
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(), lastMessageAt: serverTimestamp(), lastMessage: null,
+    });
+  });
+  await assertSucceeds(setDoc(doc(alice, 'conversations', 'conv_old', 'calls', 'c1'), {
+    callerId: ALICE, kind: 'audio', state: 'ringing', startedAt: serverTimestamp(),
+  }));
+});
+
+await check('an encrypted message cannot carry plaintext fields', async () => {
+  const messages = collection(alice, 'conversations', CONVERSATION, 'messages');
+  await assertFails(addDoc(messages, enc({ text: 'S'.repeat(500000) })));
+  await assertFails(addDoc(messages, enc({ text: 'plain' })));
+  await assertFails(addDoc(messages, enc({ stickerId: 'abc' })));
+  await assertFails(addDoc(messages, enc({ mediaThumb: Bytes.fromUint8Array(new Uint8Array(10)) })));
+  await assertSucceeds(addDoc(messages, enc({ replyToId: 'm1', replyToName: 'Bob', replyToExcerpt: '🔒 メッセージ' })));
+});
+
+await check('string fields of other message kinds have ceilings too', async () => {
+  const messages = collection(alice, 'conversations', CONVERSATION, 'messages');
+  await assertFails(addDoc(messages, { senderId: ALICE, kind: 'sticker', stickerId: 'a'.repeat(500000), sentAt: serverTimestamp(), reactions: {} }));
+  await assertFails(addDoc(messages, { senderId: ALICE, kind: 'sticker', stickerId: 'ok', text: 'S'.repeat(500000), sentAt: serverTimestamp(), reactions: {} }));
+});
+
+await check('a vote needs an existing post and carries nothing else', async () => {
+  await assertFails(setDoc(doc(bob, 'feedback', 'no-parent', 'votes', BOB), { createdAt: serverTimestamp() }));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'feedback', 'fb2'), { authorId: ALICE, title: 't', body: 'b', category: 'bug' });
+  });
+  await assertFails(setDoc(doc(bob, 'feedback', 'fb2', 'votes', BOB), { createdAt: serverTimestamp(), unvalidated: Bytes.fromUint8Array(new Uint8Array(500000)) }));
+  await assertSucceeds(setDoc(doc(bob, 'feedback', 'fb2', 'votes', BOB), { createdAt: serverTimestamp() }));
+});
+
+console.log('\nAUDIT 2026-12-13');
+
+await check('pinned ed25519 in trustedDevices rejects substituted signing key', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'users', ALICE, 'trustedDevices', 'DEV_PIN'), {
+      curve25519: 'abc+def/ghi',
+      curvePattern: 'abc\\+def\\\\?/ghi',
+      ed25519: 'ed+key/123',
+      ed25519Pattern: 'ed\\+key\\\\?/123',
+      verifiedAt: Timestamp.fromMillis(5),
+      revoked: false,
+    });
+  });
+  await assertSucceeds(setDoc(doc(alice, 'users', ALICE, 'cryptoDevices', 'DEV_PIN'), {
+    deviceId: 'DEV_PIN',
+    json: deviceJson('abc+def/ghi', { device: 'DEV_PIN', ed: 'ed+key/123' }),
+    updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(setDoc(doc(alice, 'users', ALICE, 'cryptoDevices', 'DEV_PIN'), {
+    deviceId: 'DEV_PIN',
+    json: deviceJson('abc+def/ghi', { device: 'DEV_PIN', ed: 'ed+key/123', escapeSlash: true }),
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(doc(alice, 'users', ALICE, 'cryptoDevices', 'DEV_PIN'), {
+    deviceId: 'DEV_PIN',
+    json: deviceJson('abc+def/ghi', { device: 'DEV_PIN', ed: 'attackerEdKey' }),
+    updatedAt: serverTimestamp(),
+  }));
+});
+
+await check('public profile rejects non-photo docId, list, and non-timestamp updatedAt', async () => {
+  await assertFails(setDoc(doc(alice, 'users', ALICE, 'public', 'other'), {
+    bytes: Bytes.fromUint8Array(new Uint8Array(16)),
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(doc(alice, 'users', ALICE, 'public', 'photo'), {
+    bytes: Bytes.fromUint8Array(new Uint8Array(16)),
+    updatedAt: 'X'.repeat(500000),
+  }));
+  await assertFails(getDocs(collection(bob, 'users', ALICE, 'public')));
+});
+
+await check('cryptoDevices rejects non-timestamp updatedAt', () =>
+  assertFails(setDoc(doc(alice, 'users', ALICE, 'cryptoDevices', 'DEV1'), {
+    deviceId: 'DEV1',
+    json: DEV1_JSON,
+    updatedAt: 'X'.repeat(500000),
+  })));
+
+await check('conversations update rejects forged timestamps or smuggled values', async () => {
+  await assertFails(updateDoc(doc(bob, 'conversations', CONVERSATION), {
+    lastMessageAt: Timestamp.fromMillis(Date.UTC(9999, 0, 1)),
+  }));
+  await assertFails(updateDoc(doc(bob, 'conversations', CONVERSATION), {
+    updatedAt: 'X'.repeat(500000),
+  }));
+  await assertFails(updateDoc(doc(bob, 'conversations', CONVERSATION), {
+    lastMessage: {
+      preview: '🔒 メッセージ',
+      senderId: BOB,
+      kind: 'enc',
+      sentAt: Timestamp.fromMillis(Date.UTC(9999, 0, 1)),
+    },
+  }));
+});
+
+await check('non-enc messages cannot smuggle ciphertext or cross-kind fields', async () => {
+  const messages = collection(alice, 'conversations', CONVERSATION, 'messages');
+  await assertFails(addDoc(messages, {
+    senderId: ALICE, kind: 'text', text: 'hi', ciphertext: 'S'.repeat(500000),
+    sentAt: serverTimestamp(), reactions: {},
+  }));
+  await assertFails(addDoc(messages, {
+    senderId: ALICE, kind: 'text', text: 'hi', callKind: 'S'.repeat(500000),
+    sentAt: serverTimestamp(), reactions: {},
+  }));
+  await assertFails(addDoc(messages, {
+    senderId: ALICE, kind: 'sticker', stickerId: 'st_ok', mediaW: 'S'.repeat(500000),
+    sentAt: serverTimestamp(), reactions: {},
+  }));
+});
 
 await testEnv.cleanup();
 

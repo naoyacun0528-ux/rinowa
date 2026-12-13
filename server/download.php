@@ -22,15 +22,12 @@ declare(strict_types=1);
 $requested = basename((string) ($_GET['f'] ?? ''));
 $directory = __DIR__;
 
-$allowed = array_values(array_filter(
-    scandir($directory) ?: [],
-    static fn ($name) => preg_match('/\.(apk|zip|md)$/i', $name) === 1
-));
-
-if ($requested === '' || !in_array($requested, $allowed, true)) {
+$releaseName = preg_match('/^(?:rinowa-(?:latest|[0-9]+\.[0-9]+\.[0-9]+)-release\.apk|RELEASE-(?:latest|[0-9]+\.[0-9]+\.[0-9]+)\.md)$/D', $requested) === 1;
+// 公開用成果物だけを返す。失敗応答からディレクトリ内の書庫や資料を列挙しない。
+if (!$releaseName || !is_file($directory . DIRECTORY_SEPARATOR . $requested)) {
     http_response_code(404);
     header('Content-Type: text/plain; charset=utf-8');
-    echo "not found\n\n利用できるファイル:\n" . implode("\n", $allowed) . "\n";
+    echo "not found\n";
     exit;
 }
 

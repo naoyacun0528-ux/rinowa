@@ -1,5 +1,17 @@
 # Rinowa の push 窓口。ここは一覧も閲覧もできない。
 Options -Indexes
+# 親サイトのWordPressルーティングとエラーページを引き継がない。
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteOptions IgnoreInherit
+    RewriteCond %{HTTPS} !on
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,END]
+    # 親の設定を引き継がないので、ログインの証明（Authorization）をPHPへ渡す設定もここに置く。
+    # これが無いと、CGIで動くPHPにはヘッダーが届かず、すべての窓口が「トークンなし」で断る。
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+</IfModule>
+ErrorDocument 403 default
+ErrorDocument 404 default
 <FilesMatch "\.(json|txt|log)$">
     Require all denied
 </FilesMatch>

@@ -29,7 +29,7 @@ require_once __DIR__ . '/media_common.php';
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 
-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') fail(405, 'method_not_allowed');
+requirePost('method_not_allowed');
 
 $uid = mediaRequireUid();
 
@@ -42,20 +42,16 @@ $classes = $class === 'both' ? ['perm', 'orig'] : [$class];
 $removed = [];
 
 foreach ($classes as $one) {
-    $path = mediaPath($id, $one);
-    if (!is_file($path)) continue;
-
-    $metaPath = mediaMetaPath($id, $one);
-    $meta = is_file($metaPath) ? json_decode((string) file_get_contents($metaPath), true) : null;
-    $owner = is_array($meta) ? (string) ($meta['uid'] ?? '') : '';
-
-    // 所有者の記録が無いのは、メタデータより前のオブジェクトか、書き込みが失敗したもの。
-    // 許さずに断る。証明できない主張は主張ではない。
-    if ($owner === '' || !hash_equals($owner, $uid)) continue;
-
-    @unlink($path);
-    @unlink($metaPath);
-    $removed[] = $one;
+    $lock = mediaObjectLock($id, $one);
+    try {
+        $path = mediaPath($id, $one);
+        if (!is_file($path)) continue;
+        $metaPath = mediaMetaPath($id, $one);
+        $meta = is_file($metaPath) ? json_decode((string)file_get_contents($metaPath), true) : null;
+        $owner = is_array($meta) ? (string)($meta['uid'] ?? '') : '';
+        if ($owner === '' || !hash_equals($owner, $uid)) continue;
+        if (unlink($path)) { @unlink($metaPath); mediaGuard()->release($id . '.' . $one); $removed[] = $one; }
+    } finally { flock($lock, LOCK_UN); fclose($lock); }
 }
 
 mediaMaybeSweep();

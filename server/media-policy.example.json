@@ -1,0 +1,21 @@
+{
+  "app_check": "monitor",
+  "allowed_apps": [],
+  "trusted_proxy_cidrs": [],
+  "limits": {
+    "requests_per_minute": 240,
+    "requests_per_day": 20000,
+    "ip_requests_per_minute": 1200,
+    "ip_requests_per_day": 200000,
+    "account_bytes": 5368709120,
+    "total_bytes": 21474836480,
+    "upload_bytes_per_day": 2147483648,
+    "download_bytes_per_day": 8589934592,
+    "account_objects": 5000,
+    "total_objects": 50000,
+    "new_owner_seconds": 604800,
+    "new_owner_total_bytes": 5368709120,
+    "total_upload_bytes_per_day": 8589934592,
+    "new_owners_per_day": 1000
+  }
+}

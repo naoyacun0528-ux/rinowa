@@ -1,0 +1,7 @@
+{
+  "require": {
+    "phpmailer/phpmailer": "^7.0",
+    "kreait/firebase-php": "^8.2",
+    "symfony/cache": "^7.4"
+  }
+}

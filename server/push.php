@@ -17,12 +17,11 @@
  *   - conversations/{id}          呼び出し元が参加者か確かめるため
  *   - users/{uid}/devices         どこへ送るか知るため
  *   - users/{uid}/settings/app    受け取る側の通知設定のため
+ *   - users/{senderUid}           本人確認済みの送信者の表示名のため
  *
  *   - conversations/{id}/messages 絶対に読まない。理由を問わず1件も。
  *
- * 通知の文面は送信者からの要求に入って来る。その送信者は、その会話の参加者だと
- * すでに検証されている。つまりこのサーバーが扱う本文は、呼び出し元がもともと
- * 持っていたものだけ。いま教えられた以上のことを、会話について知る手段が無い。
+ * メッセージ本文は通知に載せない。受信端末が通常の権限で暗号文を取得して開く。
  *
  * 将来ここでメッセージの履歴が必要になったなら、その変更のほうが間違っている。
  * 別の方法を探すこと。
@@ -37,43 +36,75 @@
  */
 
 declare(strict_types=1);
+require_once __DIR__ . '/FcmRegistration.php';
+require_once __DIR__ . '/PushRecipients.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/push_auth.php';
+require_once __DIR__ . '/api_guard.php';
+require_once __DIR__ . '/RequestHeaders.php';
 
 // ---------------------------------------------------------------- 要求
 
-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') fail(405, 'method');
+requirePost();
 
-$input = json_decode((string) file_get_contents('php://input'), true);
-if (!is_array($input)) fail(400, 'bad_request');
+apiRate('push');
+$input = boundedJson();
 
-$authHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
-if (!preg_match('/^Bearer\s+(.+)$/i', $authHeader, $matches)) fail(401, 'no_token');
 
 // uid は検証済みのトークンから取る。本文が身元について何を言っていても無視する。
-$senderUid = verifyIdToken(trim($matches[1]));
+// アカウント状態の照会は、下で会話の取得と同時に行う。60秒以内に有効と確かめていれば省く
+// （通知を約0.3秒遅らせないため）。
+$claims = verifyIdTokenClaims(bearerToken());
+$senderUid = $claims['uid'];
+apiAuthorized('push', $senderUid);
 
-$conversationId = (string) ($input['conversationId'] ?? '');
-$senderName     = (string) ($input['senderName'] ?? '');
-$body           = (string) ($input['body'] ?? '');
+if (!is_string($input['conversationId'] ?? null) || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $input['conversationId'])) fail(400, 'bad_conversation');
+foreach (['senderName', 'body', 'type', 'callId', 'messageId'] as $field) if (isset($input[$field]) && !is_string($input[$field])) fail(400, 'bad_request');
+$conversationId = $input['conversationId'];
+// 旧クライアントのbody/senderNameは型だけ確認し、本文・表示名としては使わない。
 // 'message' か 'call'。既定は message。通話ができる前に作られたクライアントも、
 // この項目の存在を知らないままこの窓口で動き続けられる。
 $type           = (string) ($input['type'] ?? 'message');
 $callId         = (string) ($input['callId'] ?? '');
-if ($conversationId === '') fail(400, 'no_conversation');
+$messageId = (string) ($input['messageId'] ?? '');
+if ($messageId !== '' && !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $messageId)) fail(400, 'bad_message');
+if (!in_array($type, ['message', 'call'], true)) fail(400, 'bad_type');
+if ($type === 'call' && !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $callId)) fail(400, 'bad_call');
 
 $accessToken = serviceAccessToken();
 
+// 会話・送信者・通話の文書を、アカウント状態の照会と同時に取る。照会が有効と返るまで使わない。
+$conversationPath = "conversations/$conversationId";
+$profilePath = "users/" . rawurlencode($senderUid);
+$callPath = "conversations/$conversationId/calls/$callId";
+$first = firestoreGetManyForAccount(
+    $claims,
+    $type === 'call' ? [$conversationPath, $profilePath, $callPath] : [$conversationPath, $profilePath],
+    $accessToken,
+    accountStatusCache(),
+);
+
 // 参加者かどうか。これが無いと、アカウントさえあれば誰でもどの会話にも push できる。
-$conversation = firestoreGet("conversations/$conversationId", $accessToken);
+$conversation = $first[$conversationPath];
 if ($conversation === null) fail(404, 'no_conversation');
 
 $memberIds = fieldStringArray($conversation, 'memberIds');
 if (!in_array($senderUid, $memberIds, true)) fail(403, 'not_a_member');
+if (count($memberIds) > 100) fail(403, 'bad_conversation');
+if ($type === 'call') {
+    $call = $first[$callPath];
+    if (!$call || fieldString($call, 'callerId') !== $senderUid || fieldString($call, 'state') !== 'ringing') fail(403, 'not_a_ringing_caller');
+}
 
-$recipients = array_values(array_filter($memberIds, static fn ($id) => $id !== $senderUid));
+// 旧Webは空の名前を送っていた。表示名は、認証済みの送信者のプロフィールから取る。
+// 本文の文書はこの窓口では読まない。
+$senderProfile = $first[$profilePath];
+$profileName = trim(fieldString($senderProfile ?? [], 'displayName') ?? '');
+$senderName = $profileName !== '' ? mb_substr($profileName, 0, 40) : 'ユーザー';
+
+$recipients = pushRecipients($conversation, $memberIds, $senderUid);
 if ($recipients === []) { echo json_encode(['sent' => 0]); exit; }
 
 $isGroup = fieldString($conversation, 'type') === 'group';
@@ -83,25 +114,32 @@ $title   = $isGroup
 
 $sent = 0;
 $stale = [];
+$paths = [];
+foreach ($recipients as $uid) {
+    $owner = rawurlencode($uid);
+    $paths[] = "users/$owner/settings/app";
+    $paths[] = "users/$owner/devices";
+}
+$metadata = firestoreGetMany($paths, $accessToken);
+$deliveries = []; $destinations = [];
 
 foreach ($recipients as $uid) {
     // 自分の画面に何が出るかを決めるのは受け取る側で、送る側ではない。
-    $settings = firestoreGet("users/$uid/settings/app", $accessToken);
+    $settings = $metadata["users/" . rawurlencode($uid) . "/settings/app"] ?? null;
     $showBody = true;
     if (is_array($settings) && isset($settings['fields']['notificationShowsBody']['booleanValue'])) {
         $showBody = (bool) $settings['fields']['notificationShowsBody']['booleanValue'];
     }
 
-    $devices = firestoreGet("users/$uid/devices", $accessToken);
-    foreach ($devices['documents'] ?? [] as $device) {
+    $devices = $metadata["users/" . rawurlencode($uid) . "/devices"] ?? null;
+    foreach (array_slice($devices['documents'] ?? [], 0, 100) as $device) {
         $fcmToken = $device['fields']['fcmToken']['stringValue'] ?? null;
         if ($fcmToken === null) continue;
 
-        $visibleBody = $showBody
-            ? mb_substr($body, 0, MAX_BODY_CHARS)
-            : 'メッセージが届きました';
+        $visibleBody = $type === 'call' ? '通話の着信です' : ($showBody ? '新しいメッセージ' : 'メッセージが届きました');
 
-        [$status, $response] = httpPostJson(FCM_ENDPOINT, [
+        $destinations[] = [$uid, $device];
+        $deliveries[] = [
             'message' => [
                 'token' => $fcmToken,
                 'data'  => [
@@ -109,6 +147,10 @@ foreach ($recipients as $uid) {
                     'callId'         => $callId,
                     'conversationId' => $conversationId,
                     'senderName'     => $senderName,
+                    'senderId'       => $senderUid,
+                    'recipientId'    => $uid,
+                    'messageId'      => $messageId,
+                    'showBody'       => $showBody ? '1' : '0',
                     'title'          => $title,
                     'body'           => $visibleBody,
                 ],
@@ -118,12 +160,19 @@ foreach ($recipients as $uid) {
                 'android' => $type === 'call'
                     ? ['priority' => 'high', 'ttl' => '30s']
                     : ['priority' => 'high'],
+                // ブラウザ（ホーム画面に追加したアプリを含む）は Web Push で届く。
+                // 届かなかった着信は期限で捨てる。終わった通話が後から鳴らないように。
+                ...($type === 'call' ? ['webpush' => ['headers' => ['Urgency' => 'high', 'TTL' => '30']]] : []),
             ],
-        ], ["Authorization: Bearer $accessToken"]);
-
+        ];
+    }
+}
+$failed = 0;
+foreach (httpPostJsonMany(FCM_ENDPOINT, $deliveries, ["Authorization: Bearer $accessToken"]) as $index => [$status, $response]) {
+        [$uid, $device] = $destinations[$index];
         if ($status >= 200 && $status < 300) {
             $sent++;
-        } elseif ($status === 404 || $status === 400) {
+        } elseif (fcmRegistrationExpired($status, $response)) {
             // アプリが消されたか、トークンが入れ替わった。
             //
             // ここでの削除だけを許す理由。
@@ -151,8 +200,7 @@ foreach ($recipients as $uid) {
                 'device'  => basename($reference),
                 'removed' => $deleted,
             ];
-        }
-    }
+        } else { $failed++; }
 }
 
-echo json_encode(['sent' => $sent, 'stale' => $stale]);
+echo json_encode(['sent' => $sent, 'failed' => $failed, 'stale' => $stale]);

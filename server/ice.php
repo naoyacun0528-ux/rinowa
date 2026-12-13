@@ -25,21 +25,17 @@ header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 
 require_once __DIR__ . '/push_auth.php';
+require_once __DIR__ . '/api_guard.php';
+require_once __DIR__ . '/RequestHeaders.php';
 
-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
-    http_response_code(405);
-    echo json_encode(['error' => 'method']);
-    exit;
-}
+requirePost();
 
-$authHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
-if (!preg_match('/^Bearer\s+(.+)$/i', $authHeader, $matches)) {
-    http_response_code(401);
-    echo json_encode(['error' => 'no_token']);
-    exit;
-}
+apiRate('ice');
 
-$uid = verifyIdToken(trim($matches[1]));
+// 通話の開始ごとに来る。TURNの資格情報は普段キャッシュから出るので、照会と並べる通信がない。
+// 有効と確かめた結果を60秒だけ使い回す。
+$uid = verifyIdTokenRecent(bearerToken());
+apiAuthorized('ice', $uid);
 
 // -----------------------------------------------------------------------------------------
 // 一覧
@@ -50,6 +46,7 @@ $servers = [
     ['urls' => ['stun:stun.l.google.com:19302']],
     ['urls' => ['stun:stun1.l.google.com:19302']],
 ];
+$expiry = time() + 1800; // STUN だけで返すときの再取得の期限。TURN の許可ではない。
 
 /**
  * TURN。
@@ -59,12 +56,23 @@ $servers = [
  * この窓口は STUN だけで答え、同じ回線の2台の通話は動き続ける。秘密が無いときは
  * 壊れるのではなく落ちるべき。
  */
-$secretFile = __DIR__ . '/turn_secret.php';
-if (is_file($secretFile)) {
+// 秘密ファイルは公開ディレクトリ外の /home/nextlab/echo-secrets/ を優先し、未移行時だけ同階層へフォールバックする。
+$turnSecretsDir = '/home/nextlab/echo-secrets';
+$resolveTurnFile = static function (string $name) use ($turnSecretsDir): ?string {
+    foreach ([$turnSecretsDir . '/' . $name, __DIR__ . '/' . $name] as $candidate) {
+        if (is_file($candidate)) return $candidate;
+    }
+    return null;
+};
+
+$secretFile = $resolveTurnFile('turn_secret.php');
+$cloudflareFile = $resolveTurnFile('turn_cloudflare.php');
+$staticFile = $resolveTurnFile('turn_static.php');
+if ($secretFile !== null) {
     /** @var array{host:string, secret:string, ttl?:int} $turn */
     $turn = require $secretFile;
 
-    $ttl = $turn['ttl'] ?? 3600;
+    $ttl = max(60, min(172800, (int)($turn['ttl'] ?? 3600)));
     $expiry = time() + $ttl;
     $username = $expiry . ':' . $uid;
     $credential = base64_encode(hash_hmac('sha1', $username, $turn['secret'], true));
@@ -79,7 +87,7 @@ if (is_file($secretFile)) {
         'username' => $username,
         'credential' => $credential,
     ];
-} elseif (is_file(__DIR__ . '/turn_cloudflare.php')) {
+} elseif ($cloudflareFile !== null) {
     /**
      * Cloudflare Realtime TURN。
      *
@@ -91,14 +99,15 @@ if (is_file($secretFile)) {
      * ここでの失敗はわざと柔らかい。応答には STUN が残るので、Cloudflare の障害が
      * 奪うのは中継であって、発信そのものではない。
      */
-    $cloudflare = cloudflareIceServers(require __DIR__ . '/turn_cloudflare.php');
+    $cloudflare = cloudflareIceServers(require $cloudflareFile);
     if ($cloudflare !== null) {
-        $servers = array_merge($servers, $cloudflare);
+        $servers = array_merge($servers, $cloudflare['servers']);
+        $expiry = $cloudflare['expiresAt'];
     }
-} elseif (is_file(__DIR__ . '/turn_static.php')) {
+} elseif ($staticFile !== null) {
     // HMAC ではなく固定の資格情報を出す提供元。弱いほうの構成が変数の中に隠れず、
     // ファイル一覧の上で見えるように、別ファイルに分けてある。
-    $servers = array_merge($servers, require __DIR__ . '/turn_static.php');
+    $servers = array_merge($servers, require $staticFile);
 }
 
 /**
@@ -108,64 +117,26 @@ if (is_file($secretFile)) {
  * ホストから Cloudflare への往復が、端末が候補を集め始める前に入る。毎回同じ値のために、
  * すべての通話の頭に数秒足すことになる。
  *
- * @return array<int, array<string, mixed>>|null 失敗したら null。呼び出し側は
+ * @return array{servers: array<int, array<string, mixed>>, expiresAt: int}|null 失敗したら null。呼び出し側は
  *   何も返さずに終わるのではなく STUN に落ちる。
  */
 function cloudflareIceServers(array $config): ?array
 {
-    $cache = '/home/nextlab/echo-secrets/.turn_cloudflare';
-    $ttl = (int) ($config['ttl'] ?? 3600);
-
-    if (is_readable($cache)) {
-        $cached = json_decode((string) file_get_contents($cache), true);
-        if (is_array($cached) && ($cached['expires_at'] ?? 0) > time() + 300) {
-            return $cached['servers'];
-        }
-    }
-
-    $keyId = (string) ($config['keyId'] ?? '');
-    $token = (string) ($config['apiToken'] ?? '');
-    if ($keyId === '' || $token === '' || str_contains($keyId, 'ここに')) return null;
-
-    [$status, $body] = httpPostJson(
-        "https://rtc.live.cloudflare.com/v1/turn/keys/$keyId/credentials/generate-ice-servers",
-        ['ttl' => $ttl],
-        ["Authorization: Bearer $token"]
-    );
-    if ($status < 200 || $status >= 300) return null;
-
-    $decoded = json_decode($body, true);
-    if (!is_array($decoded) || !isset($decoded['iceServers'])) return null;
-
-    // API はオブジェクトを1つ返す。配列も受けるようにしておくのは1行で済み、
-    // 向こうの変更で中継の一覧が黙って空にならずに済む。
-    $raw = $decoded['iceServers'];
-    $servers = isset($raw['urls']) ? [$raw] : $raw;
-    if (!is_array($servers) || $servers === []) return null;
-
-    $normalised = [];
-    foreach ($servers as $entry) {
-        if (!isset($entry['urls'])) continue;
-        $normalised[] = [
-            'urls' => is_array($entry['urls']) ? array_values($entry['urls']) : [$entry['urls']],
-            'username' => (string) ($entry['username'] ?? ''),
-            'credential' => (string) ($entry['credential'] ?? ''),
-        ];
-    }
-    if ($normalised === []) return null;
-
-    @file_put_contents(
-        $cache,
-        json_encode(['expires_at' => time() + $ttl, 'servers' => $normalised])
-    );
-    @chmod($cache, 0600);
-
-    return $normalised;
+    require_once __DIR__ . '/TurnCredentialCache.php';
+    return TurnCredentialCache::obtain('/home/nextlab/echo-secrets/.turn_cloudflare', $config,
+        static function(string $keyId, string $token, int $ttl): mixed {
+            [$status, $body] = httpPostJson(
+                "https://rtc.live.cloudflare.com/v1/turn/keys/$keyId/credentials/generate-ice-servers",
+                ['ttl' => $ttl], ["Authorization: Bearer $token"]);
+            if ($status < 200 || $status >= 300) return null;
+            $decoded = json_decode($body, true);
+            return is_array($decoded) ? ($decoded['iceServers'] ?? null) : null;
+        });
 }
 
 echo json_encode([
     'iceServers' => $servers,
-    // アプリはこの時刻まではキャッシュを使い、過ぎたら取り直す。絶対時刻で送るのは、
-    // 2つの時計がそれ以外で一致している必要が無いから。
-    'expiresAt' => time() + 1800,
+    // 絶対期限と残り秒数を両方返す。クライアントは残り秒数で時計のずれを避け、期限前に更新する。
+    'expiresAt' => $expiry,
+    'expiresIn' => max(0, $expiry - time()),
 ]);

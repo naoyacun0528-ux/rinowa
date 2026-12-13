@@ -15,9 +15,8 @@
  * 置き換える前の Firestore Blob より強い（あちらでは写真のバイト列が Firebase の
  * コンソールから読めた）。
  *
- * 正直な限界: これは end-to-end 暗号化ではない。Firebase のコンソールに入れる人は
- * 鍵のドキュメントを読んでファイルを取れる。以前と同じ水準であって悪化ではない。
- * 本物の E2EE が入れば鍵は封の内側へ移り、この保管庫は誰にとっても不透明になる。
+ * 現在はメディア鍵も Olm/Megolm の封の中を通る。旧形式のメディア参照には
+ * 平文の鍵が残る可能性があり、過去のデータがすべて強化済みとは主張しない。
  *
  * 区分は2つ、寿命も2つ:
  *
@@ -34,6 +33,8 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/push_auth.php';
+require_once __DIR__ . '/media_guard.php';
+require_once __DIR__ . '/RequestHeaders.php';
 
 /** どのウェブルートよりも外。ここへはこれらの窓口を通す以外に届かない。 */
 const MEDIA_ROOT = '/home/nextlab/echo-media';
@@ -95,22 +96,53 @@ function mediaEnsureDirs(string $path): void
  */
 function mediaRequireUid(): string
 {
-    $header = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
-    if (!preg_match('/^Bearer\s+(\S+)$/i', $header, $m)) fail(401, 'no_token');
-    return verifyIdToken($m[1]);
+    $token = bearerToken();
+    require_once __DIR__ . '/RequestIdentity.php';
+    mediaLimited(fn(MediaQuota $quota) => $quota->requestIp(requestClientIp($_SERVER, mediaPolicy()['trusted_proxy_cidrs'] ?? [])));
+    // 区間取得などで短時間に何度も来る。有効と確かめた結果を60秒だけ使い回す。
+    $uid = verifyIdTokenRecent($token);
+    mediaAppCheck();
+    mediaLimited(fn(MediaQuota $quota) => $quota->request($uid));
+    return $uid;
 }
 
-/**
- * 期限を過ぎたオリジナルと、放置された途中ファイルを消す。
- *
- * cron ではなくここで走らせる理由。このアカウントの crontab にはすでにブログの行が
- * 入っていて、共有の crontab を書き換えて1行足すのは、他人の行を消す手口でもある。
- * なので掃除は通信に相乗りする。だいたい50回に1回の要求が実行し、1日に数個ずつ増える
- * 保管庫にはそれで十分すぎる。
- *
- * 同時に走っても安全に書いてある。どの手順も期限の過ぎたファイルの unlink で、
- * 2つのプロセスが同じファイルを消そうとしても両方成功する。
- */
+/** 新しいアップロードは会話に結び付ける。読むのは会話の情報だけで、メッセージの文書は読まない。 */
+function mediaConversationMember(string $conversation, string $uid): bool {
+    if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $conversation)) return false;
+    $room = firestoreGet('conversations/' . $conversation, serviceAccessToken());
+    return $room !== null && in_array($uid, fieldStringArray($room, 'memberIds'), true);
+}
+function mediaCanRead(array $metadata, string $uid): bool {
+    $room = $metadata['conversation'] ?? null;
+    // 古い Android のアップロードは会話に結び付いていない。それでも復号の鍵は参加者にしか渡らない。
+    if ($room === null) return true;
+    return is_string($room) && (($metadata['uid'] ?? '') === $uid || mediaConversationMember($room, $uid));
+}
+
+/** 呼ぶ側で参加者かどうかを確かめておくこと。持ち主を推測したり差し替えたりしない。 */
+function mediaBindOwned(string $id, string $class, string $uid, string $conversation): string {
+    $path = mediaPath($id, $class);
+    if (!is_file($path)) return 'missing';
+    $metaPath = mediaMetaPath($id, $class);
+    $metadata = is_file($metaPath) ? json_decode((string)file_get_contents($metaPath), true) : null;
+    if (!is_array($metadata) || !is_string($metadata['uid'] ?? null) || $metadata['uid'] !== $uid) return 'not_owner';
+    $existing = $metadata['conversation'] ?? null;
+    if ($existing !== null) return $existing === $conversation ? 'already_bound' : 'conflict';
+    $metadata['conversation'] = $conversation;
+    $writing = $metaPath . '.writing';
+    if (file_put_contents($writing, json_encode($metadata, JSON_THROW_ON_ERROR), LOCK_EX) === false || !rename($writing, $metaPath)) fail(500, 'metadata_failed');
+    @chmod($metaPath, 0600);
+    return 'bound';
+}
+
+/** 掃除がまだ走っていなくても原本は期限で切れる。付帯情報で寿命を縮めることはできても、延ばすことはできない。 */
+function mediaOriginalExpiry(string $path, ?array $metadata): int {
+    $expiry = (int)filemtime($path) + ORIG_TTL_DAYS * 86400;
+    $declared = $metadata['expiresAt'] ?? null;
+    return is_int($declared) && $declared > 0 ? min($expiry, $declared) : $expiry;
+}
+
+/** 掃除は定期の CLI 実行が本命。要求のついでに行う掃除は予備。 */
 function mediaMaybeSweep(): void
 {
     if (random_int(1, 50) !== 1) return;
@@ -119,37 +151,34 @@ function mediaMaybeSweep(): void
 
 function mediaSweep(): int
 {
-    $removed = 0;
-    $now = time();
-
+    $removed = 0; $now = time();
     $objects = MEDIA_ROOT . '/objects';
-    if (is_dir($objects)) {
-        $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(
-            $objects,
-            FilesystemIterator::SKIP_DOTS
-        ));
-        foreach ($it as $file) {
-            if (!$file->isFile()) continue;
-            $name = $file->getFilename();
-            if (!str_ends_with($name, '.orig')) continue;
-            if ($now - $file->getMTime() < ORIG_TTL_DAYS * 86400) continue;
-            @unlink($file->getPathname());
-            @unlink($file->getPathname() . '.json');
-            $removed++;
-        }
-    }
-
-    // 途中で止まったアップロードは途中ファイルを残す。1日は、どんなアップロードより
-    // 長く、「永久」よりはるかに短い。
-    $parts = MEDIA_ROOT . '/parts';
-    if (is_dir($parts)) {
-        foreach (glob($parts . '/*.part') ?: [] as $part) {
-            if ($now - (int) @filemtime($part) > 86400) {
-                @unlink($part);
-                $removed++;
+    if (is_dir($objects)) foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($objects, FilesystemIterator::SKIP_DOTS)) as $file) {
+        if (!$file->isFile() || !preg_match('/^([0-9a-f]{64})\.orig$/', $file->getFilename(), $match)) continue;
+        $metadata = is_file($file->getPathname() . '.json') ? json_decode((string)file_get_contents($file->getPathname() . '.json'), true) : null;
+        if (mediaOriginalExpiry($file->getPathname(), is_array($metadata) ? $metadata : null) > $now) continue;
+        $lock = mediaObjectLock($match[1], 'orig', false);
+        if ($lock === null) continue;
+        try {
+            $path = $file->getPathname(); clearstatcache(true, $path);
+            $metadata = is_file($path . '.json') ? json_decode((string)file_get_contents($path . '.json'), true) : null;
+            if (is_file($path) && mediaOriginalExpiry($path, is_array($metadata) ? $metadata : null) <= $now && unlink($path)) {
+                @unlink($path . '.json'); mediaGuard()->release($match[1] . '.orig'); $removed++;
             }
-        }
+        } finally { flock($lock, LOCK_UN); fclose($lock); }
     }
-
+    foreach (glob(MEDIA_ROOT . '/parts/*.part') ?: [] as $part) {
+        if (!preg_match('/^([0-9a-f]{64})\.(perm|orig)\.part$/', basename($part), $match)) continue;
+        if ($now - (int)@filemtime($part) <= 86400) continue;
+        $lock = mediaObjectLock($match[1], $match[2], false);
+        if ($lock === null) continue;
+        try {
+            clearstatcache(true, $part);
+            if (is_file($part) && $now - (int)filemtime($part) > 86400 && unlink($part)) {
+                @unlink($part . '.json'); mediaGuard()->release($match[1] . '.' . $match[2]); $removed++;
+            }
+        } finally { flock($lock, LOCK_UN); fclose($lock); }
+    }
+    mediaGuard()->prune();
     return $removed;
 }

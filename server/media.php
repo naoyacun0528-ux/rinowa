@@ -30,106 +30,89 @@ require_once __DIR__ . '/media_common.php';
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 
-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') fail(405, 'method_not_allowed');
+requirePost('method_not_allowed');
 
 $uid = mediaRequireUid();
 
 $id = (string) ($_GET['id'] ?? '');
 $class = (string) ($_GET['class'] ?? 'perm');
-$offset = (int) ($_GET['offset'] ?? 0);
+$offsetText = $_GET['offset'] ?? '0';
+if (!is_string($offsetText) || !ctype_digit($offsetText) || strlen($offsetText) > 12) fail(400, 'bad_offset');
+$offset = (int)$offsetText;
 $final = ($_GET['final'] ?? '') === '1';
+$conversation = $_SERVER['HTTP_X_RINOWA_CONVERSATION'] ?? null;
+if ($conversation !== null && (!is_string($conversation) || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $conversation))) fail(400, 'bad_conversation');
 
 if (!mediaValidId($id)) fail(400, 'bad_id');
 if ($class !== 'perm' && $class !== 'orig') fail(400, 'bad_class');
 if ($offset < 0) fail(400, 'bad_offset');
 
 $destination = mediaPath($id, $class);
-
-// 内容アドレスなので「すでにある」は無料。同じ写真を2回転送しても、失敗後に送り直しても、
-// 要求1回でバイト列は0。
-if (is_file($destination)) {
-    // 触れておく。送り直しがオリジナルの寿命を延ばすようにするため。まだ誰かが
-    // 送り回している最中に掃除されないように。
-    if ($class === 'orig') @touch($destination);
-    echo json_encode(['stored' => true, 'duplicate' => true]);
-    exit;
-}
-
 $part = mediaPartPath($id, $class);
-mediaEnsureDirs($part);
-
-$have = is_file($part) ? (int) filesize($part) : 0;
-if ($offset !== $have) {
-    // クライアントが復帰できない失敗ではない。どこから再開するかを伝える。
-    http_response_code(409);
-    echo json_encode(['error' => 'offset_mismatch', 'expected' => $have]);
-    exit;
-}
-
-$body = file_get_contents('php://input');
+$object = $id . '.' . $class;
+// Content-Length が無い・嘘でも、確保する量に上限をかける。
+if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > MAX_CHUNK_BYTES) fail(413, 'chunk_too_large');
+$input = fopen('php://input', 'rb');
+if ($input === false) fail(400, 'no_body');
+$body = stream_get_contents($input, MAX_CHUNK_BYTES + 1); fclose($input);
 if ($body === false) fail(400, 'no_body');
-
 $chunk = strlen($body);
 if ($chunk > MAX_CHUNK_BYTES) fail(413, 'chunk_too_large');
-
-$limit = mediaClassLimit($class);
-if ($have + $chunk > $limit) {
-    @unlink($part);
-    fail(413, 'too_large');
-}
-
-if ($chunk > 0) {
-    $handle = fopen($part, 'ab');
-    if ($handle === false) fail(500, 'storage_unavailable');
-    // 排他で開く。同じオブジェクトを2台が送り直したとき、1つの途中ファイルに
-    // 混ざってはいけない。内容アドレスなので、その衝突は珍しくなく普通に起きうる。
-    if (!flock($handle, LOCK_EX)) {
-        fclose($handle);
-        fail(503, 'busy');
+$lock = mediaObjectLock($id, $class);
+try {
+    clearstatcache(true, $destination);
+    if (is_file($destination)) {
+        if ($conversation !== null) {
+            if (!mediaConversationMember($conversation, $uid)) fail(403, 'not_a_member');
+            $binding = mediaBindOwned($id, $class, $uid, $conversation);
+            if ($binding === 'not_owner') fail(403, 'not_owner');
+            if ($binding === 'conflict') fail(409, 'binding_conflict');
+        }
+        if ($class === 'orig') @touch($destination);
+        echo json_encode(['stored' => true, 'duplicate' => true]); exit;
     }
-    $written = fwrite($handle, $body);
-    fflush($handle);
-    flock($handle, LOCK_UN);
-    fclose($handle);
-    if ($written !== $chunk) fail(500, 'short_write');
-}
-
-$total = $have + $chunk;
-
-if (!$final) {
-    echo json_encode(['received' => $total]);
-    exit;
-}
-
-// 誰かが取りに来る名前を与える前に検証する。
-$actual = hash_file('sha256', $part);
-if (!is_string($actual) || !hash_equals($id, $actual)) {
-    @unlink($part);
-    fail(422, 'hash_mismatch');
-}
-
-mediaEnsureDirs($destination);
-if (!rename($part, $destination)) {
-    @unlink($part);
-    fail(500, 'store_failed');
-}
-@chmod($destination, 0600);
-
-// 誰がいつ上げたか。media_delete.php が使い、それ以外の人には消させない。
-// 会話に誰がいるかの記録はわざと持たない。この保管庫が知る筋合いも、必要も無い。
-file_put_contents(
-    mediaMetaPath($id, $class),
-    json_encode([
-        'uid' => $uid,
-        'class' => $class,
-        'bytes' => $total,
-        'createdAt' => time(),
-        'expiresAt' => $class === 'orig' ? time() + ORIG_TTL_DAYS * 86400 : null,
-    ]),
-    LOCK_EX
-);
-@chmod(mediaMetaPath($id, $class), 0600);
-
+    mediaEnsureDirs($part); clearstatcache(true, $part);
+    $have = is_file($part) ? (int)filesize($part) : 0;
+    if ($have + $chunk > mediaClassLimit($class)) fail(413, 'too_large');
+    $ownerMeta = $part . '.json';
+    $ownerRecord = is_file($ownerMeta) ? json_decode((string)file_get_contents($ownerMeta), true) : null;
+    if ($ownerRecord && (($ownerRecord['uid'] ?? '') !== $uid || ($ownerRecord['conversation'] ?? null) !== $conversation)) fail(403, 'upload_binding_mismatch');
+    if (!$ownerRecord && $conversation !== null && !mediaConversationMember($conversation, $uid)) fail(403, 'not_a_member');
+    if ($offset !== $have) {
+        http_response_code(409); echo json_encode(['error' => 'offset_mismatch', 'expected' => $have]); exit;
+    }
+    // 予約には途中のアップロードも含む。PHP の複数プロセスから同時に来ても一つずつ処理する。
+    mediaLimited(fn(MediaQuota $quota) => $quota->upload($uid, $object, $have + $chunk, $chunk));
+    if (!is_file($ownerMeta) && file_put_contents($ownerMeta, json_encode(['uid' => $uid, 'conversation' => $conversation]), LOCK_EX) === false) {
+        mediaLimited(fn(MediaQuota $quota) => $quota->truncate($uid, $object, $have)); fail(500, 'store_failed');
+    }
+    @chmod($ownerMeta, 0600);
+    $handle = fopen($part, 'c+b');
+    if ($handle === false) fail(500, 'storage_unavailable');
+    try {
+        fseek($handle, $have);
+        $written = $chunk === 0 ? 0 : fwrite($handle, $body);
+        if ($written !== $chunk || !fflush($handle)) {
+            ftruncate($handle, $have);
+            mediaLimited(fn(MediaQuota $quota) => $quota->truncate($uid, $object, $have));
+            fail(500, 'short_write');
+        }
+    } finally { fclose($handle); }
+    $total = $have + $chunk;
+    if (!$final) { echo json_encode(['received' => $total]); exit; }
+    $actual = hash_file('sha256', $part);
+    if (!is_string($actual) || !hash_equals($id, $actual)) {
+        if (@unlink($part)) { @unlink($ownerMeta); mediaGuard()->release($object); }
+        fail(422, 'hash_mismatch');
+    }
+    mediaEnsureDirs($destination);
+    $metaPath = mediaMetaPath($id, $class);
+    $metadata = json_encode(['uid' => $uid, 'conversation' => $conversation, 'class' => $class, 'bytes' => $total, 'createdAt' => time(),
+        'expiresAt' => $class === 'orig' ? time() + ORIG_TTL_DAYS * 86400 : null], JSON_THROW_ON_ERROR);
+    if (file_put_contents($metaPath . '.writing', $metadata, LOCK_EX) === false || !rename($metaPath . '.writing', $metaPath)) fail(500, 'metadata_failed');
+    @chmod($metaPath, 0600);
+    if (!rename($part, $destination)) fail(500, 'store_failed');
+    @chmod($destination, 0600); @unlink($ownerMeta);
+} finally { flock($lock, LOCK_UN); fclose($lock); }
 mediaMaybeSweep();
-
 echo json_encode(['stored' => true, 'bytes' => $total]);
