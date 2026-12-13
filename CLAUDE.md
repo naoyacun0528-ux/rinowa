@@ -18,16 +18,16 @@ Read [docs/PRODUCT_VISION.md](docs/PRODUCT_VISION.md) and
 | JDK | `C:\Program Files\Microsoft\jdk-25.0.4.7-hotspot` |
 | Android SDK | `C:\Android\Sdk` |
 | Gradle (bootstrap) | `C:\Gradle\gradle-9.7.0` |
-| Project | `C:\dev\echo` |
+| Project | `D:\dev\rinowa\echo` |
 
 `JAVA_HOME`, `ANDROID_HOME` and PATH entries are set at user scope.
 `org.gradle.java.home` is set in `C:\Users\yukii\.gradle\gradle.properties`.
 
 ### The project must stay on an ASCII path
 
-AGP refuses to build when the project path contains non-ASCII characters. The original
-working directory (`C:\Users\yukii\Documents\Claude\メッセージアプリ開発`) therefore holds
-only a pointer and a junction named `echo`. **Do not move the project back.**
+AGP refuses to build when the project path contains non-ASCII characters. The project
+therefore lives at `D:\dev\rinowa\echo`, with the keys and other working folders beside it
+under `D:\dev\rinowa\`. **Do not move it to a path with non-ASCII characters.**
 
 ### Windows ARM64 notes
 
@@ -38,11 +38,11 @@ only a pointer and a junction named `echo`. **Do not move the project back.**
 ## Build and run
 
 ```bash
-cd /c/dev/echo/android && ./gradlew installDebug
+cd /d/dev/rinowa/echo/android && ./gradlew installDebug
 ```
 
 ```bash
-cd /c/dev/echo/android && ./gradlew testDebugUnitTest
+cd /d/dev/rinowa/echo/android && ./gradlew testDebugUnitTest
 ```
 
 Launch on device:
@@ -176,7 +176,7 @@ not the GPU — which matters when judging whether a GPU-heavy effect can be aff
 
 ## Signing
 
-The release keystore lives outside the repo at `C:\dev\echo-keys\echo-release.jks`, with
+The release keystore lives outside the repo at `D:\dev\rinowa\echo-keys\echo-release.jks`, with
 its password in `android/keystore.properties` (gitignored, never committed). Losing
 either means the app can never be updated again — see [docs/SIGNING.md](docs/SIGNING.md).
 

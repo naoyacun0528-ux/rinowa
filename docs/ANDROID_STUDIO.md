@@ -22,7 +22,7 @@
 自分のコードなので信用していい。この確認は、他人から貰ったプロジェクトが
 開いた瞬間にビルドスクリプトを走らせるのを防ぐためにある。
 
-開く場所は `C:\dev\echo\android`。**`C:\dev\echo` ではない**（Gradle の
+開く場所は `D:\dev\rinowa\echo\android`。**`D:\dev\rinowa\echo` ではない**（Gradle の
 設定ファイルが android の下にある）。
 
 そのあと下のバーで **Gradle Sync** が走る。初回は数分かかる。

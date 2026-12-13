@@ -1,5 +1,9 @@
 import fs from "fs";
-const j = JSON.parse(fs.readFileSync("C:/dev/echo/research/vectors/haptics.json", "utf8"));
+import path from "path";
+import { fileURLToPath } from "url";
+// リポジトリのルート（このスクリプトの一つ上）を基準にする。C:\dev への固定参照は持たない。
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const j = JSON.parse(fs.readFileSync(path.join(root, "research/vectors/haptics.json"), "utf8"));
 // Float で書かれた値が Double に広がって 0.25999999... になっている。
 // Swift 側も Float で持つので、元の見た目に丸め戻す。
 const f = (n) => {
@@ -87,5 +91,5 @@ out += `    ]
     public static subscript(token: HapticToken) -> HapticSpec { table[token]! }
 }
 `;
-fs.writeFileSync("C:/dev/echo/ios/RinowaCore/Sources/RinowaCore/Haptics.swift", out);
+fs.writeFileSync(path.join(root, "ios/RinowaCore/Sources/RinowaCore/Haptics.swift"), out);
 console.log("Haptics.swift を起こした:", out.split("\n").length, "行");

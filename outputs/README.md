@@ -25,7 +25,7 @@ outputs/
 ## 出力のしかた
 
 ```bash
-powershell -File C:\dev\echo\tools\release.ps1
+powershell -File D:\dev\rinowa\echo\tools\release.ps1
 ```
 
 端末は不要です。ビルドして APK とソース zip をこのフォルダへ置くだけです。

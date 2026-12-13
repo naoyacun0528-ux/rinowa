@@ -293,7 +293,7 @@ WebRTC は相手を SDP の DTLS 指紋で決めるので、平文で置いて�
 
 - Pixel 10（API 37）と arrows We2 F-52E（API 36）。**エミュレータなし**
 - 端末は共有。`adb` を握る前に、いま誰も使っていないことを確かめる
-- 鍵は `C:\dev\echo-keys\`。**チャットに出さない**
+- 鍵は `D:\dev\rinowa\echo-keys\`。**チャットに出さない**
 - サーバ操作は Xserver CLI。`--servername` は初期ドメイン `nextlab.xsrv.jp`
 
 ---

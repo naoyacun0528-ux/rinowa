@@ -8,7 +8,7 @@
     リリースノート（RELEASE-<version>.md）は隣に手で書く。
 
     どこからでも (PowerShell 7):
-      pwsh -File C:\dev\echo\tools\release.ps1
+      pwsh -File D:\dev\rinowa\echo\tools\release.ps1
 
     版は Android / Web のビルド設定から読む。
     -SourceScope Web / iOS / All は各専用書庫 / 全部入りを作る。

@@ -24,8 +24,8 @@ Android アプリは署名鍵で「同じアプリである」ことを証明し
 
 | もの | 場所 |
 |---|---|
-| 鍵ファイル | `C:\dev\echo-keys\echo-release.jks` |
-| パスワード | `C:\dev\echo\android\keystore.properties` の中 |
+| 鍵ファイル | `D:\dev\rinowa\echo-keys\echo-release.jks` |
+| パスワード | `D:\dev\rinowa\echo\android\keystore.properties` の中 |
 
 **鍵はリポジトリの外に置いています。** 中に入れると、いつか誤ってコミットされる日が来るためです。
 `keystore.properties` は gitignore 済みで、git の履歴にも入っていません。
@@ -42,8 +42,8 @@ Android アプリは署名鍵で「同じアプリである」ことを証明し
 コピーするものは2つです。
 
 ```
-C:\dev\echo-keys\echo-release.jks
-C:\dev\echo\android\keystore.properties
+D:\dev\rinowa\echo-keys\echo-release.jks
+D:\dev\rinowa\echo\android\keystore.properties
 ```
 
 置き場所は **PC 以外を最低1つ** 含めてください。この PC が壊れたら終わり、という状態を避けるためです。
