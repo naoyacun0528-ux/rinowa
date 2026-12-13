@@ -89,17 +89,10 @@ object PushTokenRegistrar {
                 .also { blog.nextlab.echo.data.StartupClock.mark("PUSH_WRITE_ACK") }
         }
 
-    /** サインアウト時にこの端末を消し、そのアカウントのメッセージを受け取らないようにする。 */
-    suspend fun unregister(context: Context, db: FirebaseFirestore, owner: UserId) {
+    /** サインアウト時にこの端末の通知登録をサーバー経由で外し、前のアカウント宛の通知を止める。 */
+    suspend fun unregister(context: Context, removeRemote: suspend (String) -> Unit) {
         blog.nextlab.echo
-            .cancellableResult {
-                db.collection(RinowaDb.Users.COLLECTION)
-                    .document(owner.value)
-                    .collection(RinowaDb.Devices.COLLECTION)
-                    .document(deviceId(context))
-                    .delete()
-                    .await()
-            }
+            .cancellableResult { removeRemote(deviceId(context)) }
             .onFailure { CryptoProblems.record("push/unregister", it) }
     }
 }

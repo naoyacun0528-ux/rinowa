@@ -25,7 +25,7 @@ final class FakeFirestore
         $path = parse_url($url, PHP_URL_PATH);
         $query = parse_url($url, PHP_URL_QUERY) ?? '';
         $relative = substr($path, strlen('/docs'));
-        if ($method === 'GET' && (str_ends_with($relative, '/trustedDevices') || str_ends_with($relative, '/oneTimeKeys'))) {
+        if ($method === 'GET' && preg_match('~/(trustedDevices|oneTimeKeys|cryptoDevices|devices)$~', $relative)) {
             $found = array_filter($this->documents, static fn(string $key): bool => str_starts_with($key, $relative . '/') && substr_count($key, '/') === substr_count($relative, '/') + 1, ARRAY_FILTER_USE_KEY);
             $rows = array_map(static fn(string $key, array $doc): array => ['name' => 'projects/p/databases/(default)/documents' . $key] + $doc, array_keys($found), array_values($found));
             if (str_contains($query, 'pageSize=1') && !str_contains($query, 'pageSize=100')) $rows = array_slice($rows, 0, 1);
@@ -63,20 +63,26 @@ $curve = str_repeat('A', 43);
 $other = str_repeat('B', 43);
 $now = 1_800_000_000;
 
-// 最初の端末は、守る相手がいないのでその場で確認済みになる。
-check($devices->check('u1', 'DEV1', $curve, $now) === true, 'アカウントで最初の端末は確認なしで通る');
+// 最初の端末は、守る相手がいないのでその場で確認済みになり、合言葉が自動発行される。
+$first = $devices->checkWithSecret('u1', 'DEV1', $curve, $now);
+check($first['verified'] === true && TrustedDevices::validSecret($first['secret']), 'アカウントで最初の端末は確認なしで通り合言葉を得る');
+$dev1Secret = $first['secret'];
 check($fake->writes === ['/users/u1/trustedDevices/DEV1'], '最初の端末は確認済みとして記録される');
+check(($fake->documents['/users/u1/trustedDevices/DEV1']['fields']['secretHash']['stringValue'] ?? '') === TrustedDevices::secretHash('u1', 'DEV1', $dev1Secret), 'Firestore には合言葉のハッシュだけを記録し生値を置かない');
+check(!str_contains(json_encode($fake->documents['/users/u1/trustedDevices/DEV1']), $dev1Secret), '生の合言葉は Firestore 文書に含まれない');
 check($devices->curveOf('u1', 'DEV1') === $curve, '記録した公開鍵を読める');
 check(($fake->documents['/users/u1/trustedDevices/DEV1']['fields']['verifiedAt']['timestampValue'] ?? '') === '2027-01-15T08:00:00Z', '確認した時刻をUTCで記録する');
 
 // 2台目は、確認済みでなければ通らない。
 check($devices->check('u1', 'DEV2', $curve, $now) === false, '2台目は確認なしでは通らない');
 check($fake->writes === ['/users/u1/trustedDevices/DEV1'], '通らなかった端末は記録されない');
-check($devices->check('u1', 'DEV1', $curve, $now) === true, '確認済みの端末は何度でも通る');
+$again = $devices->checkWithSecret('u1', 'DEV1', $curve, $now);
+check($again['verified'] === true && $again['secret'] === '', 'すでに確認済みの端末へは合言葉を再発行しない');
 check($devices->check('u1', 'DEV1', $other, $now) === false, '同じIDで公開鍵が違えば通らない');
 
-// 確認が済めば通る。
-$devices->trust('u1', 'DEV2', $other, $now);
+// 確認が済めば通り、合言葉を受け取る。
+$dev2Secret = $devices->trust('u1', 'DEV2', $other, $now);
+check(TrustedDevices::validSecret($dev2Secret), 'メール確認後に合言葉が発行される');
 check($devices->check('u1', 'DEV2', $other, $now) === true, 'コードの確認後は通る');
 check($devices->check('u1', 'DEV2', $curve, $now) === false, '確認時と違う公開鍵では通らない');
 
@@ -84,7 +90,7 @@ check($devices->check('u1', 'DEV2', $curve, $now) === false, '確認時と違う
 $fake->documents['/users/u1/trustedDevices/DEV2']['fields']['revoked'] = ['booleanValue' => true];
 check($devices->curveOf('u1', 'DEV2') === null, '失効した公開鍵を返さない');
 check(!$devices->check('u1', 'DEV2', $other, $now), '失効端末を自動で再登録しない');
-$devices->trust('u1', 'DEV2', $other, $now);
+$dev2Secret = $devices->trust('u1', 'DEV2', $other, $now);
 check($devices->check('u1', 'DEV2', $other, $now), '新しいメール確認後だけ失効を解除する');
 
 // 他のアカウントには影響しない。
@@ -131,13 +137,27 @@ check(($fake->documents['/users/u1/trustedDevices/DEV2']['fields']['curve25519']
 check(!isset($fake->documents['/users/u1/cryptoDevices/DEV2']), '取り消した端末の公開鍵を消す');
 check(!isset($fake->documents['/users/u1/cryptoDevices/DEV2/oneTimeKeys/k1']) && !isset($fake->documents['/users/u1/cryptoDevices/DEV2/oneTimeKeys/k2']), 'ワンタイム鍵も消す');
 check(isset($fake->documents['/users/u1/cryptoDevices/DEV1']) && isset($fake->documents['/users/u1/cryptoDevices/DEV1/oneTimeKeys/k1']), 'ほかの端末の鍵には触れない');
-check(!$devices->check('u1', 'DEV2', $other, $now) && !$devices->trusted('u1', 'DEV2', $other), '取り消した端末は通らない');
+check(!$devices->check('u1', 'DEV2', $other, $now) && !$devices->trusted('u1', 'DEV2', $other, $dev2Secret), '取り消した端末は通らない');
 check(array_column($devices->list('u1'), 'device') === ['DEV1'], '取り消した端末は一覧から外れる');
 check(!$devices->revoke('u1', 'DEV2', $now) && !$devices->revoke('u1', 'NOPE', $now), '取り消し済み・記録の無い端末は取り消せない');
-check($devices->trusted('u1', 'DEV1', $curve) && !$devices->trusted('u1', 'DEV1', $other) && !$devices->trusted('u9', 'DEV1', $curve), 'trusted は最初の端末として登録しない');
+check($devices->trusted('u1', 'DEV1', $curve, $dev1Secret), '合言葉が一致する確認済み端末は通る');
+check(!$devices->trusted('u1', 'DEV1', $curve, ''), '合言葉無しでは公開鍵が合っていても通らない');
+check(!$devices->trusted('u1', 'DEV1', $curve, str_repeat('0', 64)), '違う合言葉では通らない');
+check(!$devices->trusted('u1', 'DEV1', $other, $dev1Secret) && !$devices->trusted('u9', 'DEV1', $curve, $dev1Secret), 'trusted は最初の端末として登録しない');
 check(!isset($fake->documents['/users/u9/trustedDevices/DEV1']), 'trusted は記録を作らない');
-$devices->trust('u1', 'DEV2', $other, $now + 120, 'iPad', 'web');
-check($devices->check('u1', 'DEV2', $other, $now) && count($devices->list('u1')) === 2, 'メールの確認をやり直せば戻せる');
+$dev2Secret = $devices->trust('u1', 'DEV2', $other, $now + 120, 'iPad', 'web');
+check($devices->check('u1', 'DEV2', $other, $now) && $devices->trusted('u1', 'DEV2', $other, $dev2Secret) && count($devices->list('u1')) === 2, 'メールの確認をやり直せば新しい合言葉で戻せる');
+
+// 通知登録解除と退会時の一括削除。
+$fake->documents['/users/u1/devices/push-1'] = ['fields' => ['fcmToken' => ['stringValue' => 'tok']]];
+$fake->documents['/users/u1/devices/push-2'] = ['fields' => ['fcmToken' => ['stringValue' => 'tok2']]];
+check($devices->unregisterPush('u1', 'push-1') === true && !isset($fake->documents['/users/u1/devices/push-1']), '通知登録をサーバー経由で1件消せる');
+check($devices->unregisterPush('u1', 'push-1') === false, 'すでに無い通知登録の削除も安全に終わる');
+$devices->eraseAllDevices('u1');
+check(!isset($fake->documents['/users/u1/cryptoDevices/DEV1']) && !isset($fake->documents['/users/u1/cryptoDevices/DEV1/oneTimeKeys/k1']), '退会時に暗号端末とワンタイム鍵をすべて消す');
+check(!isset($fake->documents['/users/u1/trustedDevices/DEV1']) && !isset($fake->documents['/users/u1/trustedDevices/DEV2']), '退会時に信頼記録もすべて消す');
+check(!isset($fake->documents['/users/u1/devices/push-2']), '退会時に残る通知登録もすべて消す');
+check(isset($fake->documents['/users/u2/trustedDevices/DEV1']), '他アカウントの端末記録には触れない');
 
 // ed25519 の固定とアカウント単位ロック。
 $lockDir = sys_get_temp_dir() . '/rinowa-trusted-lock-' . bin2hex(random_bytes(6));

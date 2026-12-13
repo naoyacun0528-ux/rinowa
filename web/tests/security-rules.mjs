@@ -91,6 +91,7 @@ try {
     curve25519: curve, curvePattern: 'abc\\+def\\\\?/ghi', verifiedAt: Timestamp.fromMillis(5),
   }));
   await allowed(getDoc(doc(alice, 'users/alice/trustedDevices/DEVICE')));
+  await denied(getDocs(collection(alice, 'users/alice/trustedDevices')));
   await denied(getDoc(doc(bob, 'users/alice/trustedDevices/DEVICE')));
   await denied(updateDoc(doc(alice, 'users/alice/trustedDevices/DEVICE'), { curve25519: 'attacker' }));
   await denied(deleteDoc(doc(alice, 'users/alice/trustedDevices/DEVICE')));
@@ -106,7 +107,8 @@ try {
   await denied(setDoc(doc(alice, 'users/alice/cryptoDevices/DEVICE'), { ...device, json: JSON.stringify({ keys: { 'curve25519:ANOTHER': curve } }) }));
   await denied(setDoc(doc(bob, 'users/alice/cryptoDevices/DEVICE'), device));
   await denied(deleteDoc(doc(bob, 'users/alice/cryptoDevices/DEVICE')));
-  await allowed(deleteDoc(doc(alice, 'users/alice/cryptoDevices/DEVICE')));
+  // cryptoDevices の削除は未確認端末からの鍵消去を防ぐためサーバー経由のみ。
+  await denied(deleteDoc(doc(alice, 'users/alice/cryptoDevices/DEVICE')));
   await allowed(setDoc(doc(bob, 'conversations/room/calls/create/signals/bob'), { sdp: 'synthetic' }));
   await denied(setDoc(doc(alice, 'conversations/room/calls/create/signals/bob'), { sdp: 'forged' }));
   await denied(getDoc(doc(outsider, 'conversations/room/calls/create/signals/bob')));
@@ -122,6 +124,10 @@ try {
   for (const change of [{ device: 'OTHER' }, { request: 'x'.repeat(101) }, { curve25519: 'invalid' }, { createdAt: Timestamp.fromMillis(1) }, { keys: 'forbidden' }]) await denied(setDoc(doc(alice, 'users/alice/settings/history-sync-DEVICE'), { ...history, ...change }));
   const registration = { fcmToken: 'synthetic', platform: 'android', osApiLevel: 26, updatedAt: serverTimestamp() };
   await allowed(setDoc(doc(alice, 'users/alice/devices/DEVICE'), registration));
+  await allowed(getDoc(doc(alice, 'users/alice/devices/DEVICE')));
+  await denied(getDocs(collection(alice, 'users/alice/devices')));
+  await denied(deleteDoc(doc(alice, 'users/alice/devices/DEVICE')));
+  await denied(getDoc(doc(bob, 'users/alice/devices/DEVICE')));
   for (const change of [{ fcmToken: '' }, { platform: 'other' }, { osApiLevel: '26' }, { osApiLevel: 25 }, { body: 'forbidden' }]) await denied(setDoc(doc(alice, 'users/alice/devices/DEVICE'), { ...registration, ...change }));
   await allowed(setDoc(doc(alice, 'users/alice/stickerLibrary/owned'), { ownedStickerIds: ['synthetic'], favoriteStickerIds: [], recentStickerIds: [], updatedAt: serverTimestamp() }));
   for (const change of [{ ownedStickerIds: Array(501).fill('x') }, { recentStickerIds: Array(31).fill('x') }, { favoriteStickerIds: ['x'.repeat(64001)] }, { bytes: 'forbidden' }]) await denied(updateDoc(doc(alice, 'users/alice/stickerLibrary/owned'), change));

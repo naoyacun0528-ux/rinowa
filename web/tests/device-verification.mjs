@@ -71,16 +71,23 @@ try {
   assert.ok(await live.deviceStatus(user, 'DEV', curve).then(() => false, error => error.status === 503), '確認できなければ失敗を返す');
   console.log('PASS 回数制限は待ち時間つきのエラーになり、確認できないときは失敗として返す');
 
+  const secret = 'a'.repeat(64);
   calls = respond(() => json({ devices: [{ device: 'DEV', label: 'Chrome（Windows）', platform: 'web', verifiedAt: '2026-10-11T00:00:00Z', current: true }] }));
-  const rows = await live.listDevices(user, 'DEV', curve);
-  assert.deepEqual(calls[0].body, { kind: 'list', device: 'DEV', curve25519: curve });
+  const rows = await live.listDevices(user, 'DEV', curve, secret);
+  assert.deepEqual(calls[0].body, { kind: 'list', device: 'DEV', curve25519: curve, secret });
   assert.equal(rows[0].label, 'Chrome（Windows）');
   calls = respond(() => json({ revoked: true }));
-  assert.equal(await live.revokeDevice(user, 'DEV', curve, 'OLD'), true);
-  assert.deepEqual(calls[0].body, { kind: 'revoke', device: 'DEV', curve25519: curve, target: 'OLD' });
+  assert.equal(await live.revokeDevice(user, 'DEV', curve, 'OLD', secret), true);
+  assert.deepEqual(calls[0].body, { kind: 'revoke', device: 'DEV', curve25519: curve, target: 'OLD', secret });
+  calls = respond(() => json({ removed: true }));
+  assert.equal(await live.unregisterPushDevice(user, 'DEV', curve, 'web-123', secret), true);
+  assert.deepEqual(calls[0].body, { kind: 'unregister-push', device: 'DEV', curve25519: curve, pushDevice: 'web-123', secret });
+  calls = respond(() => json({ erased: true }));
+  assert.equal(await live.eraseAccountDevices(user, 'DEV', curve, secret), true);
+  assert.deepEqual(calls[0].body, { kind: 'erase-account-devices', device: 'DEV', curve25519: curve, secret });
   respond(() => json({ error: 'not_trusted' }, 403));
-  assert.equal(await live.revokeDevice(user, 'DEV', curve, 'OLD').then(() => 0, error => error.status), 403);
-  console.log('PASS 端末の一覧と取り消しは、自分の端末IDと公開鍵を添えて頼み、名前の付いた一覧を受け取る');
+  assert.equal(await live.revokeDevice(user, 'DEV', curve, 'OLD', secret).then(() => 0, error => error.status), 403);
+  console.log('PASS 端末の一覧・取り消し・通知解除・退会削除は、自分の端末ID・公開鍵・合言葉を添えて頼む');
 
   const labelFile = join(dir, 'label.mjs');
   await build({ entryPoints: [resolve('src/deviceLabel.ts')], outfile: labelFile, bundle: true, platform: 'node', format: 'esm', logLevel: 'silent' });
@@ -101,27 +108,43 @@ try {
     const path = parsed.pathname.split('/documents/')[1];
     assert.equal(init.headers.Authorization, 'Bearer owner');
     if (init.method === 'PATCH') { patches.push({ path, url, body: JSON.parse(init.body) }); documents.set(path.split('?')[0], JSON.parse(init.body)); return json({}); }
-    if (path === 'users/u1/trustedDevices' && parsed.searchParams.get('pageSize') === '1') {
-      const found = [...documents.keys()].filter(key => key.startsWith('users/u1/trustedDevices/'));
-      return found.length ? json({ documents: [documents.get(found[0])] }) : json({});
+    if (init.method === 'DELETE') { documents.delete(path.split('?')[0]); return json({}); }
+    if (path.endsWith('/trustedDevices') || path.endsWith('/cryptoDevices') || path.endsWith('/devices')) {
+      const prefix = path + '/';
+      const found = [...documents.entries()].filter(([key]) => key.startsWith(prefix) && !key.slice(prefix.length).includes('/'));
+      const slice = parsed.searchParams.get('pageSize') === '1' ? found.slice(0, 1) : found;
+      return slice.length ? json({ documents: slice.map(([key, value]) => ({ name: `projects/demo/databases/(default)/documents/${key}`, ...value })) }) : json({});
     }
     return documents.has(path) ? json(documents.get(path)) : new Response('{}', { status: 404 });
   });
-  assert.equal(await emulator.deviceStatus(user, 'DEV1', curve), true, 'アカウントで最初の端末は確認なしで通る');
+  const firstStatus = await emulator.checkDeviceStatus(user, 'DEV1', curve);
+  assert.equal(firstStatus.verified, true, 'アカウントで最初の端末は確認なしで通る');
+  assert.match(firstStatus.secret ?? '', /^[0-9a-f]{64}$/, '最初の端末へ64桁の合言葉を自動発行する');
+  const dev1Secret = firstStatus.secret;
   assert.equal(patches.length, 1);
   assert.match(patches[0].url, /updateMask\.fieldPaths=curvePattern/);
+  assert.match(patches[0].url, /updateMask\.fieldPaths=secretHash/);
   assert.equal(await emulator.deviceStatus(user, 'DEV2', curve), false, '2台目は確認が要る');
   assert.equal(patches.length, 1, '通らなかった端末は記録しない');
   assert.equal(await emulator.deviceStatus(user, 'DEV1', curve), true);
   assert.equal(await emulator.deviceStatus(user, 'DEV1', 'B'.repeat(43)), false, '同じIDで公開鍵が違えば通らない');
+  // 合言葉無しの list/revoke はエミュレータでも 403
+  assert.equal(await emulator.listDevices(user, 'DEV1', curve, '').then(() => 0, error => error.status), 403, '合言葉無しの端末一覧は403');
+  assert.equal((await emulator.listDevices(user, 'DEV1', curve, dev1Secret)).length, 1, '合言葉が一致すれば一覧を取得できる');
   assert.deepEqual(await emulator.verifyDeviceCode(user, 'DEV2', curve, '111111'), { verified: false, reason: 'wrong' });
   assert.equal(patches.length, 1, '違うコードでは記録しない');
-  assert.deepEqual(await emulator.verifyDeviceCode(user, 'DEV2', 'a+b/c'.padEnd(43, 'x'), '000000'), { verified: true });
+  const dev2Verified = await emulator.verifyDeviceCode(user, 'DEV2', 'a+b/c'.padEnd(43, 'x'), '000000');
+  assert.equal(dev2Verified.verified, true);
+  assert.match(dev2Verified.secret ?? '', /^[0-9a-f]{64}$/, 'メール確認後にも合言葉を発行する');
   assert.equal(patches.length, 2);
   assert.equal(patches[1].body.fields.curvePattern.stringValue, 'a\\+b\\\\?/c' + 'x'.repeat(38), 'サーバーと同じ照合パターン');
   assert.equal(await emulator.requestDeviceCode(user, 'DEV2', curve), 60);
-  assert.deepEqual(await emulator.verifyDeviceCode(user, 'DEV3', curve, '000000', 'e+d/f'.padEnd(43, 'z')), { verified: true });
+  const dev3Verified = await emulator.verifyDeviceCode(user, 'DEV3', curve, '000000', 'e+d/f'.padEnd(43, 'z'));
+  assert.equal(dev3Verified.verified, true);
   assert.equal(patches[2].body.fields.ed25519Pattern.stringValue, 'e\\+d\\\\?/f' + 'z'.repeat(38), 'ed25519 公開鍵の照合パターンも記録する');
+  documents.set('users/u1/devices/web-push-1', { fields: { fcmToken: { stringValue: 'tok' } } });
+  assert.equal(await emulator.unregisterPushDevice(user, 'DEV1', curve, 'web-push-1', dev1Secret), true);
+  assert.equal(documents.has('users/u1/devices/web-push-1'), false, '合言葉付きで通知登録を削除できる');
   assert.ok(store.every(call => call.url.startsWith('http://127.0.0.1:8080/')), 'エミュレータでは本番へ通信しない');
   console.log('PASS エミュレータでは、サーバーと同じ判定（最初の端末は確認なし、2台目から確認）を再現する');
 } finally {

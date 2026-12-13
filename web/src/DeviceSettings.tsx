@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { WebCrypto } from "./crypto";
-import type { TrustedDevice } from "./deviceVerification";
+import { DeviceVerificationError, type TrustedDevice } from "./deviceVerification";
 
 const dateFormat = new Intl.DateTimeFormat("ja-JP", { year: "numeric", month: "numeric", day: "numeric" });
 
@@ -27,7 +27,14 @@ export function DeviceSettings({ engine, onError }: { engine: WebCrypto | null; 
     engine
       .listDevices()
       .then((rows) => alive && setDevices(rows))
-      .catch(() => alive && onError("端末の一覧を読み込めませんでした"));
+      .catch((error) => {
+        if (!alive) return;
+        onError(
+          error instanceof DeviceVerificationError && error.status === 403
+            ? "この端末の確認情報が古いため表示できません。サインアウトして入り直すと使えるようになります"
+            : "端末の一覧を読み込めませんでした",
+        );
+      });
     return () => {
       alive = false;
     };

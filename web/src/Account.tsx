@@ -394,21 +394,15 @@ export function Account({
       });
     if (profile?.inviteCode)
       await deleteDoc(doc(db, "inviteCodes", profile.inviteCode));
+    // 端末鍵・信頼記録・通知登録はサーバー経由で一括削除する（未確認端末からの直接削除は Rules で禁止）。
+    if (engine) await engine.eraseAccountDevices();
     for (const path of [
-      "devices",
-      "cryptoDevices",
       "settings",
       "stickerLibrary",
       "toDevice",
     ]) {
       const rows = await getDocs(collection(db, "users", user.uid, path));
-      for (const row of rows.docs) {
-        if (path === "cryptoDevices") {
-          const keys = await getDocs(collection(row.ref, "oneTimeKeys"));
-          for (const key of keys.docs) await deleteDoc(key.ref);
-        }
-        await deleteDoc(row.ref);
-      }
+      for (const row of rows.docs) await deleteDoc(row.ref);
     }
     await deleteDoc(doc(db, "users", user.uid, "public", "photo"));
     await disconnectDrive(user);
@@ -510,7 +504,10 @@ export function Account({
             className="row-button danger"
             onClick={() =>
               action(async () => {
-                await disableNotifications(user.uid);
+                await disableNotifications(
+                  user.uid,
+                  engine ? (id) => engine.unregisterPush(id) : undefined,
+                );
                 await saveBackupSettings(user.uid, null);
                 forgetDriveSession(user.uid);
                 await signOut(auth);
@@ -605,6 +602,7 @@ export function Account({
         <NotificationSettings
           uid={user.uid}
           showBody={settings.notificationShowsBody}
+          onUnregisterPush={engine ? (id) => engine.unregisterPush(id) : undefined}
         />
       ) : page === "privacy" ? (
         <>

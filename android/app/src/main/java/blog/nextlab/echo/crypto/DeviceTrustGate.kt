@@ -26,20 +26,26 @@ internal class DeviceTrustGate(
             return
         }
         trust.value = DeviceTrust.Checking
+        var issuedSecret = ""
         trust.value =
             try {
-                if (verification.status(device, curve, ed25519)) DeviceTrust.Trusted
-                else DeviceTrust.Needed
+                val reply = verification.statusWithSecret(device, curve, ed25519)
+                issuedSecret = reply.secret
+                if (reply.verified) DeviceTrust.Trusted else DeviceTrust.Needed
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 CryptoProblems.record("device/status", failure)
                 DeviceTrust.Failed
             }
-        if (trust.value == DeviceTrust.Trusted) remember()
+        if (trust.value == DeviceTrust.Trusted) remember(issuedSecret)
     }
 
-    private suspend fun remember() = withContext(Dispatchers.IO) { store.remember(device, curve) }
+    private suspend fun remember(secret: String = "") =
+        withContext(Dispatchers.IO) { store.remember(device, curve, secret) }
+
+    private suspend fun currentSecret(): String =
+        withContext(Dispatchers.IO) { store.secret(device, curve) }
 
     /** 一覧に出す名前だけをサーバーへ伝える。失敗しても使い続けてよい（次の起動でまた伝える）。 */
     suspend fun describe() {
@@ -58,19 +64,26 @@ internal class DeviceTrustGate(
         withContext(Dispatchers.IO) { store.forget(device, curve) }
     }
 
-    suspend fun list(): List<TrustedDevice> = verification.list(device, curve)
+    suspend fun list(): List<TrustedDevice> = verification.list(device, curve, currentSecret())
 
-    suspend fun revoke(target: String): Boolean = verification.revoke(device, curve, target)
+    suspend fun revoke(target: String): Boolean =
+        verification.revoke(device, curve, target, currentSecret())
+
+    suspend fun unregisterPush(pushDevice: String): Boolean =
+        verification.unregisterPush(device, curve, pushDevice, currentSecret())
+
+    suspend fun eraseAccountDevices(): Boolean =
+        verification.eraseAccountDevices(device, curve, currentSecret())
 
     /** 登録メールへコードを送らせる。返すのは次に送れるまでの秒数。 */
     suspend fun sendCode(): Int = verification.request(device, curve)
 
     suspend fun submitCode(code: String): CodeCheck {
-        val result = verification.verify(device, curve, code.trim(), ed25519)
-        if (result is CodeCheck.Verified) {
+        val reply = verification.verifyWithSecret(device, curve, code.trim(), ed25519)
+        if (reply.result is CodeCheck.Verified) {
             trust.value = DeviceTrust.Trusted
-            remember()
+            remember(reply.secret)
         }
-        return result
+        return reply.result
     }
 }

@@ -52,12 +52,19 @@ import {
 } from "./historySync";
 import { pushSettings, savePushKeys } from "./pushStorage";
 import {
-  deviceStatus,
+  checkDeviceStatus,
+  eraseAccountDevices,
   listDevices,
   requestDeviceCode,
   revokeDevice,
+  unregisterPushDevice,
   verifyDeviceCode,
 } from "./deviceVerification";
+import {
+  deleteDeviceSecret,
+  loadDeviceSecret,
+  saveDeviceSecret,
+} from "./deviceSecretStore";
 
 const matrixUser = (uid: string) => `@${uid}:lowan.local`;
 const matrixRoom = (id: string) => `!${id}:lowan.local`;
@@ -126,7 +133,7 @@ export class WebCrypto {
       if (localStorage.getItem(this.trustCacheKey()) === "1") {
         this.trustState = "trusted";
         // 起動を待たせずに、一覧に出す名前だけをサーバーへ伝える。取り消しは watchRevocation が見る。
-        void deviceStatus(this.signedInUser(), this.device, this.identityCurve(), this.identityEd25519()).catch(() => {});
+        void checkDeviceStatus(this.signedInUser(), this.device, this.identityCurve(), this.identityEd25519()).catch(() => {});
         return;
       }
     } catch {
@@ -134,14 +141,16 @@ export class WebCrypto {
     }
     this.trustState = "checking";
     try {
-      this.trustState = (await deviceStatus(
+      const result = await checkDeviceStatus(
         this.signedInUser(),
         this.device,
         this.identityCurve(),
         this.identityEd25519(),
-      ))
-        ? "trusted"
-        : "needed";
+      );
+      this.trustState = result.verified ? "trusted" : "needed";
+      if (result.verified && result.secret) {
+        await saveDeviceSecret(this.uid, this.device, this.identityCurve(), result.secret);
+      }
     } catch {
       this.trustState = "failed";
     }
@@ -162,16 +171,27 @@ export class WebCrypto {
         } catch {
           /* 消せなくても、サーバーが断るので鍵は公開できない。 */
         }
+        void deleteDeviceSecret(this.uid, this.device, this.identityCurve()).catch(() => {});
         onRevoked();
       },
       () => {},
     );
   }
-  listDevices() {
-    return listDevices(this.signedInUser(), this.device, this.identityCurve());
+  async listDevices() {
+    const secret = await loadDeviceSecret(this.uid, this.device, this.identityCurve());
+    return listDevices(this.signedInUser(), this.device, this.identityCurve(), secret);
   }
-  revokeDevice(target: string) {
-    return revokeDevice(this.signedInUser(), this.device, this.identityCurve(), target);
+  async revokeDevice(target: string) {
+    const secret = await loadDeviceSecret(this.uid, this.device, this.identityCurve());
+    return revokeDevice(this.signedInUser(), this.device, this.identityCurve(), target, secret);
+  }
+  async unregisterPush(pushDevice: string) {
+    const secret = await loadDeviceSecret(this.uid, this.device, this.identityCurve());
+    return unregisterPushDevice(this.signedInUser(), this.device, this.identityCurve(), pushDevice, secret);
+  }
+  async eraseAccountDevices() {
+    const secret = await loadDeviceSecret(this.uid, this.device, this.identityCurve());
+    return eraseAccountDevices(this.signedInUser(), this.device, this.identityCurve(), secret);
   }
   /** 登録メールへコードを送らせる。返すのは次に送れるまでの秒数。 */
   sendDeviceCode() {
@@ -190,6 +210,9 @@ export class WebCrypto {
       this.identityEd25519(),
     );
     if (result.verified) {
+      if (result.secret) {
+        await saveDeviceSecret(this.uid, this.device, this.identityCurve(), result.secret);
+      }
       this.trustState = "trusted";
       this.rememberTrust();
     }

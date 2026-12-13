@@ -1051,6 +1051,23 @@ await check('non-enc messages cannot smuggle ciphertext or cross-kind fields', a
   }));
 });
 
+await check('client cannot delete cryptoDevices or list/delete push devices or list trustedDevices', async () => {
+  await assertFails(deleteDoc(doc(alice, 'users', ALICE, 'cryptoDevices', 'DEV_PIN')));
+  await assertSucceeds(getDoc(doc(alice, 'users', ALICE, 'trustedDevices', 'DEV_PIN')));
+  await assertFails(getDocs(collection(alice, 'users', ALICE, 'trustedDevices')));
+  const pushRef = doc(alice, 'users', ALICE, 'devices', 'push_dev_1');
+  await assertSucceeds(setDoc(pushRef, {
+    fcmToken: 'tok-synthetic-1',
+    platform: 'android',
+    osApiLevel: 35,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(getDoc(pushRef));
+  await assertFails(getDocs(collection(alice, 'users', ALICE, 'devices')));
+  await assertFails(deleteDoc(pushRef));
+  await assertFails(getDoc(doc(bob, 'users', ALICE, 'devices', 'push_dev_1')));
+});
+
 await testEnv.cleanup();
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

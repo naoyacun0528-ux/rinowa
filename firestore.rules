@@ -207,7 +207,11 @@ service cloud.firestore {
       // server/push.php はここと conversations しか読まない。
       // → docs/DIRECT_ARCHITECTURE.md §5.2
       match /devices/{deviceId} {
-        allow read, delete: if signedIn() && userId == uid();
+        // 自分の端末IDの通知登録状態を確認する個別取得（get）だけ許す。
+        // 一覧（list）と削除（delete）は未確認端末からのFCMトークン覗き見・他端末の通知停止を防ぐため、
+        // 合言葉を持つ確認済み端末からのサーバー経由（device-verify.php）のみとする。
+        allow get: if signedIn() && userId == uid();
+        allow list, delete: if false;
         allow create, update: if signedIn() && userId == uid() && deviceId.size() <= 128
           && incoming().keys().hasOnly(['fcmToken', 'platform', 'osApiLevel', 'updatedAt'])
           && incoming().fcmToken is string && incoming().fcmToken.size() > 0 && incoming().fcmToken.size() <= 4096
@@ -229,7 +233,8 @@ service cloud.firestore {
       // 「読めるもの」と「読めてはいけないもの」を同じ文書に入れない。
       match /cryptoDevices/{deviceId} {
         allow read: if signedIn();
-        allow delete: if signedIn() && userId == uid();
+        // 公開鍵の削除は端末取り消し・退会時を含め、合言葉を持つ確認済み端末からのサーバー経由のみ許す。
+        allow delete: if false;
         allow create, update: if signedIn()
           && userId == uid()
           && incoming().keys().hasOnly(['deviceId', 'json', 'updatedAt'])
@@ -246,11 +251,11 @@ service cloud.firestore {
           && trustedKey(userId, deviceId, incoming().json);
       }
 
-      // メールのコードで確認済みの端末。本人は読めるが、書けるのはサーバーだけ。
+      // メールのコードで確認済みの端末。本人は自分の端末の失効監視（get）だけでき、一覧と書き込みはサーバーだけ。
       // サーバーの資格情報は Rules を迂回できるので、そこから書く。
       match /trustedDevices/{deviceId} {
-        allow read: if signedIn() && userId == uid();
-        allow write: if false;
+        allow get: if signedIn() && userId == uid();
+        allow list, write: if false;
       }
 
       // ワンタイム鍵。相手が **1つ取って消す**。

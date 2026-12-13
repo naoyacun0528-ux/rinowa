@@ -167,6 +167,11 @@ export async function eraseAccountStorage(uid: string) {
       ["rinowa-backup-snapshot", "snapshots"],
       ["rinowa-push-settings", "settings"],
     ].map(([db, store]) => deleteRows(db, store, (key) => key === uid)),
+    deleteRows(
+      "rinowa-device-secrets",
+      "secrets",
+      (key) => typeof key === "string" && key.startsWith(`${uid}:`),
+    ),
     deleteRows("rinowa-threads", "threads", (key) => {
       try {
         return typeof key === "string" && JSON.parse(key)[0] === uid;

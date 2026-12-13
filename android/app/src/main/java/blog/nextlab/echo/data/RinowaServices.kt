@@ -66,6 +66,8 @@ class RinowaServices(
     val driveBackups: DriveBackupErasure? = null,
     private val context: android.content.Context? = null,
     private val firestore: com.google.firebase.firestore.FirebaseFirestore? = null,
+    private val unregisterPushRemote: (suspend (UserId, String) -> Unit)? = null,
+    private val eraseAccountDevicesRemote: (suspend (UserId) -> Unit)? = null,
 ) {
     suspend fun registerPushToken(owner: UserId) {
         val ctx = context ?: return
@@ -75,7 +77,14 @@ class RinowaServices(
 
     suspend fun unregisterPushToken(owner: UserId) {
         val ctx = context ?: return
-        val db = firestore ?: return
-        PushTokenRegistrar.unregister(ctx, db, owner)
+        val remove = unregisterPushRemote ?: return
+        PushTokenRegistrar.unregister(ctx) { pushId -> remove(owner, pushId) }
+    }
+
+    suspend fun eraseAccountDevices(owner: UserId) {
+        val erase = eraseAccountDevicesRemote ?: return
+        blog.nextlab.echo
+            .cancellableResult { erase(owner) }
+            .onFailure { blog.nextlab.echo.crypto.CryptoProblems.record("account/erase-devices", it) }
     }
 }

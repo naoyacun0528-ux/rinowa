@@ -12,8 +12,13 @@ export type TrustedDevice = {
   current: boolean;
 };
 
+export type StatusResult = {
+  verified: boolean;
+  secret?: string;
+};
+
 export type VerifyResult =
-  | { verified: true }
+  | { verified: true; secret?: string }
   | { verified: false; reason: "wrong" | "expired" | "locked" | "none" };
 
 /** サーバーが断ったとき。retryAfter は待つ秒数。 */
@@ -75,10 +80,23 @@ async function emulatorRequest(path: string, init?: RequestInit) {
 const curvePattern = (curve: string) =>
   curve.replaceAll("+", "\\+").replaceAll("/", "\\\\?/");
 
+async function secretHashHex(uid: string, device: string, secret: string) {
+  const bytes = new TextEncoder().encode(`rinowa-device-secret-v1:${uid}:${device}:${secret}`);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function randomSecretHex() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 async function emulatorTrust(uid: string, device: string, curve: string, ed25519 = "") {
+  const secret = randomSecretHex();
   const fields: Record<string, { stringValue?: string; timestampValue?: string; booleanValue?: boolean }> = {
     curve25519: { stringValue: curve },
     curvePattern: { stringValue: curvePattern(curve) },
+    secretHash: { stringValue: await secretHashHex(uid, device, secret) },
     verifiedAt: { timestampValue: new Date().toISOString() },
     revoked: { booleanValue: false },
     label: { stringValue: deviceLabel() },
@@ -99,24 +117,37 @@ async function emulatorTrust(uid: string, device: string, curve: string, ed25519
     },
   );
   if (status !== 200) throw new Error("emulator-trust-failed");
+  return secret;
 }
 
-async function emulatorStatus(uid: string, device: string, curve: string, ed25519 = "") {
+async function emulatorStatus(uid: string, device: string, curve: string, ed25519 = ""): Promise<StatusResult> {
   const stored = await emulatorRequest(`users/${uid}/trustedDevices/${device}`);
-  if (stored.status === 200)
-    return (
+  if (stored.status === 200) {
+    const ok =
       stored.body.fields?.revoked?.booleanValue !== true &&
       stored.body.fields?.curve25519?.stringValue === curve &&
-      (!ed25519 || !stored.body.fields?.ed25519?.stringValue || stored.body.fields.ed25519.stringValue === ed25519)
-    );
+      (!ed25519 || !stored.body.fields?.ed25519?.stringValue || stored.body.fields.ed25519.stringValue === ed25519);
+    return { verified: ok };
+  }
   const any = await emulatorRequest(`users/${uid}/trustedDevices?pageSize=1`);
-  if (any.body?.documents?.length) return false;
-  await emulatorTrust(uid, device, curve, ed25519);
-  return true;
+  if (any.body?.documents?.length) return { verified: false };
+  const secret = await emulatorTrust(uid, device, curve, ed25519);
+  return { verified: true, secret };
 }
 
-async function emulatorList(uid: string, device: string, curve: string) {
-  if (!(await emulatorStatus(uid, device, curve)))
+async function emulatorTrustedWithSecret(uid: string, device: string, curve: string, secret: string) {
+  if (!/^[0-9a-f]{64}$/.test(secret)) return false;
+  const stored = await emulatorRequest(`users/${uid}/trustedDevices/${device}`);
+  if (stored.status !== 200) return false;
+  const fields = stored.body?.fields;
+  if (fields?.revoked?.booleanValue === true) return false;
+  if (fields?.curve25519?.stringValue !== curve) return false;
+  const expected = fields?.secretHash?.stringValue ?? "";
+  return expected !== "" && expected === (await secretHashHex(uid, device, secret));
+}
+
+async function emulatorList(uid: string, device: string, curve: string, secret: string) {
+  if (!(await emulatorTrustedWithSecret(uid, device, curve, secret)))
     throw new DeviceVerificationError(403);
   const { body } = await emulatorRequest(`users/${uid}/trustedDevices?pageSize=100`);
   type Row = { name: string; fields?: Record<string, { stringValue?: string; booleanValue?: boolean; timestampValue?: string }> };
@@ -135,8 +166,8 @@ async function emulatorList(uid: string, device: string, curve: string) {
     .sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt));
 }
 
-async function emulatorRevoke(uid: string, device: string, curve: string, target: string) {
-  if (!(await emulatorStatus(uid, device, curve)) || target === device)
+async function emulatorRevoke(uid: string, device: string, curve: string, target: string, secret: string) {
+  if (!(await emulatorTrustedWithSecret(uid, device, curve, secret)) || target === device)
     throw new DeviceVerificationError(target === device ? 400 : 403);
   const mask = ["revoked", "revokedAt"].map((field) => `updateMask.fieldPaths=${field}`).join("&");
   await emulatorRequest(`users/${uid}/trustedDevices/${target}?${mask}`, {
@@ -152,13 +183,48 @@ async function emulatorRevoke(uid: string, device: string, curve: string, target
   return true;
 }
 
+async function emulatorUnregisterPush(uid: string, device: string, curve: string, pushDevice: string, secret: string) {
+  if (!(await emulatorTrustedWithSecret(uid, device, curve, secret)))
+    throw new DeviceVerificationError(403);
+  await emulatorRequest(`users/${uid}/devices/${encodeURIComponent(pushDevice)}`, { method: "DELETE" });
+  return true;
+}
+
+async function emulatorEraseAllDevices(uid: string, device: string, curve: string, secret: string) {
+  if (!(await emulatorTrustedWithSecret(uid, device, curve, secret)))
+    throw new DeviceVerificationError(403);
+  type DocRow = { name: string };
+  const strip = (name: string) => name.split("/documents/")[1] ?? "";
+  for (const col of ["cryptoDevices", "trustedDevices", "devices"]) {
+    const { body } = await emulatorRequest(`users/${uid}/${col}?pageSize=100`);
+    for (const row of (body?.documents ?? []) as DocRow[]) {
+      const rel = strip(row.name);
+      if (!rel) continue;
+      if (col === "cryptoDevices") {
+        const otks = await emulatorRequest(`${rel}/oneTimeKeys?pageSize=300`);
+        for (const key of (otks.body?.documents ?? []) as DocRow[]) {
+          const keyRel = strip(key.name);
+          if (keyRel) await emulatorRequest(keyRel, { method: "DELETE" });
+        }
+      }
+      await emulatorRequest(rel, { method: "DELETE" });
+    }
+  }
+  return true;
+}
+
 // --- 本番 ------------------------------------------------------------------
 
-/** 確認済みの端末の一覧。確認済みの端末からしか見られない。 */
-export async function listDevices(user: User, device: string, curve25519: string) {
-  if (emulated()) return emulatorList(user.uid, device, curve25519);
+/** 確認済みの端末の一覧。合言葉を持つ確認済みの端末からしか見られない。 */
+export async function listDevices(user: User, device: string, curve25519: string, secret = "") {
+  if (emulated()) return emulatorList(user.uid, device, curve25519, secret);
   return (
-    await call<{ devices: TrustedDevice[] }>(user, { kind: "list", device, curve25519 })
+    await call<{ devices: TrustedDevice[] }>(user, {
+      kind: "list",
+      device,
+      curve25519,
+      ...(secret ? { secret } : {}),
+    })
   ).devices;
 }
 
@@ -166,34 +232,85 @@ export async function listDevices(user: User, device: string, curve25519: string
  * 別の端末を取り消す。その端末の暗号鍵が消え、新しいメッセージの鍵が渡らなくなる。
  * 取り消された端末は、次に開いたときにメールの認証コードが要る。
  */
-export async function revokeDevice(user: User, device: string, curve25519: string, target: string) {
-  if (emulated()) return emulatorRevoke(user.uid, device, curve25519, target);
+export async function revokeDevice(user: User, device: string, curve25519: string, target: string, secret = "") {
+  if (emulated()) return emulatorRevoke(user.uid, device, curve25519, target, secret);
   return (
-    await call<{ revoked: boolean }>(user, { kind: "revoke", device, curve25519, target })
+    await call<{ revoked: boolean }>(user, {
+      kind: "revoke",
+      device,
+      curve25519,
+      target,
+      ...(secret ? { secret } : {}),
+    })
   ).revoked;
 }
 
+/** 通知登録（FCM トークン）をサーバー経由で削除する。 */
+export async function unregisterPushDevice(
+  user: User,
+  device: string,
+  curve25519: string,
+  pushDevice: string,
+  secret = "",
+) {
+  if (emulated()) return emulatorUnregisterPush(user.uid, device, curve25519, pushDevice, secret);
+  return (
+    await call<{ removed: boolean }>(user, {
+      kind: "unregister-push",
+      device,
+      curve25519,
+      pushDevice,
+      ...(secret ? { secret } : {}),
+    })
+  ).removed;
+}
+
+/** 退会時にサーバー管理下の端末鍵・信頼記録・通知登録をまとめて削除する。 */
+export async function eraseAccountDevices(
+  user: User,
+  device: string,
+  curve25519: string,
+  secret = "",
+) {
+  if (emulated()) return emulatorEraseAllDevices(user.uid, device, curve25519, secret);
+  return (
+    await call<{ erased: boolean }>(user, {
+      kind: "erase-account-devices",
+      device,
+      curve25519,
+      ...(secret ? { secret } : {}),
+    })
+  ).erased;
+}
+
 /**
- * この端末が確認済みか。サーバーが答える。
- * このアカウントで最初の端末は、守る相手がいないので、サーバーがその場で確認済みにする。
+ * この端末が確認済みか。サーバーが答える（最初の端末なら自動発行の合言葉も返す）。
  */
+export async function checkDeviceStatus(
+  user: User,
+  device: string,
+  curve25519: string,
+  ed25519 = "",
+): Promise<StatusResult> {
+  if (emulated()) return emulatorStatus(user.uid, device, curve25519, ed25519);
+  const reply = await call<{ verified: boolean; secret?: string }>(user, {
+    kind: "status",
+    device,
+    curve25519,
+    ...(ed25519 ? { ed25519 } : {}),
+    label: deviceLabel(),
+    platform: "web",
+  });
+  return reply.secret ? { verified: reply.verified, secret: reply.secret } : { verified: reply.verified };
+}
+
 export async function deviceStatus(
   user: User,
   device: string,
   curve25519: string,
   ed25519 = "",
 ) {
-  if (emulated()) return emulatorStatus(user.uid, device, curve25519, ed25519);
-  return (
-    await call<{ verified: boolean }>(user, {
-      kind: "status",
-      device,
-      curve25519,
-      ...(ed25519 ? { ed25519 } : {}),
-      label: deviceLabel(),
-      platform: "web",
-    })
-  ).verified;
+  return (await checkDeviceStatus(user, device, curve25519, ed25519)).verified;
 }
 
 /** 登録メールへ6桁のコードを送らせる。返すのは次に送れるまでの秒数。 */
@@ -220,10 +337,10 @@ export async function verifyDeviceCode(
 ): Promise<VerifyResult> {
   if (emulated()) {
     if (code !== EMULATOR_CODE) return { verified: false, reason: "wrong" };
-    await emulatorTrust(user.uid, device, curve25519, ed25519);
-    return { verified: true };
+    const secret = await emulatorTrust(user.uid, device, curve25519, ed25519);
+    return { verified: true, secret };
   }
-  const reply = await call<{ verified: boolean; reason?: string }>(user, {
+  const reply = await call<{ verified: boolean; secret?: string; reason?: string }>(user, {
     kind: "verify",
     device,
     curve25519,
@@ -233,7 +350,9 @@ export async function verifyDeviceCode(
     platform: "web",
   });
   return reply.verified
-    ? { verified: true }
+    ? reply.secret
+      ? { verified: true, secret: reply.secret }
+      : { verified: true }
     : {
         verified: false,
         reason:

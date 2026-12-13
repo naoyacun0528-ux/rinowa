@@ -94,6 +94,27 @@ final class TrustedDevices
         return in_array($value, ['android', 'web'], true) ? $value : '';
     }
 
+    /** 端末ごとの合言葉の形式（サーバー発行の64桁16進・256bit乱数）。 */
+    public static function validSecret(string $value): bool
+    {
+        return (bool) preg_match('/^[0-9a-f]{64}$/', $value);
+    }
+
+    /** 通知登録の端末ID（UUIDやweb-UUID）。 */
+    public static function validPushDevice(string $value): bool
+    {
+        return (bool) preg_match('/^[A-Za-z0-9_.-]{1,128}$/', $value);
+    }
+
+    /**
+     * Firestore へ保存する合言葉のハッシュ。生の合言葉はサーバーにも Firestore にも残さない。
+     * trustedDevices は本人から読めるため、生値を置くとパスワードを知るだけの端末に盗まれる。
+     */
+    public static function secretHash(string $uid, string $device, string $secret): string
+    {
+        return hash('sha256', 'rinowa-device-secret-v1:' . $uid . ':' . $device . ':' . $secret);
+    }
+
     public function trust(
         string $uid,
         string $device,
@@ -102,9 +123,9 @@ final class TrustedDevices
         string $label = '',
         string $platform = '',
         string $ed25519 = '',
-    ): void {
-        $this->withAccountLock($uid, function () use ($uid, $device, $curve, $now, $label, $platform, $ed25519): void {
-            $this->writeTrust($uid, $device, $curve, $now, $label, $platform, $ed25519);
+    ): string {
+        return $this->withAccountLock($uid, function () use ($uid, $device, $curve, $now, $label, $platform, $ed25519): string {
+            return $this->writeTrust($uid, $device, $curve, $now, $label, $platform, $ed25519);
         });
     }
 
@@ -116,10 +137,12 @@ final class TrustedDevices
         string $label,
         string $platform,
         string $ed25519,
-    ): void {
+    ): string {
+        $secret = bin2hex(random_bytes(32));
         $fields = [
             'curve25519' => ['stringValue' => $curve],
             'curvePattern' => ['stringValue' => self::curvePattern($curve)],
+            'secretHash' => ['stringValue' => self::secretHash($uid, $device, $secret)],
             'verifiedAt' => ['timestampValue' => gmdate('Y-m-d\TH:i:s\Z', $now)],
             'revoked' => ['booleanValue' => false],
         ];
@@ -130,6 +153,7 @@ final class TrustedDevices
         if ($label !== '') $fields['label'] = ['stringValue' => $label];
         if ($platform !== '') $fields['platform'] = ['stringValue' => $platform];
         $this->patch($uid, $device, $fields);
+        return $secret;
     }
 
     /** 名前が変わっていれば書き直す（移行で記録した端末には名前が無いため）。 */
@@ -183,19 +207,57 @@ final class TrustedDevices
             ]);
             $keys = $this->base . '/users/' . rawurlencode($uid) . '/cryptoDevices/' . rawurlencode($device);
             // ワンタイム鍵は親を消しても残るので、先に消す。数が多くても止まらないよう、回数に上限を置く。
-            for ($page = 0; $page < 20; $page++) {
-                [$status, $reply] = ($this->http)('GET', $keys . '/oneTimeKeys?pageSize=300&mask.fieldPaths=__name__', null);
-                if ($status === 404) break;
-                if ($status !== 200) throw new RuntimeException('trusted_devices_unavailable');
-                $names = array_values(array_filter(array_map(static fn($row) => $row['name'] ?? null, $reply['documents'] ?? []), 'is_string'));
-                if ($names === []) break;
-                [$status] = ($this->http)('POST', $this->base . ':commit', ['writes' => array_map(static fn(string $name) => ['delete' => $name], $names)]);
-                if ($status !== 200) throw new RuntimeException('trusted_devices_unavailable');
-            }
+            $this->deleteCollection($keys . '/oneTimeKeys');
             [$status] = ($this->http)('DELETE', $keys, null);
             if ($status !== 200 && $status !== 404) throw new RuntimeException('trusted_devices_unavailable');
             return true;
         });
+    }
+
+    /** この端末の通知登録（FCM トークン）をサーバー経由で消す。 */
+    public function unregisterPush(string $uid, string $pushDevice): bool
+    {
+        if (!self::validPushDevice($pushDevice)) throw new InvalidArgumentException('invalid_push_device');
+        $url = $this->base . '/users/' . rawurlencode($uid) . '/devices/' . rawurlencode($pushDevice);
+        [$status] = ($this->http)('DELETE', $url, null);
+        if ($status !== 200 && $status !== 404) throw new RuntimeException('trusted_devices_unavailable');
+        return $status === 200;
+    }
+
+    /** 退会時に、サーバー管理下の端末鍵・ワンタイム鍵・信頼記録・通知登録をまとめて消す。 */
+    public function eraseAllDevices(string $uid): void
+    {
+        $this->withAccountLock($uid, function () use ($uid): void {
+            $userRoot = $this->base . '/users/' . rawurlencode($uid);
+            for ($page = 0; $page < 20; $page++) {
+                [$status, $reply] = ($this->http)('GET', $userRoot . '/cryptoDevices?pageSize=100&mask.fieldPaths=__name__', null);
+                if ($status === 404) break;
+                if ($status !== 200) throw new RuntimeException('trusted_devices_unavailable');
+                $names = array_values(array_filter(array_map(static fn($row) => $row['name'] ?? null, $reply['documents'] ?? []), 'is_string'));
+                if ($names === []) break;
+                foreach ($names as $name) {
+                    $devId = rawurldecode(basename($name));
+                    $this->deleteCollection($userRoot . '/cryptoDevices/' . rawurlencode($devId) . '/oneTimeKeys');
+                }
+                [$status] = ($this->http)('POST', $this->base . ':commit', ['writes' => array_map(static fn(string $name) => ['delete' => $name], $names)]);
+                if ($status !== 200) throw new RuntimeException('trusted_devices_unavailable');
+            }
+            $this->deleteCollection($userRoot . '/trustedDevices');
+            $this->deleteCollection($userRoot . '/devices');
+        });
+    }
+
+    private function deleteCollection(string $collectionUrl, int $maxPages = 20): void
+    {
+        for ($page = 0; $page < $maxPages; $page++) {
+            [$status, $reply] = ($this->http)('GET', $collectionUrl . '?pageSize=300&mask.fieldPaths=__name__', null);
+            if ($status === 404) break;
+            if ($status !== 200) throw new RuntimeException('trusted_devices_unavailable');
+            $names = array_values(array_filter(array_map(static fn($row) => $row['name'] ?? null, $reply['documents'] ?? []), 'is_string'));
+            if ($names === []) break;
+            [$status] = ($this->http)('POST', $this->base . ':commit', ['writes' => array_map(static fn(string $name) => ['delete' => $name], $names)]);
+            if ($status !== 200) throw new RuntimeException('trusted_devices_unavailable');
+        }
     }
 
     private function patch(string $uid, string $device, array $fields): void
@@ -211,6 +273,36 @@ final class TrustedDevices
      * - 記録のある端末は、記録の公開鍵と一致するときだけ。同じIDで鍵が違えば別の端末として扱う。
      * - 記録が1台も無いアカウントの最初の端末は、守る相手がいないのでその場で確認済みにする。
      */
+    /**
+     * この端末が確認なしで使ってよいか。最初の端末として新規登録した場合は合言葉も返す。
+     * @return array{verified:bool, secret:string}
+     */
+    public function checkWithSecret(
+        string $uid,
+        string $device,
+        string $curve,
+        int $now,
+        string $label = '',
+        string $platform = '',
+        string $ed25519 = '',
+    ): array {
+        // 最初の端末の自動確認は、同一アカウントへの同時2要求で2台とも通る競合を防ぐため直列化する。
+        return $this->withAccountLock($uid, function () use ($uid, $device, $curve, $now, $label, $platform, $ed25519): array {
+            $stored = $this->record($uid, $device);
+            $known = $stored === null || ($stored['revoked']['booleanValue'] ?? false) === true ? null : ($stored['curve25519']['stringValue'] ?? null);
+            if (is_string($known) && $known !== '') {
+                if (!hash_equals($known, $curve)) return ['verified' => false, 'secret' => ''];
+                $knownEd = $stored['ed25519']['stringValue'] ?? '';
+                if ($knownEd !== '' && $ed25519 !== '' && !hash_equals($knownEd, $ed25519)) return ['verified' => false, 'secret' => ''];
+                $this->describe($uid, $device, $stored, $label, $platform);
+                return ['verified' => true, 'secret' => ''];
+            }
+            if ($this->hasAny($uid)) return ['verified' => false, 'secret' => ''];
+            $secret = $this->writeTrust($uid, $device, $curve, $now, $label, $platform, $ed25519);
+            return ['verified' => true, 'secret' => $secret];
+        });
+    }
+
     public function check(
         string $uid,
         string $device,
@@ -220,21 +312,7 @@ final class TrustedDevices
         string $platform = '',
         string $ed25519 = '',
     ): bool {
-        // 最初の端末の自動確認は、同一アカウントへの同時2要求で2台とも通る競合を防ぐため直列化する。
-        return $this->withAccountLock($uid, function () use ($uid, $device, $curve, $now, $label, $platform, $ed25519): bool {
-            $stored = $this->record($uid, $device);
-            $known = $stored === null || ($stored['revoked']['booleanValue'] ?? false) === true ? null : ($stored['curve25519']['stringValue'] ?? null);
-            if (is_string($known) && $known !== '') {
-                if (!hash_equals($known, $curve)) return false;
-                $knownEd = $stored['ed25519']['stringValue'] ?? '';
-                if ($knownEd !== '' && $ed25519 !== '' && !hash_equals($knownEd, $ed25519)) return false;
-                $this->describe($uid, $device, $stored, $label, $platform);
-                return true;
-            }
-            if ($this->hasAny($uid)) return false;
-            $this->writeTrust($uid, $device, $curve, $now, $label, $platform, $ed25519);
-            return true;
-        });
+        return $this->checkWithSecret($uid, $device, $curve, $now, $label, $platform, $ed25519)['verified'];
     }
 
     /**
@@ -265,11 +343,19 @@ final class TrustedDevices
         }
     }
 
-    /** 確認済みで、公開鍵も一致するか。最初の端末として登録することはしない。 */
-    public function trusted(string $uid, string $device, string $curve): bool
+    /**
+     * 確認済みで、公開鍵と端末固有の合言葉まで一致するか。最初の端末として登録することはしない。
+     * 公開値（端末ID・公開鍵）だけでは他人がなりすませるため、確認時に自動発行した合言葉の照合を必須とする。
+     */
+    public function trusted(string $uid, string $device, string $curve, string $secret = ''): bool
     {
-        $stored = $this->curveOf($uid, $device);
-        return $stored !== null && hash_equals($stored, $curve);
+        if (!self::validSecret($secret)) return false;
+        $stored = $this->record($uid, $device);
+        if ($stored === null || ($stored['revoked']['booleanValue'] ?? false) === true) return false;
+        $known = $stored['curve25519']['stringValue'] ?? '';
+        $storedHash = $stored['secretHash']['stringValue'] ?? '';
+        if ($known === '' || $storedHash === '') return false;
+        return hash_equals($known, $curve) && hash_equals($storedHash, self::secretHash($uid, $device, $secret));
     }
 
     private function document(string $uid, string $device): string

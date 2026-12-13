@@ -1,6 +1,6 @@
 import { appCheckHeaders } from './attestation';
 import { getMessaging, getToken, isSupported } from 'firebase/messaging';
-import { deleteDoc, doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { app, auth, db } from './firebase';
 import pushConfig from './push-config.json';
 import { homeScreen, iphoneBrowser } from './browserSupport';
@@ -41,8 +41,12 @@ export async function enableNotifications(uid: string) {
   const settings = (await getDoc(doc(db, 'users', uid, 'settings', 'app'))).data();
   await setPushPreferences(uid, true, settings?.notificationShowsBody !== false);
 }
-export async function disableNotifications(uid: string) {
-  await deleteDoc(doc(db, 'users', uid, 'devices', deviceId()));
+export async function disableNotifications(
+  uid: string,
+  unregisterRemote?: (pushDevice: string) => Promise<unknown>,
+) {
+  // 通知登録の削除は確認済み端末の合言葉付きでサーバー経由にする（Firestore の直接削除は未確認端末を締め出すため禁止）。
+  if (unregisterRemote) await unregisterRemote(deviceId());
   // アプリの既存の worker で購読を解除する。開いたばかりの設定画面で
   // Firebase の deleteToken を呼ぶと、既定の /firebase-messaging-sw.js を登録しようとすることがある。
   // 通知を切る・退会するためだけに、トークンや worker を作らない。

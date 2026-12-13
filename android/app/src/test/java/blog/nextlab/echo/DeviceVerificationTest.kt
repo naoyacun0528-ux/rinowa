@@ -134,4 +134,44 @@ class DeviceVerificationTest {
         assertEquals(ed, sent[1].getString("ed25519"))
         assertFalse(sent[2].has("ed25519"))
     }
+
+    @Test
+    fun secretIsIssuedAndSentForDeviceManagementAndCleanup() = runBlocking {
+        val secret = "a".repeat(64)
+        val sent = mutableListOf<JSONObject>()
+        val api =
+            client(sent) { body ->
+                when (body.getString("kind")) {
+                    "status" -> ok("""{"verified":true,"secret":"$secret"}""")
+                    "verify" -> ok("""{"verified":true,"secret":"$secret"}""")
+                    "list" -> ok("""{"devices":[]}""")
+                    "revoke" -> ok("""{"revoked":true}""")
+                    "unregister-push" -> ok("""{"removed":true}""")
+                    "erase-account-devices" -> ok("""{"erased":true}""")
+                    else -> ok("""{}""")
+                }
+            }
+        val status = api.statusWithSecret("DEV", curve)
+        assertTrue(status.verified)
+        assertEquals(secret, status.secret)
+
+        val verified = api.verifyWithSecret("DEV", curve, "123456")
+        assertEquals(CodeCheck.Verified, verified.result)
+        assertEquals(secret, verified.secret)
+
+        api.list("DEV", curve, secret)
+        assertEquals(secret, sent[2].getString("secret"))
+
+        assertTrue(api.revoke("DEV", curve, "OLD", secret))
+        assertEquals(secret, sent[3].getString("secret"))
+
+        assertTrue(api.unregisterPush("DEV", curve, "push-uuid", secret))
+        assertEquals("unregister-push", sent[4].getString("kind"))
+        assertEquals("push-uuid", sent[4].getString("pushDevice"))
+        assertEquals(secret, sent[4].getString("secret"))
+
+        assertTrue(api.eraseAccountDevices("DEV", curve, secret))
+        assertEquals("erase-account-devices", sent[5].getString("kind"))
+        assertEquals(secret, sent[5].getString("secret"))
+    }
 }

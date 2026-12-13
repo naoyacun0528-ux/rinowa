@@ -108,6 +108,10 @@ private constructor(
 
     suspend fun revokeDevice(target: String): Boolean = gate.revoke(target)
 
+    suspend fun unregisterPush(pushDevice: String): Boolean = gate.unregisterPush(pushDevice)
+
+    suspend fun eraseAccountDevices(): Boolean = gate.eraseAccountDevices()
+
     suspend fun sendDeviceCode(): Int = gate.sendCode()
 
     suspend fun submitDeviceCode(code: String): CodeCheck = gate.submitCode(code)

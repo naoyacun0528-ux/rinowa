@@ -471,6 +471,12 @@ class RinowaApplication : Application() {
                     push = PushSender(FirebaseAuth.getInstance()),
                     context = this,
                     firestore = firestore,
+                    unregisterPushRemote = { owner, pushId ->
+                        cryptoEngine(owner)?.unregisterPush(pushId)
+                    },
+                    eraseAccountDevicesRemote = { owner ->
+                        cryptoEngine(owner)?.eraseAccountDevices()
+                    },
                 )
         }
 

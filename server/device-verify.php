@@ -30,17 +30,30 @@ try {
     $platform = TrustedDevices::platform((string) ($input['platform'] ?? ''));
 
     $trusted = TrustedDevices::live();
-    // 確認済みか。このアカウントで最初の端末なら、守る相手がいないのでその場で確認済みにする。
+    // 確認済みか。このアカウントで最初の端末なら、守る相手がいないのでその場で確認済みにし合言葉を返す。
     if ($kind === 'status') {
-        echo json_encode(['verified' => $trusted->check($uid, $device, $curve, time(), $label, $platform, $ed25519)]); exit;
+        $checked = $trusted->checkWithSecret($uid, $device, $curve, time(), $label, $platform, $ed25519);
+        $reply = ['verified' => $checked['verified']];
+        if ($checked['secret'] !== '') $reply['secret'] = $checked['secret'];
+        echo json_encode($reply); exit;
     }
-    // 端末の一覧と取り消しは、確認済みの端末からだけ。
-    // パスワードを知っているだけの新しい端末に、本人の端末を締め出させない。
-    if ($kind === 'list' || $kind === 'revoke') {
-        if (!$trusted->trusted($uid, $device, $curve)) fail(403, 'not_trusted');
+    // 端末の一覧・取り消し・通知登録解除・退会時の端末情報削除は、合言葉を持つ確認済み端末からだけ。
+    // パスワードや公開鍵（cryptoDevices）を知るだけの未確認端末に、本人の端末を締め出させない。
+    if ($kind === 'list' || $kind === 'revoke' || $kind === 'unregister-push' || $kind === 'erase-account-devices') {
+        $secret = (string) ($input['secret'] ?? '');
+        if (!$trusted->trusted($uid, $device, $curve, $secret)) fail(403, 'not_trusted');
         if ($kind === 'list') {
             $rows = array_map(static fn(array $row): array => $row + ['current' => $row['device'] === $device], $trusted->list($uid));
             echo json_encode(['devices' => $rows], JSON_UNESCAPED_UNICODE); exit;
+        }
+        if ($kind === 'unregister-push') {
+            $pushDevice = (string) ($input['pushDevice'] ?? '');
+            if (!TrustedDevices::validPushDevice($pushDevice)) fail(400, 'bad_request');
+            echo json_encode(['removed' => $trusted->unregisterPush($uid, $pushDevice)]); exit;
+        }
+        if ($kind === 'erase-account-devices') {
+            $trusted->eraseAllDevices($uid);
+            echo json_encode(['erased' => true]); exit;
         }
         $target = (string) ($input['target'] ?? '');
         if (!DeviceVerification::validDevice($target)) fail(400, 'bad_request');
@@ -91,8 +104,8 @@ try {
     if ($kind === 'verify') {
         $result = $verification->verify($uid, $device, $curve, (string) ($input['code'] ?? ''), time());
         if ($result !== 'ok') { echo json_encode(['verified' => false, 'reason' => $result]); exit; }
-        $trusted->trust($uid, $device, $curve, time(), $label, $platform, $ed25519);
-        echo json_encode(['verified' => true]); exit;
+        $secret = $trusted->trust($uid, $device, $curve, time(), $label, $platform, $ed25519);
+        echo json_encode(['verified' => true, 'secret' => $secret]); exit;
     }
 } catch (Throwable $error) {
     // 原因は記録し、利用者へはコードだけ返す。コードやメールアドレスは書かない。

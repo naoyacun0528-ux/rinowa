@@ -92,6 +92,8 @@ class AuthViewModel(
     private val lookupDriveBackup: suspend () -> String? = { null },
     /** ドライブのバックアップをすべて消す。削除画面で本人が選んだときだけ呼ぶ。 */
     private val eraseDriveBackups: suspend () -> Result<Int> = { Result.success(0) },
+    /** 退会時にサーバー管理下の端末鍵・信頼記録・通知登録をまとめて消す。 */
+    private val eraseRemoteDevices: suspend (UserId) -> Unit = {},
 ) : ViewModel() {
 
     val state = repository.state
@@ -334,7 +336,15 @@ class AuthViewModel(
                                 },
                             )
                 },
-                forgetPush = { currentUserId()?.let { forgetThisDevice(it) } },
+                forgetPush = {
+                    currentUserId()?.let { uid ->
+                        forgetThisDevice(uid)
+                        withTimeoutOrNull(FORGET_DEVICE_TIMEOUT_MS) {
+                            runCatching { eraseRemoteDevices(uid) }
+                                .onFailure { android.util.Log.w(LOG, "端末鍵のサーバー削除に失敗", it) }
+                        }
+                    }
+                },
                 delete = { repository.deleteAccount() },
             )
         }

@@ -6,7 +6,15 @@ import { disableNotifications, enableNotifications, notificationEnabled, notific
 import { iphoneBrowser } from './browserSupport';
 import { InstallGuide, useHomeScreen } from './InstallGuide';
 
-export function NotificationSettings({ uid, showBody }: { uid: string; showBody: boolean }) {
+export function NotificationSettings({
+  uid,
+  showBody,
+  onUnregisterPush,
+}: {
+  uid: string;
+  showBody: boolean;
+  onUnregisterPush?: (pushDevice: string) => Promise<unknown>;
+}) {
   const [enabled, setEnabled] = useState(false), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const installed = useHomeScreen();
   const needsHomeScreen = iphoneBrowser() && !installed;
@@ -21,7 +29,7 @@ export function NotificationSettings({ uid, showBody }: { uid: string; showBody:
     setBusy(true); setMessage(enabled ? '通知をオフにしています…' : '通知を設定しています…');
     try {
       // 通信より前、タップの直後に呼ぶ（そうしないとブラウザが許可を求めさせない）。
-      if (enabled) await disableNotifications(uid); else await enableNotifications(uid);
+      if (enabled) await disableNotifications(uid, onUnregisterPush); else await enableNotifications(uid);
       setEnabled(!enabled); setMessage(enabled ? 'このブラウザの通知をオフにしました' : 'このブラウザの通知をオンにしました');
     } catch (error) { setMessage(friendlyMessage(error, '通知を設定できませんでした')); }
     finally { setBusy(false); }
