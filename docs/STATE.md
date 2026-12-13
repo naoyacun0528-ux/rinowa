@@ -1,6 +1,10 @@
 # いまどこにいるか
 
-<!-- docs-current: android=0.24.0 web=3.2.16 -->
+<!-- docs-current: android=0.24.1 web=3.2.16 -->
+
+## 2026-12-13: Android 0.24.1 / Web 3.2.16（セキュリティ強化と本番反映）
+
+P0セキュリティ修正（Firestore Rules の `ed25519` 固定・時刻/異種フィールド検証、Web `pushPreview.ts` の送信者/信頼状態検証、Android 退会時のキャッシュ平文メディア掃除、PHP `TrustedDevices.php` のアカウント単位排他ロックと `device-verify.php` 鍵生成ロック、`ice.php` の secrets 優先読込）、匿名フィードバック移行（投稿ごとの SHA-256 `authorHash`・`votes/{voterHash}`）、端末ごとの自動合言葉トークン（`secretHash` 照合・Keystore/WebCrypto 暗号化保存）、および通知登録・公開鍵削除のサーバー経由化と Rules 厳格化（`devices` list/delete・`cryptoDevices` delete・`trustedDevices` list 禁止）を実施。Android Gradle 単体試験、Web ビルド＋Node 試験、Firestore Rules 151+152 件、XServer 実 PHP 8.5.13 上のサーバー試験 23 本を通過し、Web 3.2.16・PHP・Rules・Android 0.24.1（アプリ内更新案内含む）を本番へ反映。
 
 ## 2026-10-11: Android 0.23.6〜0.24.0 / Web 3.2.16
 
@@ -63,7 +67,7 @@ iPhone実機の長時間中断の事例、Android↔Webの共有、OS許可・�
 
 
 <!-- stamp:version -->
-**0.24.0 - 2026-10-12**
+**0.24.1 - 2026-12-13**
 <!-- /stamp:version -->
 
 この行は `tools/release.ps1` が書き込みます。**手で書かないでください。**
