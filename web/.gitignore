@@ -1,0 +1,7 @@
+node_modules/
+dist/
+dist-measure/
+*.tsbuildinfo
+
+public/sw.js
+.env.local

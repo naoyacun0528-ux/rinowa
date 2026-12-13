@@ -1,0 +1,26 @@
+Options -Indexes
+# Keep the application and its update page byte-for-byte as built on XServer.
+XPagespeed off
+# wasm は text/javascript として配る。前段のサーバーは、この種類なら圧縮し、application/wasm は圧縮しない（約8MBが約1/4になる）。
+# 受け取る側は、種類に関係なくバイト列として読む（src/cryptoWasm.ts）。
+AddType text/javascript .wasm
+AddType application/manifest+json .webmanifest
+<FilesMatch "^files-[a-f0-9]{20}\.json$">
+  Require all granted
+</FilesMatch>
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css application/javascript text/javascript application/wasm application/manifest+json
+</IfModule>
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "camera=(self), microphone=(self), display-capture=(self)"
+  Header always set X-Frame-Options "DENY"
+  Header always set Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com https://apis.google.com https://www.google.com https://www.gstatic.com https://www.recaptcha.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com https://www.gstatic.com; media-src 'self' blob:; font-src 'self'; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com https://fcm.googleapis.com https://firebaseappcheck.googleapis.com https://recaptchaenterprise.googleapis.com https://www.googleapis.com https://content.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://apis.google.com https://echo-cfe37.firebaseapp.com https://www.google.com https://www.recaptcha.net; frame-src 'self' https://accounts.google.com https://www.google.com https://apis.google.com https://echo-cfe37.firebaseapp.com https://www.recaptcha.net; worker-src 'self' blob:; manifest-src 'self'; form-action 'self'; upgrade-insecure-requests"
+  <FilesMatch "^(index\.html|repair\.html|update\.js|sw\.js|manifest\.webmanifest|icon-[0-9]+\.png|release\.json)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+  <FilesMatch "(-[A-Za-z0-9_-]{8,}\.(js|css|wasm)|(shell|launch)-[a-f0-9]{20}\.html|files-[a-f0-9]{20}\.json)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+</IfModule>

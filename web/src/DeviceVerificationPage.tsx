@@ -1,0 +1,149 @@
+import { useEffect, useState } from "react";
+import type { WebCrypto } from "./crypto";
+import { DeviceVerificationError } from "./deviceVerification";
+
+const REASONS = {
+  wrong: "コードが違います。もう一度確認してください。",
+  expired: "コードの期限が切れました。もう一度送ってください。",
+  locked: "間違いが続いたため、このコードは無効になりました。もう一度送ってください。",
+  none: "先にコードを送ってください。",
+} as const;
+
+function failure(error: unknown) {
+  if (error instanceof DeviceVerificationError) {
+    if (error.status === 429)
+      return "続けて送りすぎました。しばらくしてからお試しください。";
+    if (error.status === 409)
+      return "登録されているメールアドレスがありません。";
+    if (error.status === 503)
+      return "いまコードを送れません。しばらくしてからお試しください。";
+  }
+  return "接続できませんでした。もう一度お試しください。";
+}
+
+/**
+ * 新しい端末でログインするときの確認。
+ * 登録メールに届く6桁のコードを入力するまで、アプリには入れない。すでに使っている端末には出ない。
+ */
+export function DeviceVerificationPage({
+  engine,
+  onTrusted,
+  onSignOut,
+}: {
+  engine: WebCrypto;
+  onTrusted: () => void;
+  onSignOut: () => void;
+}) {
+  const [failed, setFailed] = useState(engine.trustState === "failed");
+  const [sent, setSent] = useState(false);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [wait, setWait] = useState(0);
+  useEffect(() => {
+    if (wait <= 0) return;
+    const timer = window.setTimeout(() => setWait(wait - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [wait]);
+
+  const retry = () => {
+    setBusy(true);
+    void engine.ensureTrusted().finally(() => {
+      setBusy(false);
+      if (engine.trustState === "trusted") onTrusted();
+      else setFailed(engine.trustState === "failed");
+    });
+  };
+  const send = () => {
+    setBusy(true);
+    setMessage("");
+    void engine
+      .sendDeviceCode()
+      .then((seconds) => {
+        setSent(true);
+        setWait(seconds);
+      })
+      .catch((error) => setMessage(failure(error)))
+      .finally(() => setBusy(false));
+  };
+  const confirm = () => {
+    setBusy(true);
+    setMessage("");
+    void engine
+      .submitDeviceCode(code)
+      .then((result) => {
+        if (result.verified) {
+          onTrusted();
+          return;
+        }
+        setMessage(REASONS[result.reason]);
+        if (result.reason !== "wrong") setSent(false);
+        setCode("");
+      })
+      .catch((error) => setMessage(failure(error)))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div className="auth-page">
+      <div className="auth-card">
+        <h1>新しい端末の確認</h1>
+        {failed ? (
+          <>
+            <p role="alert">端末の確認に接続できませんでした。</p>
+            <button className="primary wide" disabled={busy} onClick={retry}>
+              もう一度試す
+            </button>
+          </>
+        ) : !sent ? (
+          <>
+            <p>
+              この端末では初めてのログインです。安全のため、登録メールアドレスに届く認証コードを確認します。
+            </p>
+            <button className="primary wide" disabled={busy} onClick={send}>
+              認証コードをメールで送る
+            </button>
+          </>
+        ) : (
+          <>
+            <p>
+              登録メールアドレスに6桁の認証コードを送りました。10分以内に入力してください。
+            </p>
+            <label className="field-label">
+              認証コード
+              <input
+                className="field"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                disabled={busy}
+                value={code}
+                onChange={(event) =>
+                  setCode(event.target.value.replace(/\D/g, ""))
+                }
+              />
+            </label>
+            <button
+              className="primary wide"
+              disabled={busy || code.length !== 6}
+              onClick={confirm}
+            >
+              確認してログイン
+            </button>
+            <button
+              className="row-button"
+              disabled={busy || wait > 0}
+              onClick={send}
+            >
+              {wait > 0 ? `コードを再送する（${wait}秒後）` : "コードを再送する"}
+            </button>
+          </>
+        )}
+        {message && <p role="alert">{message}</p>}
+        <button className="row-button" disabled={busy} onClick={onSignOut}>
+          ログアウト
+        </button>
+      </div>
+    </div>
+  );
+}
