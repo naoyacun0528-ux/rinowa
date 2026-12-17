@@ -1,6 +1,6 @@
 # いまどこにいるか
 
-<!-- docs-current: android=0.28.0 web=3.6.0 -->
+<!-- docs-current: android=0.28.1 web=3.6.0 -->
 
 ## 2026-12-17: Android 0.28.0 / Web 3.6.0（読めないメッセージを消す・自動更新の修正）
 
@@ -144,7 +144,7 @@ iPhone実機の長時間中断の事例、Android↔Webの共有、OS許可・�
 
 
 <!-- stamp:version -->
-**0.28.0 - 2026-12-17**
+**0.28.1 - 2026-12-17**
 <!-- /stamp:version -->
 
 この行は `tools/release.ps1` が書き込みます。**手で書かないでください。**
