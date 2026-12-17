@@ -252,7 +252,9 @@ service cloud.firestore {
         allow delete: if false;
         allow create, update: if signedIn()
           && userId == uid()
-          && incoming().keys().hasOnly(['deviceId', 'json', 'updatedAt'])
+          && incoming().keys().hasOnly(['deviceId', 'json', 'updatedAt', 'fallback'])
+          && (!('fallback' in incoming())
+            || (incoming().fallback is string && incoming().fallback.size() <= 2048))
           && incoming().deviceId is string
           && incoming().deviceId == deviceId
           && incoming().deviceId.size() <= 64
@@ -286,9 +288,9 @@ service cloud.firestore {
       // 取得は必ずトランザクションで行うこと——同じ鍵が2人に渡ると、
       // その2人に対して同じ鍵材料が使われます。
       //
-      // **既知の弱点: 誰でも他人の鍵を空にできます。** 枯渇させる嫌がらせが可能。
-      // Olm の fallback key（枯渇時に使う再利用可能な鍵）がこれを吸収します。
-      // レート制限はサーバが無いと書けないので、Prototype 2 の課題として残します。
+      // ここは他人が空にできます。空のときは、端末の文書の `fallback`
+      // （Olm の fallback key。何度でも使え、本人しか書けない）でセッションを張ります。
+      // 確かめる試験: web/tests/fallback-key.mjs
       match /cryptoDevices/{deviceId}/oneTimeKeys/{keyId} {
         allow read: if signedIn();
         allow create, update: if signedIn()

@@ -155,8 +155,9 @@ private constructor(
     suspend fun devicesOf(user: UserId): List<DeviceFingerprint> = pumpingLock.withLock {
         withContext(Dispatchers.IO) {
             val matrixUser = CryptoIds.matrixUser(user)
+            val counts = keyCounts()
             sdk {
-                applySync(changed = listOf(matrixUser))
+                applySync(changed = listOf(matrixUser), counts = counts)
                 machine.updateTrackedUsers(listOf(matrixUser))
             }
             pumpRequests()
@@ -225,8 +226,12 @@ private constructor(
             }
         }
 
+    /** 最後に分かっている、公開中のワンタイム鍵の数。 */
+    @Volatile private var lastCounts: Map<String, Int> = emptyMap()
+
     /**
      * SDK に「届いたもの」を渡す。events・counts 以外はいつも同じで、変わった端末の利用者だけが違う。
+     * counts に書かないと SDK は在庫0とみなして鍵を作り足すので、必ず分かっている数を渡す。
      * [sdk] の中で呼ぶこと（ロックを持ったまま）。
      */
     private fun applySync(
@@ -242,7 +247,8 @@ private constructor(
                     left = emptyList(),
                 ),
             keyCounts = counts,
-            unusedFallbackKeys = null,
+            // 渡すと、エンジンが fallback key を作って週1回入れ替える。null だと一度も作らない。
+            unusedFallbackKeys = listOf(CryptoTransport.SIGNED_CURVE),
             nextBatchToken = "",
             decryptionSettings = DEFAULT_DECRYPTION,
         )
@@ -280,6 +286,8 @@ private constructor(
                 when (request) {
                     is Request.KeysUpload -> {
                         val reply = net.rinowa.app.data.StartupClock.span("UPLOAD_KEYS") { transport.uploadKeys(me, deviceId, request.body) }
+                        val count = JSONObject(reply).getJSONObject("one_time_key_counts").getInt(CryptoTransport.SIGNED_CURVE)
+                        lastCounts = mapOf(CryptoTransport.SIGNED_CURVE to count)
                         mark(request.requestId, RequestType.KEYS_UPLOAD, reply)
                     }
 
@@ -342,23 +350,24 @@ private constructor(
      *
      * 部屋の鍵はここを通って入る。つまり、これを走らせていないというだけで メッセージが開けない。だから復号の前に呼ぶ（定期実行ではなく）。
      */
-    /** 最後に在庫を数えた時刻。数えないあいだは空を返す。 */
+    /** 最後に在庫を数えた時刻。 */
     private var countedAtMs = 0L
 
     /**
      * エンジンに渡す在庫の数。
      *
-     * 毎回数えると受信のたびに Firestore の集計が1回増える。エンジンが要るのは 「減ってきたら作り足す」の判断だけなので、間隔を空けても足りる。起動直後は
+     * 間隔の内側では、前に数えた値を返す。毎回数えると受信のたびに Firestore の集計が1回増える。エンジンが要るのは 「減ってきたら作り足す」の判断だけなので、間隔を空けても足りる。起動直後は
      * [countedAtMs] が 0 なので必ず1回数える。移行後の端末はそこで気づく。
      */
     private suspend fun keyCounts(): Map<String, Int> {
         val now = System.currentTimeMillis()
-        if (now - countedAtMs < COUNT_INTERVAL_MS) return emptyMap()
+        if (lastCounts.isNotEmpty() && now - countedAtMs < COUNT_INTERVAL_MS) return lastCounts
         val count = net.rinowa.app.data.StartupClock.span("ONE_TIME_KEY_COUNT") { transport.oneTimeKeyCount(me, deviceId) }
-        // 数えられなかった回は伝えない。推測をエンジンの前提にしない。
-        if (count < 0) return emptyMap()
+        // 数えられなかった回は、前に分かった数のまま。
+        if (count < 0) return lastCounts
         countedAtMs = now
-        return mapOf(CryptoTransport.SIGNED_CURVE to count)
+        lastCounts = mapOf(CryptoTransport.SIGNED_CURVE to count)
+        return lastCounts
     }
 
     suspend fun receive(): Unit = receivingLock.withLock {
@@ -378,8 +387,9 @@ private constructor(
             // 空だからと早く帰っていると、**鍵を使い切った端末は永久に気づけない**。
             // 誰もセッションを張れないので to-device も届かず、受信箱は空のまま。
             // 「何も来ていない」と「もう誰も来られない」が同じ見た目になる。
+            val due = System.currentTimeMillis() - countedAtMs >= COUNT_INTERVAL_MS
             val counts = keyCounts()
-            if (events == EMPTY_EVENTS && counts.isEmpty()) return@withContext
+            if (events == EMPTY_EVENTS && !due) return@withContext
 
             var received = false
             lock.withLock {
@@ -484,8 +494,9 @@ private constructor(
         val plans = pumpingLock.withLock {
             withContext(Dispatchers.IO) {
                 val self = CryptoIds.matrixUser(me)
+                val counts = keyCounts()
                 sdk {
-                    applySync(changed = listOf(self))
+                    applySync(changed = listOf(self), counts = counts)
                     machine.updateTrackedUsers(listOf(self))
                 }
                 pumpRequests()
@@ -718,10 +729,11 @@ private constructor(
             // 症状は静かで正確だった。shareRoomKey は要求0件を返し、相手1人・端末1台と
             // 報告し、送信側は自分のメッセージを問題なく読め、受信側はずっと 🔒。
             // この件数を出力していたから見つかった。
+            val counts = keyCounts()
             net.rinowa.app
                 .cancellableResult {
                     sdk {
-                        applySync(changed = users)
+                        applySync(changed = users, counts = counts)
                     }
                 }
                 .onFailure {

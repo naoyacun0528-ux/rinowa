@@ -57,16 +57,20 @@ class CryptoTransport(
     suspend fun uploadKeys(me: UserId, deviceId: String, body: String): String {
         val parsed = JSONObject(body)
 
-        parsed.optJSONObject("device_keys")?.let { deviceKeys ->
+        val deviceKeys = parsed.optJSONObject("device_keys")
+        val fallback = parsed.optJSONObject("fallback_keys")?.takeIf { it.length() > 0 }
+        if (deviceKeys != null || fallback != null) {
+            val fields =
+                mutableMapOf<String, Any>(
+                    FIELD_DEVICE_ID to deviceId,
+                    FIELD_UPDATED_AT to FieldValue.serverTimestamp(),
+                )
+            deviceKeys?.let { fields[FIELD_JSON] = it.toString() }
+            fallback?.let { fields[FIELD_FALLBACK] = it.toString() }
+            // fallback key だけを入れ替える回もある。merge にして、書かない項目を消さない。
             cryptoDevices(me)
                 .document(deviceId)
-                .set(
-                    mapOf(
-                        FIELD_DEVICE_ID to deviceId,
-                        FIELD_JSON to deviceKeys.toString(),
-                        FIELD_UPDATED_AT to FieldValue.serverTimestamp(),
-                    )
-                )
+                .set(fields, com.google.firebase.firestore.SetOptions.merge())
                 .await()
         }
 
@@ -280,7 +284,22 @@ class CryptoTransport(
                 .getOrNull()
             if (result != null) return candidate.id.restoredFromFirestore() to result
         }
-        return null
+        return fallbackKey(user, deviceId)
+    }
+
+    /**
+     * ワンタイム鍵が尽きたときに使う、何度でも使える鍵。消さずに読むだけ。
+     *
+     * ワンタイム鍵は他人が消せる（取る側が消す作りのため）。これが無いと、全部消された端末には
+     * 誰も新しくセッションを張れない。こちらは端末の文書にあり、書き換えも削除も本人しかできない。
+     */
+    private suspend fun fallbackKey(user: UserId, deviceId: String): Pair<String, String>? {
+        val published =
+            cryptoDevices(user).document(deviceId).get().await().getString(FIELD_FALLBACK)
+                ?: return null
+        val keys = JSONObject(published)
+        val id = keys.keys().asSequence().firstOrNull() ?: return null
+        return id to keys.getJSONObject(id).toString()
     }
 
     // ---------------------------------------------------------------- to-device
@@ -485,6 +504,7 @@ class CryptoTransport(
 
         const val FIELD_DEVICE_ID = "deviceId"
         const val FIELD_JSON = "json"
+        const val FIELD_FALLBACK = "fallback"
         const val FIELD_UPDATED_AT = "updatedAt"
         const val FIELD_SENDER_ID = "senderId"
         const val FIELD_EVENT_TYPE = "eventType"

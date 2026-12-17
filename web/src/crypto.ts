@@ -25,6 +25,7 @@ import {
   collection,
   doc,
   getCountFromServer,
+  getDoc,
   getDocs,
   getDocsFromCache,
   limit,
@@ -391,15 +392,29 @@ export class WebCrypto {
     return this.keyCount;
   }
 
+  /** エンジンに渡す在庫の数。書かないとエンジンは0個とみなし、呼ぶたびに鍵を作り足す。 */
+  private async keyCounts() {
+    return new Map([["signed_curve25519", await this.oneTimeCount(false)]]);
+  }
+
   private async upload(body: string): Promise<string> {
     const data = JSON.parse(body);
     const batch = writeBatch(db);
-    if (data.device_keys)
-      batch.set(doc(this.devices(this.uid), this.device), {
-        deviceId: this.device,
-        json: JSON.stringify(data.device_keys),
-        updatedAt: serverTimestamp(),
-      });
+    const fallback = Object.keys(data.fallback_keys || {}).length
+      ? JSON.stringify(data.fallback_keys)
+      : null;
+    // fallback key だけを入れ替える回もある。merge にして、書かない項目を消さない。
+    if (data.device_keys || fallback)
+      batch.set(
+        doc(this.devices(this.uid), this.device),
+        {
+          deviceId: this.device,
+          ...(data.device_keys && { json: JSON.stringify(data.device_keys) }),
+          ...(fallback && { fallback }),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
     for (const [id, value] of Object.entries(data.one_time_keys || {})) {
       batch.set(doc(this.oneTime(this.uid, this.device), keyId(id)), {
         json: JSON.stringify(value),
@@ -471,6 +486,12 @@ export class WebCrypto {
           };
           break;
         }
+        if (result[id]?.[device]) continue;
+        // ワンタイム鍵が尽きている（他人に全部消された場合も）。何度でも使える fallback key で始める。
+        const published = (await getDoc(doc(this.devices(uid), device))).data()
+          ?.fallback;
+        if (typeof published === "string")
+          (result[id] ||= {})[device] = JSON.parse(published);
       }
     }
     return JSON.stringify({ one_time_keys: result, failures: {} });
@@ -593,7 +614,8 @@ export class WebCrypto {
         JSON.stringify(events),
         new DeviceLists([], []),
         new Map([["signed_curve25519", count]]),
-        undefined,
+        // 渡すと、エンジンが fallback key を作って週1回入れ替える。
+        new Set(["signed_curve25519"]),
         settings(),
       ),
     );
@@ -688,6 +710,7 @@ export class WebCrypto {
     const signature = `${conversationId}|${[...members].sort().join(",")}`;
     const revision = this.deviceRevision;
     if (Date.now() - (this.prepared.get(signature) || 0) > 60000) {
+      const counts = await this.keyCounts();
       await this.exclusive(() =>
         this.machine.receiveSyncChanges(
           "[]",
@@ -695,7 +718,7 @@ export class WebCrypto {
             users.map((uid) => new UserId(uid.toString())),
             [],
           ),
-          new Map(),
+          counts,
           undefined,
           settings(),
         ),
@@ -959,11 +982,12 @@ export class WebCrypto {
     if (!pending.length) return;
     const plans = await this.transport(async () => {
       const self = new UserId(matrixUser(this.uid));
+      const counts = await this.keyCounts();
       await this.exclusive(() =>
         this.machine.receiveSyncChanges(
           "[]",
           new DeviceLists([self], []),
-          new Map(),
+          counts,
           undefined,
           settings(),
         ),
@@ -1066,11 +1090,12 @@ export class WebCrypto {
   devicesOf(uid: string) {
     return this.transport(async () => {
       const user = new UserId(matrixUser(uid));
+      const counts = await this.keyCounts();
       await this.exclusive(() =>
         this.machine.receiveSyncChanges(
           "[]",
           new DeviceLists([user], []),
-          new Map(),
+          counts,
           undefined,
           settings(),
         ),
