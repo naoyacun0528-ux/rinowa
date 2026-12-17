@@ -172,6 +172,17 @@ class EntryCacheTest {
         val hash = ContentHash.of(bytes).value
         // ProfilePhotos の公開の保存場所の約束は、IncomingCallService も使っている。
         File(folder, "avatars").apply { mkdirs() }.resolve("$hash.webp").writeBytes(bytes)
+        // CI には google-services.json が無い。通信はしないので、中身はダミーでよい。
+        if (com.google.firebase.FirebaseApp.getApps(base).isEmpty()) {
+            com.google.firebase.FirebaseApp.initializeApp(
+                base,
+                com.google.firebase.FirebaseOptions.Builder()
+                    .setApplicationId("1:1:android:1")
+                    .setApiKey("unused")
+                    .setProjectId("rinowa-test")
+                    .build(),
+            )
+        }
         val photos = ProfilePhotos(context, FirebaseFirestore.getInstance())
         val peer = UserId("synthetic-avatar")
         val instrumentation = InstrumentationRegistry.getInstrumentation()

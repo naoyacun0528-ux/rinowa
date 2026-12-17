@@ -8,3 +8,6 @@
 -keep class kotlinx.coroutines.** { *; }
 -keep class androidx.media3.** { *; }
 -keep class com.google.firebase.firestore.FirebaseFirestore { *; }
+-keep class com.google.firebase.FirebaseApp { *; }
+-keep class com.google.firebase.FirebaseOptions { *; }
+-keep class com.google.firebase.FirebaseOptions$Builder { *; }

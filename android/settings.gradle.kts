@@ -8,7 +8,10 @@ pluginManagement {
             }
         }
         mavenCentral()
-        gradlePluginPortal()
+        // Kotlin のプラグインの目録は Portal にもあるが中身が別物で、そちらから取ると検証に落ちる。
+        gradlePluginPortal {
+            content { excludeGroupByRegex("org\\.jetbrains\\.kotlin.*") }
+        }
     }
 }
 
