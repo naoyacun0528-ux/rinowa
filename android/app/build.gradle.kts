@@ -58,14 +58,18 @@ android {
         targetSdk = 37
         // 版の付け方: 修正や小さな追加は末尾を上げる（0.1.0 → 0.1.1）。
         // 大きな新機能は真ん中を上げる（0.1.x → 0.2.0）。outputs/README.md と合わせること。
-        versionCode = 153
-        versionName = "0.27.1"
+        versionCode = 154
+        versionName = "0.28.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "APP_CHECK_ENABLED", appCheckEnabled.toString())
         buildConfigField("boolean", "IN_APP_UPDATE", inAppUpdate.toString())
         // 外すときは、すでに宣言している別の権限に置き換える（同じ権限の重複は1つにまとめられる）。
         manifestPlaceholders["installPermission"] =
             if (inAppUpdate) "android.permission.REQUEST_INSTALL_PACKAGES" else "android.permission.ACCESS_NETWORK_STATE"
+        // これが無いと、USER_ACTION_NOT_REQUIRED を指定しても Android は黙って確認の画面を挟む。
+        manifestPlaceholders["silentUpdatePermission"] =
+            if (inAppUpdate) "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"
+            else "android.permission.ACCESS_NETWORK_STATE"
         if (!firebaseConfigured) resValue("string", "default_web_client_id", "000000000000-fixture.apps.googleusercontent.com")
     }
 

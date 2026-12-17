@@ -232,6 +232,7 @@ export async function eraseAccountStorage(uid: string) {
         `rinowa-web-device:${uid}`,
         `rinowa-setup-step:${uid}`,
         `rinowa-history-approval:${uid}`,
+        `rinowa-hide-unreadable:${uid}`,
       ].includes(key);
       const ledger =
         key.startsWith(`rinowa-web-mailbox:${uid}:`) ||

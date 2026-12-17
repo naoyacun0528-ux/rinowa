@@ -100,6 +100,13 @@ fun ChatListScreen(
     val conversations by
         (viewModel?.conversations ?: remember { MutableStateFlow(emptyList()) })
             .collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val hiddenBefore by
+        remember(viewModel) {
+                viewModel?.let { net.rinowa.app.data.HiddenUnreadable.before(context, it.meId) }
+                    ?: MutableStateFlow(0L)
+            }
+            .collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize().background(colors.background)) {
         ChatListTopBar(
@@ -138,6 +145,7 @@ fun ChatListScreen(
                 items(conversations, key = { it.id.value }) { conversation ->
                     ConversationRow(
                         conversation = conversation,
+                        hiddenBefore = hiddenBefore,
                         photo =
                             viewModel?.let { model ->
                                 // revision を読むことで、描いたあとに届いた画像も出る。
@@ -483,6 +491,7 @@ private fun ChatListTopBar(
 @Composable
 private fun ConversationRow(
     conversation: Conversation,
+    hiddenBefore: Long,
     photo: ImageBitmap?,
     onClick: () -> Unit,
 ) {
@@ -499,13 +508,14 @@ private fun ConversationRow(
                 ),
         onClick = onClick,
     ) {
-        ConversationRowContent(conversation, colors, type, unread, photo)
+        ConversationRowContent(conversation, hiddenBefore, colors, type, unread, photo)
     }
 }
 
 @Composable
 private fun ConversationRowContent(
     conversation: Conversation,
+    hiddenBefore: Long,
     colors: RinowaColors,
     type: RinowaTypography,
     unread: Boolean,
@@ -544,7 +554,15 @@ private fun ConversationRowContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text =
-                        if (conversation.previewIsOutgoing) {
+                        if (
+                            conversation.preview.value ==
+                                net.rinowa.app.data.MessageRepository.LOCKED_PREVIEW &&
+                                conversation.lastTimestampMs < hiddenBefore
+                        ) {
+                            androidx.compose.ui.res.stringResource(
+                                net.rinowa.app.R.string.conversation_nothing_to_show
+                            )
+                        } else if (conversation.previewIsOutgoing) {
                             if (
                                 conversation.preview.value ==
                                     net.rinowa.app.data.MessageRepository.LOCKED_PREVIEW

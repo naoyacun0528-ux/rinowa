@@ -79,6 +79,24 @@ try {
   assert.equal(await b.locator('.messages .pending-message').count(), 0);
   console.log('PASS: readable messages stay visible with a slim sync bar for the rest.');
 
+  await b.getByRole('button', { name: '読めないメッセージを消す', exact: true }).click({ timeout: 30000 });
+  await b.getByRole('button', { name: 'やめる', exact: true }).click();
+  assert.equal(await b.locator('.thread-sync').count(), 1);
+  await b.getByRole('button', { name: '読めないメッセージを消す', exact: true }).click();
+  await b.getByRole('button', { name: '消す', exact: true }).click();
+  await b.locator('.thread-sync').waitFor({ state: 'detached', timeout: 10000 });
+  assert.equal(await b.locator('.messages').getByText(second, { exact: true }).count(), 1);
+  const kept = await get(`http://127.0.0.1:8080/v1/${target.name}`);
+  assert.equal(kept.fields.ciphertext.stringValue, locked);
+  console.log('PASS: unreadable messages can be cleared from view; readable ones and the server copy stay.');
+
+  await b.reload();
+  await b.locator('.chat-item').first().click();
+  await b.locator('.messages').getByText(second, { exact: true }).waitFor({ timeout: 30000 });
+  await b.waitForTimeout(3000);
+  assert.equal(await b.locator('.thread-sync').count(), 0);
+  console.log('PASS: cleared messages stay cleared after a reload.');
+
   await write(original);
   await b.locator('.messages').getByText(first, { exact: true }).waitFor({ timeout: 30000 });
   await b.locator('.thread-sync').waitFor({ state: 'detached', timeout: 30000 });

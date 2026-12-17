@@ -40,6 +40,12 @@
     <string name="media_photo">写真</string>
     <string name="media_video">動画</string>
     <string name="message_locked_retry">このメッセージをまだ開けません · 再試行</string>
+    <string name="message_locked_hide">読めないメッセージを消す</string>
+    <string name="message_locked_hide_title">読めないメッセージを消しますか？</string>
+    <string name="message_locked_hide_body">すべての会話から、この端末で読めないメッセージをまとめて消します。\n\n相手や、ほかの端末からは消えません。あとでバックアップを復元したり鍵が届いたりすれば、また表示されます。</string>
+    <string name="message_locked_hide_confirm">消す</string>
+    <string name="message_locked_hide_cancel">やめる</string>
+    <string name="conversation_nothing_to_show">表示できるメッセージはありません</string>
     <string name="message_row_invalid_payload">このメッセージを開けません</string>
     <string name="message_read">既読</string>
     <string name="reaction_retract_message">送信を取り消す</string>

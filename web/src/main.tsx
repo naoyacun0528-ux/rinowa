@@ -44,6 +44,7 @@ import { PeerProfile } from "./PeerProfile";
 import { PhotoEditor } from "./PhotoEditor";
 import { ChatMessage } from "./ChatMessage";
 import { ThreadSync, awaitingText } from "./ThreadSync";
+import { loadHiddenBefore, saveHiddenBefore } from "./hiddenUnreadable";
 import { SendButton } from "./SendButton";
 import { formatDay, formatTime, formatListTime, dayKey } from "./format";
 import { BrandMark } from "./BrandMark";
@@ -343,10 +344,46 @@ function App() {
     (row) => row.owner === user?.uid && row.conversation === current?.id,
   );
   const threadMessages = visibleThread(messages, localMessages, user?.uid, viewedIds);
-  const waitingMessages = threadMessages.filter(awaitingText);
-  const visibleMessages = waitingMessages.length
+  const [hidden, setHidden] = useState({ owner: "", before: 0 });
+  const hiddenBefore = !user
+    ? 0
+    : hidden.owner === user.uid
+      ? hidden.before
+      : loadHiddenBefore(user.uid);
+  const undecrypted = threadMessages.filter(awaitingText);
+  const waitingMessages = undecrypted.filter(
+    (row) => !(row.sentAt > 0 && row.sentAt < hiddenBefore),
+  );
+  const visibleMessages = undecrypted.length
     ? threadMessages.filter((row) => !awaitingText(row))
     : threadMessages;
+  // 読み足した分が消した行ばかりだと、押しても何も起きないように見える。読める行が出るまで続ける。
+  const [seekingFrom, setSeekingFrom] = useState<number | null>(null);
+  useEffect(() => setSeekingFrom(null), [current?.id]);
+  useEffect(() => {
+    if (seekingFrom === null) return;
+    if (visibleMessages.length > seekingFrom) return setSeekingFrom(null);
+    const timer = setTimeout(() => {
+      if (threadMessages.length >= messageLimit)
+        setMessageLimit(messageLimit + RECENT_THREAD_MESSAGES);
+      else setSeekingFrom(null);
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [seekingFrom, visibleMessages.length, threadMessages.length, messageLimit]);
+  const hideUnreadable = () => {
+    if (!user) return;
+    // 端末の時計が遅れていても、いま見えている行は必ず含める。
+    const before = waitingMessages.reduce(
+      (at, row) => Math.max(at, row.sentAt + 1),
+      Date.now(),
+    );
+    try {
+      saveHiddenBefore(user.uid, before);
+    } catch {
+      setError("この設定を保存できませんでした");
+    }
+    setHidden({ owner: user.uid, before });
+  };
   const firstUnreadId =
     entryRead && entryRead.conversation === current?.id
       ? visibleMessages.find(
@@ -1144,7 +1181,10 @@ function App() {
                     "自分: "}
                   {chat.accepted.includes(user.uid)
                     ? (chat.preview.includes("🔒")
-                        ? chatPreviews[chat.id]?.text || "同期中…"
+                        ? chatPreviews[chat.id]?.text ||
+                          (chat.lastAt < hiddenBefore
+                            ? "表示できるメッセージはありません"
+                            : "同期中…")
                         : chat.preview) || "会話をはじめましょう"
                     : "招待が届いています"}
                 </span>
@@ -1346,6 +1386,7 @@ function App() {
                 key={current.id}
                 rows={waitingMessages}
                 alone={false}
+                onHide={hideUnreadable}
               />
             )}
             <div className="message-pane">
@@ -1353,16 +1394,29 @@ function App() {
                 {threadMessages.length >= messageLimit && (
                   <button
                     className="text-button"
-                    onClick={() =>
-                      setMessageLimit(messageLimit + RECENT_THREAD_MESSAGES)
-                    }
+                    onClick={() => {
+                      if (hiddenBefore) setSeekingFrom(visibleMessages.length);
+                      setMessageLimit(messageLimit + RECENT_THREAD_MESSAGES);
+                    }}
                   >
                     以前のメッセージを表示
                   </button>
                 )}
                 {visibleMessages.length === 0 && waitingMessages.length > 0 && (
-                  <ThreadSync key={current.id} rows={waitingMessages} alone />
+                  <ThreadSync
+                    key={current.id}
+                    rows={waitingMessages}
+                    alone
+                    onHide={hideUnreadable}
+                  />
                 )}
+                {visibleMessages.length === 0 &&
+                  waitingMessages.length === 0 &&
+                  undecrypted.length > 0 && (
+                    <div className="conversation-empty" role="status">
+                      表示できるメッセージはありません
+                    </div>
+                  )}
                 {threadMessages.length === 0 && (
                   <div className="conversation-empty" role="status">
                     {messageView?.conversation === current.id

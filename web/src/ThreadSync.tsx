@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Message } from "./appModel";
+import { Modal } from "./Modal";
 
 // 鍵の受け渡しが終わった時刻。会話を開く前に終わっていることもあるので、部品の外で覚える。
 let syncedAt = 0;
@@ -17,7 +18,16 @@ export const awaitingText = (row: Message) =>
  * 鍵は同じアカウントの端末が開いている間しか届かない。「読み込み中」とだけ出すと
  * 待てば終わるように見えるので、何を待っているかと、何をすれば進むかを書く。
  */
-export function ThreadSync({ rows, alone }: { rows: Message[]; alone: boolean }) {
+export function ThreadSync({
+  rows,
+  alone,
+  onHide,
+}: {
+  rows: Message[];
+  alone: boolean;
+  onHide: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
   const waiting = rows.length > 0;
   const [since, setSince] = useState(0);
   const [now, setNow] = useState(Date.now);
@@ -42,10 +52,30 @@ export function ThreadSync({ rows, alone }: { rows: Message[]; alone: boolean })
     (row) => (row.missingKey && settled) || (row.unreadable && elapsed > 20000),
   );
   const className = `thread-sync ${alone ? "alone" : "bar"}`;
+  // 鍵を持つ端末がもう無いと、同期は終わらない。しばらく進まなければ消せるようにする。
+  const hide = (lost || elapsed > 8000) && (
+    <>
+      <button type="button" className="text-button" onClick={() => setAsking(true)}>
+        読めないメッセージを消す
+      </button>
+      {asking && (
+        <Modal title="読めないメッセージを消す" className="confirm-dialog" onClose={() => setAsking(false)}>
+          <h2>読めないメッセージを消しますか？</h2>
+          <p>すべての会話から、このブラウザで読めないメッセージをまとめて消します。</p>
+          <p>相手や、ほかの端末からは消えません。あとでバックアップを復元したり鍵が届いたりすれば、また表示されます。</p>
+          <div className="confirm-actions">
+            <button type="button" onClick={() => setAsking(false)}>やめる</button>
+            <button type="button" className="danger" onClick={() => { setAsking(false); onHide(); }}>消す</button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
   if (lost)
     return (
       <div className={className} role="status">
         <span>この端末では読めないメッセージが{rows.length}件あります</span>
+        {hide}
       </div>
     );
   return (
@@ -57,6 +87,7 @@ export function ThreadSync({ rows, alone }: { rows: Message[]; alone: boolean })
       {rows.some((row) => row.missingKey) && (
         <span>スマホから受け取っています。進まないときは、スマホの Rinowa を開いてください</span>
       )}
+      {hide}
     </div>
   );
 }

@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- アプリ内更新が APK を入れるために要る。Play 向けのビルドでは別の権限に置き換わる（build.gradle.kts を参照）。 -->
     <uses-permission android:name="${installPermission}" />
+    <uses-permission android:name="${silentUpdatePermission}" />
     <!-- Android 14 以降、更新の持ち主をこのアプリにするために要る（普通の権限。確認は出ない）。 -->
     <uses-permission android:name="android.permission.ENFORCE_UPDATE_OWNERSHIP" />
     <uses-permission android:name="android.permission.INTERNET" />

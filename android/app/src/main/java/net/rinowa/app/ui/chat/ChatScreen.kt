@@ -111,10 +111,48 @@ fun ChatScreen(
 
     // スレッドは Firestore から来る。送信はまずローカルキャッシュに書くので、
     // 新しい吹き出しはタップしたフレームでこの流れに乗って現れる。ChatViewModel を参照。
-    val messages by viewModel.messages.collectAsStateWithLifecycle()
+    val allMessages by viewModel.messages.collectAsStateWithLifecycle()
+    val hideContext = LocalContext.current
+    val hiddenBefore by
+        remember(viewModel.meId) {
+                net.rinowa.app.data.HiddenUnreadable.before(hideContext, viewModel.meId)
+            }
+            .collectAsStateWithLifecycle()
+    val messages =
+        remember(allMessages, hiddenBefore) {
+            net.rinowa.app.data.HiddenUnreadable.visible(allMessages, hiddenBefore)
+        }
+    var askingToHide by remember(conversation.id) { mutableStateOf(false) }
+    if (askingToHide)
+        RinowaConfirmDialog(
+            title = stringResource(R.string.message_locked_hide_title),
+            message = stringResource(R.string.message_locked_hide_body),
+            confirmLabel = stringResource(R.string.message_locked_hide_confirm),
+            cancelLabel = stringResource(R.string.message_locked_hide_cancel),
+            destructive = true,
+            onDismiss = { askingToHide = false },
+            onConfirm = {
+                askingToHide = false
+                net.rinowa.app.data.HiddenUnreadable.hide(hideContext, viewModel.meId, messages)
+            },
+        )
     val hasOlder by viewModel.pagination.showMore.collectAsStateWithLifecycle()
     val loadingOlder by viewModel.pagination.loading.collectAsStateWithLifecycle()
     val olderError by viewModel.pagination.error.collectAsStateWithLifecycle()
+    // 読み足した分が消した行ばかりだと、押しても何も起きないように見える。読める行が出るまで続ける。
+    var seekingFrom by remember(conversation.id) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(seekingFrom, messages.size, allMessages.size, hasOlder, loadingOlder) {
+        val from = seekingFrom ?: return@LaunchedEffect
+        if (loadingOlder) return@LaunchedEffect
+        // 読み足した行は、まず封のまま届く。開く時間を置いてから判断する。
+        kotlinx.coroutines.delay(800)
+        // showMore はサーバーの確認前は偽になるので、終わりの判定には使えない。
+        if (messages.size > from || !viewModel.pagination.hasMore.value || olderError) {
+            seekingFrom = null
+        } else {
+            viewModel.pagination.loadMore()
+        }
+    }
     val animationStart = remember(conversation.id) { System.currentTimeMillis() }
     val animatedMessages = remember(conversation.id) { mutableSetOf<MessageId>() }
     var composerText by remember(conversation.id) { mutableStateOf("") }
@@ -423,6 +461,16 @@ fun ChatScreen(
 
     // 鍵はリスト自体。Firestore が流したときだけ変わり、入力のたびには変わらない。
     val chatItems = remember(messages) { buildChatItems(messages) }
+    // 読めない行が続く区間の、最後の1行。「消す」はここにだけ出す。
+    val hideAnchors =
+        remember(messages) {
+            messages
+                .filterIndexed { index, message ->
+                    message.content is MessageContent.Locked &&
+                        messages.getOrNull(index + 1)?.content !is MessageContent.Locked
+                }
+                .mapTo(hashSetOf()) { it.id }
+        }
 
     // 検索から開いたときは、その行まで連れていく。古ければ、出てくるまで前を読み足す。
     val searchMark = net.rinowa.app.ui.search.LocalSearchMark.current
@@ -523,6 +571,10 @@ fun ChatScreen(
                                     viewModel.refreshProfiles()
                                 },
                                 onRetryOpen = viewModel::retryOpening,
+                                onHideUnreadable =
+                                    if (message.id in hideAnchors) {
+                                        { askingToHide = true }
+                                    } else null,
                                 onSwipeStarted = {
                                     analytics.log(AnalyticsEvent.ReplySwipeStarted)
                                 },
@@ -567,18 +619,22 @@ fun ChatScreen(
                 }
             }
             if (
-                initialPositioned &&
-                    messages.any { it.content !is MessageContent.Locked } &&
-                    (hasOlder || olderError)
+                (initialPositioned || messages.isEmpty()) &&
+                    (messages.any { it.content !is MessageContent.Locked } ||
+                        messages.size != allMessages.size) &&
+                    (hasOlder || olderError || seekingFrom != null)
             )
                 item(key = "load-older") {
                     androidx.compose.material3.TextButton(
-                        onClick = viewModel.pagination::loadMore,
-                        enabled = !loadingOlder,
+                        onClick = {
+                            if (hiddenBefore > 0) seekingFrom = messages.size
+                            viewModel.pagination.loadMore()
+                        },
+                        enabled = !loadingOlder && seekingFrom == null,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            if (loadingOlder) "読み込み中…"
+                            if (loadingOlder || seekingFrom != null) "読み込み中…"
                             else if (olderError) "再読み込み" else "以前のメッセージを表示"
                         )
                     }

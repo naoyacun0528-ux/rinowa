@@ -103,6 +103,8 @@ class MessageRowCallbacks(
     val onVideoClick: () -> Unit = {},
     val onProfileClick: () -> Unit = {},
     val onRetryOpen: () -> Unit = {},
+    /** 読めない行が続いたあとの1行にだけ渡す。null ならボタンを出さない。 */
+    val onHideUnreadable: (() -> Unit)? = null,
 )
 
 /**
@@ -158,7 +160,7 @@ fun MessageRow(
     if (locked != null) {
         // 鍵待ちは制限付き再試行の後、不正な内容は待たずにこの行へ来る。
         val invalid = locked.reason == MessageOpenFailure.InvalidPayload
-        Row(
+        Column(
             modifier
                 .fillMaxWidth()
                 .padding(
@@ -166,7 +168,7 @@ fun MessageRow(
                     top = 8.dp,
                     bottom = 8.dp,
                 ),
-            horizontalArrangement = if (message.isOutgoing) Arrangement.End else Arrangement.Start,
+            horizontalAlignment = if (message.isOutgoing) Alignment.End else Alignment.Start,
         ) {
             Text(
                 stringResource(
@@ -181,6 +183,14 @@ fun MessageRow(
                         )
                         .padding(12.dp),
             )
+            callbacks.onHideUnreadable?.let { hide ->
+                Text(
+                    stringResource(R.string.message_locked_hide),
+                    color = colors.accent,
+                    modifier =
+                        Modifier.clickable { hide() }.padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
         }
         return
     }

@@ -49,6 +49,9 @@ class ChatListViewModel(
     private val me: UserId,
 ) : ViewModel() {
 
+    val meId: UserId
+        get() = me
+
     val pagination = net.rinowa.app.data.CursorPagination()
 
     private val _conversations = MutableStateFlow<List<Conversation>>(emptyList())
