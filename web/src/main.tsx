@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { sealCloudPayload } from "./cloudPayloadCodec";
+import React, {
+  useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { observeCursorPages, type PageState } from "./cursorPages";
 import { createRoot } from "react-dom/client";
 import { signOut } from "firebase/auth";
@@ -43,10 +43,12 @@ import { Avatar } from "./Avatar";
 import { PeerProfile } from "./PeerProfile";
 import { PhotoEditor } from "./PhotoEditor";
 import { ChatMessage } from "./ChatMessage";
+import { ThreadSync, awaitingText } from "./ThreadSync";
 import { SendButton } from "./SendButton";
 import { formatDay, formatTime, formatListTime, dayKey } from "./format";
 import { BrandMark } from "./BrandMark";
 import { StartupSplash } from "./StartupSplash";
+import { SuspendedScreen, useSuspended } from "./Suspension";
 import { loadOutbox, updateOutbox, type OutgoingMessage } from "./outbox";
 import { commitMessage } from "./messageCommit";
 import { AuthScreen, VerifyEmail, EmailAction } from "./AuthScreen";
@@ -67,6 +69,8 @@ import {
 } from "./retractMessage";
 import { useChatPreviews } from "./chatPreviews";
 import { useMessageScroll } from "./messageScroll";
+import { SearchPanel } from "./SearchPanel";
+import { MarkedQuery, type SearchMark } from "./SearchMark";
 import { VersionSettings } from "./VersionSettings";
 import { RECENT_THREAD_MESSAGES } from "./cachePolicy";
 import {
@@ -90,6 +94,7 @@ function App() {
   const session = useAuthorizedAccount();
   const authUser = session.account,
     user = session.user;
+  const suspended = useSuspended(authUser?.uid);
   const [config, setConfig] = useState(defaultClientConfig);
   const [emailAction, setEmailAction] = useState(
     new URLSearchParams(location.search).get("mode") === "verifyEmail",
@@ -141,6 +146,7 @@ function App() {
     accountPage = screen.account;
   const showStickers = page === "chats" && !!current && !!screen.stickers;
   function openChat(chat: Chat) {
+    setSearchMark(null);
     if (screen.conversation !== chat.id) {
       entryReadBaseline.current = null;
       setEntryRead(null);
@@ -236,8 +242,9 @@ function App() {
   }, [current?.id]);
   const [draft, setDraft] = useState("");
   const composerInput = useRef<HTMLTextAreaElement>(null);
-  const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchMark, setSearchMark] = useState<SearchMark | null>(null);
+  const searchScrolled = useRef<SearchMark | null>(null);
   const [peerProfile, setPeerProfile] = useState<{
     uid: string;
     name: string;
@@ -335,7 +342,11 @@ function App() {
   const localMessages = outbox.filter(
     (row) => row.owner === user?.uid && row.conversation === current?.id,
   );
-  const visibleMessages = visibleThread(messages, localMessages, user?.uid, viewedIds);
+  const threadMessages = visibleThread(messages, localMessages, user?.uid, viewedIds);
+  const waitingMessages = threadMessages.filter(awaitingText);
+  const visibleMessages = waitingMessages.length
+    ? threadMessages.filter((row) => !awaitingText(row))
+    : threadMessages;
   const firstUnreadId =
     entryRead && entryRead.conversation === current?.id
       ? visibleMessages.find(
@@ -443,24 +454,42 @@ function App() {
     });
   }, [current?.id, user?.uid, cryptoEngine, messageLimit, page, recoveryReady]);
 
-  const missingHistory = messages.filter(
-    (message) => !message.retracted && message.missingKey && !message.content,
-  ).length;
-  const visibleChats = useMemo(
-    () =>
-      chats.filter(
-        (chat) =>
-          chat.title.toLowerCase().includes(search.toLowerCase()) ||
-          chat.members.some((id) =>
-            peerNames[id]?.toLowerCase().includes(search.toLowerCase()),
-          ),
-      ),
-    [chats, search, peerNames],
+  // 空文字は「名前を読み込み中」。退会した人はメンバーから外れているので、相手がいないことで分かる。
+  const chatName = useCallback(
+    (chat: Chat) => {
+      if (chat.type === "group") return chat.title || "グループ";
+      const peer = chat.members.find((id) => id !== user?.uid);
+      if (!peer) return "退会したユーザー";
+      return peerNames[peer] || "";
+    },
+    [peerNames, user?.uid],
   );
-  const chatName = (chat: Chat) =>
-    chat.type === "group"
-      ? chat.title || "グループ"
-      : peerNames[chat.members.find((id) => id !== user?.uid) || ""] || "…";
+  // 検索から開いたときは、その行まで連れていく。古ければ、出てくるまで前を読み足す。
+  const markedLoaded =
+    !!searchMark && visibleMessages.some((row) => row.id === searchMark.id);
+  useEffect(() => {
+    if (!searchMark || searchMark.conversation !== current?.id) return;
+    if (searchScrolled.current === searchMark) return;
+    if (!markedLoaded) {
+      if (threadMessages.length >= messageLimit)
+        setMessageLimit(messageLimit + RECENT_THREAD_MESSAGES);
+      return;
+    }
+    searchScrolled.current = searchMark;
+    const show = () => {
+      followMessages.current = false;
+      document
+        .querySelector(`[data-message-id="${CSS.escape(searchMark.id)}"]`)
+        ?.scrollIntoView({ block: "center" });
+    };
+    const frame = requestAnimationFrame(show);
+    // 写真などの高さが決まったあとに、もう一度合わせる。
+    const timer = setTimeout(show, 400);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [searchMark, current?.id, markedLoaded, threadMessages.length, messageLimit]);
 
   async function createConversation() {
     if (!user || busy) return;
@@ -650,7 +679,7 @@ function App() {
             (await cryptoEngine.encrypt(
               row.conversation,
               row.members,
-              sealCloudPayload(row.content, row.id, row.owner, row.sentAt),
+              JSON.stringify(row.content),
             )),
         };
         if (activeOwner.current !== row.owner)
@@ -960,6 +989,8 @@ function App() {
       </div>
     );
   if (emailAction) return <EmailAction onDone={() => setEmailAction(false)} />;
+  if (suspended)
+    return <SuspendedScreen onSignOut={() => void signOut(auth)} />;
   if (authUser === undefined || session.checking) return <StartupSplash />;
   if (session.problem)
     return (
@@ -1025,13 +1056,10 @@ function App() {
           </div>
           <div className="home-actions">
             <button
-              className="icon-button mobile-search-button"
-              aria-label="会話を検索"
+              className="icon-button"
+              aria-label="検索"
               aria-expanded={searchOpen}
-              onClick={() => {
-                setSearchOpen(!searchOpen);
-                if (searchOpen) setSearch("");
-              }}
+              onClick={() => setSearchOpen(!searchOpen)}
             >
               <Search size={21} />
             </button>
@@ -1047,15 +1075,26 @@ function App() {
             </button>
           </div>
         </header>
-        <div className={`search ${searchOpen ? "mobile-open" : ""}`}>
-          <Search size={18} />
-          <input
-            placeholder="会話を検索"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+        {searchOpen && (
+          <SearchPanel
+            uid={user.uid}
+            engine={cryptoEngine}
+            chats={chats}
+            chatName={chatName}
+            senderName={(id) =>
+              id === user.uid
+                ? profile?.displayName || "自分"
+                : peerNames[id] || "退会したユーザー"
+            }
+            onOpenChat={openChat}
+            onOpenMessage={(chat, mark) => {
+              openChat(chat);
+              setSearchMark(mark);
+            }}
+            onClose={() => setSearchOpen(false)}
           />
-        </div>
-        <div className="section-line">
+        )}
+        <div className="section-line" hidden={searchOpen}>
           <strong>メッセージ</strong>
           <button
             className="add-button"
@@ -1071,8 +1110,8 @@ function App() {
             <Plus size={24} />
           </button>
         </div>
-        <div className="chat-list">
-          {visibleChats.map((chat) => (
+        <div className="chat-list" hidden={searchOpen}>
+          {chats.map((chat) => (
             <button
               className={`chat-item ${current?.id === chat.id ? "selected" : ""}`}
               key={chat.id}
@@ -1087,7 +1126,11 @@ function App() {
               />
               <span className="chat-copy">
                 <span className="chat-heading">
-                  <span className="chat-title">{chatName(chat)}</span>
+                  <span className="chat-title">
+                    {chatName(chat) || (
+                      <i className="name-loading" role="status" aria-label="読み込み中" />
+                    )}
+                  </span>
                   <span className="chat-time">
                     {formatListTime(chat.lastAt)}
                   </span>
@@ -1101,7 +1144,7 @@ function App() {
                     "自分: "}
                   {chat.accepted.includes(user.uid)
                     ? (chat.preview.includes("🔒")
-                        ? chatPreviews[chat.id]?.text || "読み込み中…"
+                        ? chatPreviews[chat.id]?.text || "同期中…"
                         : chat.preview) || "会話をはじめましょう"
                     : "招待が届いています"}
                 </span>
@@ -1125,7 +1168,7 @@ function App() {
                   : "以前の会話を表示"}
             </button>
           )}
-          {visibleChats.length === 0 && !chatPages.loading && (
+          {chats.length === 0 && !chatPages.loading && (
             <div className="empty-list">
               <MessageCircle size={29} />
               <h3>まだ会話がありません</h3>
@@ -1273,7 +1316,11 @@ function App() {
                 }
               />
               <div>
-                <strong>{chatName(current)}</strong>
+                <strong>
+                  {chatName(current) || (
+                    <i className="name-loading" role="status" aria-label="読み込み中" />
+                  )}
+                </strong>
                 <small>
                   {current.type === "group"
                     ? `${current.members.length}人のグループ`
@@ -1294,32 +1341,16 @@ function App() {
                 <button onClick={() => accept(current)}>承諾</button>
               </div>
             )}
-            {config.showHistorySyncNotice &&
-              cryptoEngine &&
-              missingHistory > 0 && (
-                <section className="history-banner" aria-label="履歴の同期">
-                  <div>
-                    <strong>履歴を同期しています</strong>
-                    <p>
-                      同じアカウントの最新版Rinowaを、履歴が読める端末でも開いてください。バックアップの復元は不要です。
-                    </p>
-                  </div>
-                  <button
-                    onClick={() =>
-                      void cryptoEngine
-                        .requestHistorySync()
-                        .catch(() =>
-                          setError("履歴の同期を開始できませんでした"),
-                        )
-                    }
-                  >
-                    同期を再試行
-                  </button>
-                </section>
-              )}
+            {visibleMessages.length > 0 && (
+              <ThreadSync
+                key={current.id}
+                rows={waitingMessages}
+                alone={false}
+              />
+            )}
             <div className="message-pane">
               <div className="messages" ref={attachList}>
-                {visibleMessages.length >= messageLimit && (
+                {threadMessages.length >= messageLimit && (
                   <button
                     className="text-button"
                     onClick={() =>
@@ -1329,7 +1360,10 @@ function App() {
                     以前のメッセージを表示
                   </button>
                 )}
-                {visibleMessages.length === 0 && (
+                {visibleMessages.length === 0 && waitingMessages.length > 0 && (
+                  <ThreadSync key={current.id} rows={waitingMessages} alone />
+                )}
+                {threadMessages.length === 0 && (
                   <div className="conversation-empty" role="status">
                     {messageView?.conversation === current.id
                       ? "会話のはじまりです"
@@ -1354,6 +1388,9 @@ function App() {
                         ここから未読
                       </div>
                     )}
+                    <MarkedQuery.Provider
+                      value={searchMark?.id === message.id ? searchMark.query : ""}
+                    >
                     <ChatMessage
                       message={message}
                       outgoing={message.senderId === user.uid}
@@ -1411,6 +1448,7 @@ function App() {
                       onRetry={() => retrySend(message.id)}
                       animateArrival={message.sentAt >= animationStart.current}
                     />
+                    </MarkedQuery.Provider>
                   </React.Fragment>
                 ))}
               </div>

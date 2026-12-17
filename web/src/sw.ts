@@ -13,6 +13,9 @@ declare const __SHELL_REVISION__: string;
 declare const __SHELL_ENTRY__: string;
 declare const __APP_VERSION__: string;
 const shellCache = `rinowa-shell-${__SHELL_REVISION__}`;
+function isAppWindow(client: Client) {
+  return new URL(client.url).pathname.startsWith("/app/");
+}
 const shellFiles = new Set(__SHELL_FILES__);
 let shellPreparation: Promise<Cache> | undefined;
 // 古い worker は、インストールが終わったあとでもこちらのキャッシュを消すことがある。
@@ -118,7 +121,7 @@ self.addEventListener("activate", (event) =>
       });
       if (
         !windows.some((client) =>
-          new URL(client.url).pathname.startsWith("/rinowa/app/"),
+          isAppWindow(client),
         )
       ) {
         await pruneShells();
@@ -147,7 +150,7 @@ function stagedEntry() {
       // 次に開いたときに、今の worker がそれを返す。
       void caches
         .open(`rinowa-shell-${revision}`)
-        .then((cache) => cache.match(`/rinowa/app/shell-${revision}.html`))
+        .then((cache) => cache.match(`/app/shell-${revision}.html`))
         .then(resolve, () => resolve(undefined));
     };
     worker.postMessage({ type: "rinowa-release" }, [channel.port2]);
@@ -155,7 +158,7 @@ function stagedEntry() {
 }
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  const video = /^\/rinowa\/app\/_media\/([a-f0-9]{32})\.mp4$/.exec(
+  const video = /^\/app\/_media\/([a-f0-9]{32})\.mp4$/.exec(
     url.pathname,
   );
   if (
@@ -170,17 +173,17 @@ self.addEventListener("fetch", (event) => {
     return;
   const navigation =
     event.request.mode === "navigate" &&
-    (url.pathname === "/rinowa/app/" ||
-      url.pathname === "/rinowa/app/index.html" ||
-      /^\/rinowa\/app\/(shell|launch)-[a-f0-9]{20}\.html$/.test(url.pathname));
-  const immutableAsset = url.pathname.startsWith("/rinowa/app/assets/");
+    (url.pathname === "/app/" ||
+      url.pathname === "/app/index.html" ||
+      /^\/app\/(shell|launch)-[a-f0-9]{20}\.html$/.test(url.pathname));
+  const immutableAsset = url.pathname.startsWith("/app/assets/");
   if (!navigation && !shellFiles.has(url.pathname) && !immutableAsset) return;
   event.respondWith(
     (async () => {
       // 更新のリンクは版を名指しする。別のキャッシュを返すことはない。
       if (
         navigation &&
-        /^\/rinowa\/app\/(shell|launch)-[a-f0-9]{20}\.html$/.test(url.pathname)
+        /^\/app\/(shell|launch)-[a-f0-9]{20}\.html$/.test(url.pathname)
       ) {
         if (url.pathname === __SHELL_ENTRY__)
           return (await (await readyShell()).match(__SHELL_ENTRY__))!;
@@ -189,7 +192,7 @@ self.addEventListener("fetch", (event) => {
       if (navigation) {
         const boot = await (
           await caches.open("rinowa-boot")
-        ).match("/rinowa/app/");
+        ).match("/app/");
         if (boot) return boot;
         const staged = await stagedEntry();
         if (staged) return staged;
@@ -238,7 +241,7 @@ self.addEventListener("message", (event) => {
         if (
           windows.some(
             (client) =>
-              new URL(client.url).pathname.startsWith("/rinowa/app/") &&
+              isAppWindow(client) &&
               client.id !== sourceId,
           )
         )
@@ -250,7 +253,7 @@ self.addEventListener("message", (event) => {
 });
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = new URL("/rinowa/app/", self.location.origin);
+  const url = new URL("/app/", self.location.origin);
   if (event.notification.data?.conversationId)
     url.searchParams.set(
       "conversation",
@@ -260,11 +263,7 @@ self.addEventListener("notificationclick", (event) => {
     self.clients
       .matchAll({ type: "window", includeUncontrolled: true })
       .then(async (clients) => {
-        const client = clients.find((client) =>
-          client.url.startsWith(
-            new URL("/rinowa/app/", self.location.origin).href,
-          ),
-        ) as WindowClient | undefined;
+        const client = clients.find(isAppWindow) as WindowClient | undefined;
         if (client) {
           client.postMessage({
             conversationId: event.notification.data?.conversationId,
@@ -282,9 +281,7 @@ onBackgroundMessage(getMessaging(app), async (payload) => {
     type: "window",
     includeUncontrolled: true,
   });
-  const openApp = windows.filter((client) =>
-    client.url.startsWith(new URL("/rinowa/app/", self.location.origin).href),
-  );
+  const openApp = windows.filter(isAppWindow);
   for (const client of openApp)
     client.postMessage({
       type: "rinowa-push",
@@ -319,9 +316,8 @@ onBackgroundMessage(getMessaging(app), async (payload) => {
   if (
     currentWindows.some(
       (client) =>
-        client.url.startsWith(
-          new URL("/rinowa/app/", self.location.origin).href,
-        ) && (client as WindowClient).visibilityState === "visible",
+        isAppWindow(client) &&
+        (client as WindowClient).visibilityState === "visible",
     )
   )
     return;
@@ -335,7 +331,7 @@ onBackgroundMessage(getMessaging(app), async (payload) => {
     data.title || data.senderName || "Rinowa",
     {
       body,
-      icon: "/rinowa/app/icon-192.png",
+      icon: "/app/icon-192.png",
       tag: data.callId || data.conversationId || "rinowa",
       data: { conversationId: data.conversationId },
       ...(data.type === "call"

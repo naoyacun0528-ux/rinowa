@@ -1,6 +1,71 @@
 # いまどこにいるか
 
-<!-- docs-current: android=0.24.1 web=3.2.16 -->
+<!-- docs-current: android=0.27.0 web=3.5.0 -->
+
+## 2026-12-17: Android 0.27.0 / Web 3.5.0（会話の検索）
+
+- 虫眼鏡から開く検索。すべて・トーク・メッセージ・友だちの4つ。メッセージは該当の行まで飛んで語にマーカー。仕様と作りは [SEARCH](SEARCH.md)。
+- Pixel で確認: 全角半角をまたいだ一致、今日のメッセージへの移動、10月4日のメッセージまで読み足して移動、友だちの名前。Web はエミュレータの試験 `tests/search.mjs`（取り消した文が検索から消えることを含む）。
+
+## 2026-12-17: Android 0.26.2 / Web 3.4.4（開かずに鍵を渡す、互換コードの削除）
+
+**方針:** 本格的に使っている人はいない。旧版向けの互換コードは書かず、見つけたら消す。古いメッセージが読めなくなるのは許容（開発者の指示）。
+
+- Web が過去の鍵を頼むと、`server/history-wake.php` が同じアカウントの Android に表示なしの push（`type: history`）を送る。Android はアプリを開かずに起きて鍵を渡す。
+- 鍵を頼むのは、新しい端末のときと、読めないメッセージがあるとき（1分に1回まで）だけにした。答えた依頼は端末に残し、起動や再読み込みのたびに送り直さない（Android・Web）。
+- 削除: 暗号化前の平文メッセージの表示、Firestore 時代の写真の取得、後付けの写真の紐づけ、宛先のない鍵封筒の巡回（Web は受信のたびに500件読んでいた）、本番で未使用だった Yosegi のクラウド側。
+- Web: 退会した相手は「退会したユーザー」、名前の読み込み中は仮の棒。設定画面のスクロール棒を画面の右端へ。
+
+## 2026-12-17: Web 3.4.3（Firestore の読み取りを減らす。Android 0.26.1 にも同じ修正）
+
+- 実機確認中に、Spark プランの読み取り上限（1日5万）に達した。
+- ワンタイム鍵の在庫を、Android も Web も全件読み出して数えていた（1台で742件あった）。集計クエリ（`count()` / `getCountFromServer`）に替えた。
+- Web は、読めないメッセージが1件でもあると、開いている会話を3秒ごとにサーバーから読み直し続けていた。鍵を見に行くだけにして、間隔を1分まで広げた。
+- 端末の取り消しが、失効の印のあとで落ちると公開鍵が残り、やり直しても消えなかった。公開鍵を先に消し、失効済みでもやり直せば消し切るようにした。
+
+## 2026-12-17: Android 0.26.1 / Web 3.4.2（実機確認で見つけたバグ）
+
+- Android 0.26.1（**Pixel に導入済み、未配布**）: 写真の本体がずっと表示されず、タップもできなかった。画面はメモリにある画像しか出さないのに、取得のあとデコードしてメモリへ載せる処理が無かった。`MediaRepository.load` を足した。Pixel で、送った写真の表示と全画面を確認。
+- Web 3.4.2（公開済み）: 鍵がまだ届いていないメッセージを「読み込み中…」と出し続けていた。鍵は同じアカウントの端末でアプリを開いている間だけ届くので、同期中の表示と「スマホの Rinowa を開くと進みます」に替えた（`ThreadSync.tsx`、試験は `tests/thread-sync.mjs`）。
+- Web 3.4.2: 暗号化より前に平文で書かれた通話記録・スタンプが「読み込み中…」のままだったのを直した。同じ時期の写真は、スマホで見られる旨の1行にした。
+
+## 2026-12-17: Web 3.4.1（サーバーと Rules の堅牢化。Android は 0.26.0 のまま）
+
+外部の解析で挙がった指摘のうち、コードで確かめられて、実機なしで直せるものを直した。画面は変えていない。
+
+- ID トークンの鍵IDが手元の証明書に無いときは、Google から取り直す（全体で1分に1回まで）。
+- `media.php`: 容量を予約したあとでファイルを開けなかったときに、予約を返す。
+- 管理者ページの集計: 写真・動画の保管場所を歩くのは1時間に1回まで。
+- Rules（本番へ反映済み）: 新しく書けるメッセージは `kind: enc` だけ。返信の `replyToExcerpt` は伏せ字（`🔒 メッセージ`）だけ。`lastReadAt` は1時間先まで。
+- 試験: Rules 168件、PHP 24試験（CORE-X の 8.4）。
+- 直していない: ワンタイム鍵を他人に消される件（fallback key が要る。アプリ2つと実機の試験が必要）。
+
+## 2026-12-17: Android 0.26.0 / Web 3.4.0（管理者ページ、利用停止）
+
+- `rinowa.net/admin/`。`rinowa-secrets/rinowa-admin.json` に書いた uid が Google でログインしたときだけ通る（`server/admin.php`）。
+- 使用量は合計だけ。messages は Firestore の COUNT、calls は種類と時刻の4項目だけを読む（`server/AdminStats.php`）。collection group の索引を `messages.sentAt` と `calls.startedAt` に足した。
+- 利用停止 = Authentication の無効化 + `suspended/{uid}`。Rules の `signedIn()` がこの文書を見るので、発行済みのトークンにも即効く。データは消さない。
+- 削除は停止中のアカウントだけ、メールアドレスの入力つき。`suspended/{uid}` は墓標として残す（消したアカウントのトークンで書き戻させない）。
+- 通話時間のため、応答する側が `answeredAt` を書くようにした。これより古い版が応答した通話は、回数にだけ入る。
+- 管理者ページは Web のビルドと一緒に `web/dist-admin/` に出て、`web/deploy.ps1` が `/admin/` に置く。
+
+## 2026-12-16: Web 3.3.2（認証メールの DKIM 署名）
+
+サーバーだけの変更。`rinowa-mail.json` に `dkim`（`selector` と秘密鍵のパス）があれば、PHPMailer で署名して送る。秘密鍵は `~/rinowa-secrets/dkim.private.pem`、公開鍵は DNS の `rinowa1._domainkey.rinowa.net`（バリュードメイン）。鍵を替えるときは、新しいセレクタを DNS に足して引けるのを確かめてから、設定を切り替える。
+
+## 2026-12-16: Android 0.25.2（ログイン直後の表示）
+
+端末の確認をサーバーに問い合わせている間、トーク一覧とバックアップの案内が出ていた。出し分けが「確認が要る」かどうかの2択で、「まだ分からない」が入れる側に倒れていた。問い合わせ中は確認中の画面にした。確認済みの記録がある端末は、従来どおり待たずに開く。JVM255件。Web は元から待つ作りで変更なし。
+
+## 2026-12-16: Android 0.25.1 / Web 3.3.1（CORE-X・rinowa.net への移行）
+
+- 公開の形: アプリ `rinowa.net/app/`、更新・復旧ページ `rinowa.net/update/`（worker の scope の外）、窓口 `rinowa.net/api/*.php`、APK `rinowa.net/download/`。
+- サーバー: CORE-X。非公開は `~/rinowa-secrets` と `~/rinowa-media`。`/api/` は PHP 8.4（このホスティングの 8.5 は psr 拡張が App Check のライブラリと衝突する）。
+- 認証メール: サーバー自身の `mail()` で `noreply@rinowa.net` から送る。SMTP のパスワードは持たない。
+- Android: パッケージ `net.rinowa.app`。Firebase プロジェクトは従来のまま（`echo-cfe37`）。Echo 時代の設定名からの引き継ぎコードは削除。
+- 端末間の履歴受け渡しのイベント名は `net.rinowa.history.v1`。0.24.1 / 3.2.16 以前とは履歴の受け渡しができない。
+- バックアップ書庫の形式は変えていない（先頭の識別子 `LOWANBK` を含む）。この端末で読めないメッセージは飛ばして保存する（1件も読めないときは保存しない）。移行前のアプリ用に、同じ修正だけを入れた 0.24.2 を別に作った。
+- 試験: PHP 23試験（CORE-X の 8.4）、Web `npm test`・Rules 151件・更新機構6試験、Android JVM 248件。実機は未確認。
 
 ## 2026-12-13: Android 0.24.1 / Web 3.2.16（セキュリティ強化と本番反映）
 
@@ -67,7 +132,7 @@ iPhone実機の長時間中断の事例、Android↔Webの共有、OS許可・�
 
 
 <!-- stamp:version -->
-**0.24.1 - 2026-12-13**
+**0.27.0 - 2026-12-17**
 <!-- /stamp:version -->
 
 この行は `tools/release.ps1` が書き込みます。**手で書かないでください。**
@@ -271,15 +336,15 @@ WebRTC は相手を SDP の DTLS 指紋で決めるので、平文で置いて�
 
 配布するのは署名付きrelease。成果物はoutputs/<version>/。
 
-- 固定APK: `https://echo.nextlab.blog/dly5sfc4x1/download.php?f=rinowa-latest-release.apk`
-- 0.22.7: `https://echo.nextlab.blog/dly5sfc4x1/download.php?f=rinowa-0.22.7-release.apk`
-- 変更点: `?f=RELEASE-latest.md`。Webは3.1.4。AndroidとWebは別の版系列。
-- アプリ内更新（0.24.0〜）: アプリが XServer の案内（`android-update.php`）を見て、自動で取得・更新する。仕組みと運用は [APP_UPDATE.md](APP_UPDATE.md)。構想だけの機能は [PREMIUM_PROGRAM_IDEAS.md](PREMIUM_PROGRAM_IDEAS.md)。
+- 固定APK: `https://rinowa.net/download/download.php?f=rinowa-latest-release.apk`
+- 版を指定: `?f=rinowa-<版>-release.apk`（0.25.0 以降）
+- 変更点: `?f=RELEASE-latest.md`。AndroidとWebは別の版系列。
+- アプリ内更新: アプリが `rinowa.net/api/android-update.php` の案内を見て、自動で取得・更新する。仕組みと運用は [APP_UPDATE.md](APP_UPDATE.md)。構想だけの機能は [PREMIUM_PROGRAM_IDEAS.md](PREMIUM_PROGRAM_IDEAS.md)。
 
 
 ## 触ってはいけないもの
 
-- **XServer のブログのファイル。** Rinowa 用は `echo.nextlab.blog` 配下だけ
+- **CORE-X の、Rinowa 以外のドメイン。** Rinowa 用は `domains/rinowa.net/public_html` と `~/rinowa-*` だけ
 - **`docs/YOSEGI_V1_SPEC.md`。** 凍結済み。変えるなら v2
 - **`firestore.rules` の構造。** ルールが本文を守っている実体なので、
   変えるときは `rules-tests/run.js`（0.22.4で129件通過。変更時は現行の全件を実行）を必ず通す
@@ -294,7 +359,7 @@ WebRTC は相手を SDP の DTLS 指紋で決めるので、平文で置いて�
 - Pixel 10（API 37）と arrows We2 F-52E（API 36）。**エミュレータなし**
 - 端末は共有。`adb` を握る前に、いま誰も使っていないことを確かめる
 - 鍵は `D:\dev\rinowa\echo-keys\`。**チャットに出さない**
-- サーバ操作は Xserver CLI。`--servername` は初期ドメイン `nextlab.xsrv.jp`
+- サーバ操作は SSH。接続先は `tools/deploy.local.json`（Git 管理外）
 
 ---
 
@@ -302,6 +367,6 @@ WebRTC は相手を SDP の DTLS 指紋で決めるので、平文で置いて�
 
 - 管理者がメッセージ本文を読める経路を作らない。Analytics にも Crashlytics にも本文を渡さない
 - **独自暗号方式を設計しない**
-- Web/PWA は触覚を除いて移植中。XServerへの配置とブラウザ間試験は実施済み。正本は [WEB.md](WEB.md)
+- Web/PWA は触覚を除いて移植中。配置は `web/deploy.ps1`。正本は [WEB.md](WEB.md)
 - 押しつけるコンテンツを作らない
 - 「Firebase にあるから使う」で採用しない。無いと何ができないかを言えるものだけ

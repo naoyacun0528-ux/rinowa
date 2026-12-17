@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { mkdir, readFile } from 'node:fs/promises';
 
-const base = process.env.TEST_URL || 'http://127.0.0.1:5173/rinowa/app/';
+const base = process.env.TEST_URL || 'http://127.0.0.1:5173/app/';
 if (!/^(localhost|127\.0\.0\.1)$/.test(new URL(base).hostname)) throw new Error('Local emulators required');
 const output = testOutput(import.meta.url);
 await mkdir(output, { recursive: true });
@@ -92,7 +92,7 @@ try {
   await a.getByRole('button',{name:'グループを作成',exact:true}).click();
   await send(a,'synthetic-only-in-B');
   await c.evaluate(async()=>{
-    const {WebCrypto}=await import('/rinowa/app/src/crypto.ts');
+    const {WebCrypto}=await import('/app/src/crypto.ts');
     window.originalDecrypt=WebCrypto.prototype.decryptStatus;
     WebCrypto.prototype.decryptStatus=async function(...args){await new Promise(r=>setTimeout(r,3000));return window.originalDecrypt.apply(this,args)};
   });
@@ -100,12 +100,12 @@ try {
   await c.locator('.conversation-head').getByText('Synthetic B',{exact:true}).waitFor();
   assert.equal(await c.getByText('synthetic-before-new-browser',{exact:true}).count(),0,'A history never appears below B header');
   await c.getByText('synthetic-only-in-B',{exact:true}).waitFor({timeout:30000});
-  await c.evaluate(async()=>{const {WebCrypto}=await import('/rinowa/app/src/crypto.ts');WebCrypto.prototype.decryptStatus=window.originalDecrypt});
+  await c.evaluate(async()=>{const {WebCrypto}=await import('/app/src/crypto.ts');WebCrypto.prototype.decryptStatus=window.originalDecrypt});
   await c.locator('.chat-item').filter({hasNotText:'Synthetic B'}).first().click();
   await c.getByText('synthetic-before-new-browser',{exact:true}).waitFor();
   console.log('PASS: delayed decryption while switching A to B never displays A messages below B profile.');
   await c.evaluate(async()=>{
-    const {WebCrypto}=await import('/rinowa/app/src/crypto.ts');
+    const {WebCrypto}=await import('/app/src/crypto.ts');
     const original=WebCrypto.prototype.queryKeys;window.keyQueries=0;
     WebCrypto.prototype.queryKeys=async function(...args){window.keyQueries++;return original.apply(this,args)};
   });
@@ -118,7 +118,7 @@ try {
   assert.equal(await c.evaluate(()=>window.keyQueries),0,'no repeat device queries for warmed sends');
   console.log('PASS: repeated sends avoid key queries and update read receipts.');
   await c.evaluate(async()=>{
-    const {WebCrypto}=await import('/rinowa/app/src/crypto.ts');const original=WebCrypto.prototype.encrypt;
+    const {WebCrypto}=await import('/app/src/crypto.ts');const original=WebCrypto.prototype.encrypt;
     WebCrypto.prototype.encrypt=async function(...args){await new Promise(r=>setTimeout(r,3000));return original.apply(this,args)};
   });
   const start=Date.now();await send(c,'synthetic-delayed-send');

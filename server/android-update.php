@@ -14,7 +14,7 @@ $method = $_SERVER['REQUEST_METHOD'] ?? '';
 if ($method !== 'GET' && $method !== 'HEAD') fail(405, 'method');
 apiRate('update');
 
-$path = '/home/nextlab/echo-secrets/android-release.json';
+$path = '/home/rinowa/rinowa-secrets/android-release.json';
 $view = is_readable($path) ? AndroidRelease::publicView(json_decode((string) file_get_contents($path), true)) : null;
 if ($view === null) { http_response_code(204); exit; }
 if ($method === 'GET') echo json_encode($view, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);

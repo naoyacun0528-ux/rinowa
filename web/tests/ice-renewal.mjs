@@ -5,10 +5,10 @@ const browser = await chromium.launch({ executablePath: browserExecutable(), hea
 try {
   const page = await browser.newPage();
   await page.route('**/src/main.tsx', route => route.fulfill({ contentType: 'application/javascript', body: '' }));
-  await page.goto('http://127.0.0.1:5173/rinowa/app/');
+  await page.goto('http://127.0.0.1:5173/app/');
   await page.evaluate(async () => {
-    const { iceLease, renewIceDuringCall } = await import('/rinowa/app/src/iceLease.ts');
-    const { CallCandidates } = await import('/rinowa/app/src/callCandidates.ts');
+    const { iceLease, renewIceDuringCall } = await import('/app/src/iceLease.ts');
+    const { CallCandidates } = await import('/app/src/callCandidates.ts');
     let now = 0, nextId = 0; const timers = new Map();
     Date.now = () => now;
     window.setTimeout = (callback, delay) => { const id = ++nextId; timers.set(id, { callback, at: now + delay }); return id; };

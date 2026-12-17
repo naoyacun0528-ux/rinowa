@@ -11,10 +11,10 @@ try {
   await page.route("**/src/main.tsx", (route) =>
     route.fulfill({ contentType: "text/javascript", body: "" }),
   );
-  await page.goto("http://127.0.0.1:5173/rinowa/app/");
+  await page.goto("http://127.0.0.1:5173/app/");
   const actual = await page.evaluate(async () => {
     const { callIceConfiguration, relayOnlyCalls } =
-      await import("/rinowa/app/src/callPrivacy.tsx");
+      await import("/app/src/callPrivacy.tsx");
     const stun = [{ urls: "stun:example.invalid:3478" }];
     const turn = [
       {

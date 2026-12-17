@@ -140,6 +140,10 @@ check(isset($fake->documents['/users/u1/cryptoDevices/DEV1']) && isset($fake->do
 check(!$devices->check('u1', 'DEV2', $other, $now) && !$devices->trusted('u1', 'DEV2', $other, $dev2Secret), '取り消した端末は通らない');
 check(array_column($devices->list('u1'), 'device') === ['DEV1'], '取り消した端末は一覧から外れる');
 check(!$devices->revoke('u1', 'DEV2', $now) && !$devices->revoke('u1', 'NOPE', $now), '取り消し済み・記録の無い端末は取り消せない');
+// 前回が失効の印のあとで落ちて、鍵が残っている状態
+$fake->documents['/users/u1/cryptoDevices/DEV2'] = ['fields' => ['json' => ['stringValue' => '{}']]];
+$fake->documents['/users/u1/cryptoDevices/DEV2/oneTimeKeys/k9'] = ['fields' => []];
+check(!$devices->revoke('u1', 'DEV2', $now) && !isset($fake->documents['/users/u1/cryptoDevices/DEV2']) && !isset($fake->documents['/users/u1/cryptoDevices/DEV2/oneTimeKeys/k9']), '失効済みでも、消し残った鍵はやり直しで消す');
 check($devices->trusted('u1', 'DEV1', $curve, $dev1Secret), '合言葉が一致する確認済み端末は通る');
 check(!$devices->trusted('u1', 'DEV1', $curve, ''), '合言葉無しでは公開鍵が合っていても通らない');
 check(!$devices->trusted('u1', 'DEV1', $curve, str_repeat('0', 64)), '違う合言葉では通らない');

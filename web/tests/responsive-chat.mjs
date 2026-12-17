@@ -5,7 +5,7 @@ import { readFile, mkdir, copyFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
 
-const base = 'http://127.0.0.1:5173/rinowa/app/';
+const base = 'http://127.0.0.1:5173/app/';
 const version = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 const output = testOutputURL(import.meta.url);
 await mkdir(output, { recursive: true });
@@ -27,10 +27,10 @@ try {
     await page.goto(base);
     ids.push(await page.evaluate(async ({ index, deps }) => {
       window.deps = deps;
-      const { auth, db } = await import('/rinowa/app/src/firebase.ts');
+      const { auth, db } = await import('/app/src/firebase.ts');
       if (!auth.emulatorConfig) throw new Error('Use local emulators only');
       const { signInAnonymously } = await import(deps.auth), { doc, setDoc, Bytes } = await import(deps.firestore);
-      const { WebCrypto } = await import('/rinowa/app/src/crypto.ts');
+      const { WebCrypto } = await import('/app/src/crypto.ts');
       const user = (await signInAnonymously(auth)).user;
       await setDoc(doc(db, 'users', user.uid), { displayName: index ? 'Sample receiver' : 'Sample sender', statusMessage: 'Synthetic profile', inviteCode: 'SYNTHETIC' });
       const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
@@ -43,15 +43,15 @@ try {
   }
   const [sender, page] = pages, room = `responsive-${Date.now()}`, group = `${room}-group`;
   await sender.evaluate(async ({ ids, room, group }) => {
-    const { db } = await import('/rinowa/app/src/firebase.ts'), { doc, setDoc, Timestamp } = await import(window.deps.firestore);
+    const { db } = await import('/app/src/firebase.ts'), { doc, setDoc, Timestamp } = await import(window.deps.firestore);
     for (const id of [room, group]) await setDoc(doc(db, 'conversations', id), { type: id === room ? 'direct' : 'group', title: id === room ? '' : 'Sample group', memberIds: ids, acceptedBy: [ids[0]], lastMessageAt: Timestamp.now() });
   }, { ids, room, group });
   await page.evaluate(async ({ uid, room, group }) => {
-    const { db } = await import('/rinowa/app/src/firebase.ts'), { doc, updateDoc, arrayUnion } = await import(window.deps.firestore);
+    const { db } = await import('/app/src/firebase.ts'), { doc, updateDoc, arrayUnion } = await import(window.deps.firestore);
     for (const id of [room, group]) await updateDoc(doc(db, 'conversations', id), { acceptedBy: arrayUnion(uid) });
   }, { uid: ids[1], room, group });
   const attachments = await sender.evaluate(async ({ video, room }) => {
-    const { uploadMedia, base64 } = await import('/rinowa/app/src/media.ts');
+    const { uploadMedia, base64 } = await import('/app/src/media.ts');
     const canvas = document.createElement('canvas'); canvas.width = 480; canvas.height = 640;
     const ctx = canvas.getContext('2d'); ctx.fillStyle = 'white'; ctx.fillRect(0, 0, 480, 640); ctx.fillStyle = '#2c8173'; ctx.fillRect(60, 100, 360, 440);
     const photo = new Uint8Array(await (await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg'))).arrayBuffer());
@@ -63,7 +63,7 @@ try {
   const start = Date.now() - 60000;
   async function message(from, id, content, at) {
     await from.evaluate(async ({ room, ids, id, content, at }) => {
-      const { auth, db } = await import('/rinowa/app/src/firebase.ts'), { doc, setDoc, Timestamp } = await import(window.deps.firestore);
+      const { auth, db } = await import('/app/src/firebase.ts'), { doc, setDoc, Timestamp } = await import(window.deps.firestore);
       const ciphertext = await window.engine.encrypt(room, ids, JSON.stringify(content));
       await setDoc(doc(db, 'conversations', room, 'messages', id), { senderId: auth.currentUser.uid, kind: 'enc', ciphertext, sentAt: Timestamp.fromMillis(at), reactions: {} });
     }, { room, ids, id, content, at });
@@ -77,7 +77,7 @@ try {
   await message(page, 'landscape', { ...attachments.video, w: 1280, h: 720 }, start + 500);
   await message(sender, 'unknown', { ...attachments.video, w: undefined, h: undefined }, start + 600);
   await page.evaluate(async () => { await window.engine.receive(); window.engine.close(); });
-  await page.unroute('**/src/main.tsx'); await page.evaluate(async () => { await import(`/rinowa/app/src/main.tsx?fixture=${Date.now()}`); });
+  await page.unroute('**/src/main.tsx'); await page.evaluate(async () => { await import(`/app/src/main.tsx?fixture=${Date.now()}`); });
   await page.locator('.chat-item').filter({ hasText: 'Sample sender' }).waitFor();
   await page.getByRole('button', { name: '会話を検索', exact: true }).click(); await page.getByPlaceholder('会話を検索').fill('group');
   await page.locator('.chat-item').filter({ hasText: 'Sample group' }).waitFor(); assert.equal(await page.locator('.chat-item').count(), 1);
@@ -96,7 +96,7 @@ try {
   assert.equal(await page.locator('.sender-name').count(), 0, 'Direct chat does not repeat the sender name');
   const previousPhoto = await page.locator('.conversation-head .profile-photo').getAttribute('src');
   await sender.evaluate(async () => {
-    const { auth, db } = await import('/rinowa/app/src/firebase.ts'), { doc, setDoc, Bytes } = await import(window.deps.firestore);
+    const { auth, db } = await import('/app/src/firebase.ts'), { doc, setDoc, Bytes } = await import(window.deps.firestore);
     const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
     const draw = canvas.getContext('2d'); draw.fillStyle = '#37795f'; draw.fillRect(0, 0, 64, 64); draw.fillStyle = '#f4cc69'; draw.fillRect(18, 18, 28, 28);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg'));
@@ -135,7 +135,7 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 }); await rows.nth(3).scrollIntoViewIfNeeded();
   await page.screenshot({ path: new URL('desktop-chat.png', output).pathname.replace(/^\/([A-Za-z]:)/, '$1') });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.evaluate(async () => { const { setTheme } = await import('/rinowa/app/src/theme.ts'); setTheme('light'); });
+  await page.evaluate(async () => { const { setTheme } = await import('/app/src/theme.ts'); setTheme('light'); });
   await rows.nth(0).scrollIntoViewIfNeeded();
   await page.screenshot({ path: new URL('mobile-chat-light.png', output).pathname.replace(/^\/([A-Za-z]:)/, '$1') });
   await page.getByRole('button', { name: '戻る', exact: true }).click();

@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 await rm(new URL("dist/sw.js", import.meta.url), { force: true });
 const assets = (await readdir(new URL("dist/assets/", import.meta.url)))
   .sort()
-  .map((name) => `/rinowa/app/assets/${name}`);
+  .map((name) => `/app/assets/${name}`);
 const release = JSON.parse(
   await readFile(new URL("package.json", import.meta.url), "utf8"),
 ).version;
@@ -18,7 +18,7 @@ const markedIndex = (await readFile(indexPath, "utf8")).replace(
 );
 await writeFile(indexPath, markedIndex);
 const files = [
-  "/rinowa/app/",
+  "/app/",
   ...assets,
   ...[
     "icon-32.png",
@@ -31,23 +31,23 @@ const files = [
     "rinowa-icon-512-v2.png",
     "google-g.png",
     "manifest.webmanifest",
-  ].map((name) => `/rinowa/app/${name}`),
+  ].map((name) => `/app/${name}`),
 ];
 const revision = createHash("sha256");
 for (const path of files)
   revision.update(
     await readFile(
       new URL(
-        path === "/rinowa/app/"
+        path === "/app/"
           ? "dist/index.html"
-          : `dist/${path.slice("/rinowa/app/".length)}`,
+          : `dist/${path.slice("/app/".length)}`,
         import.meta.url,
       ),
     ),
   );
 const revisionId = revision.digest("hex").slice(0, 20);
-const entry = `/rinowa/app/shell-${revisionId}.html`;
-const launch = `/rinowa/app/launch-${revisionId}.html`;
+const entry = `/app/shell-${revisionId}.html`;
+const launch = `/app/launch-${revisionId}.html`;
 await writeFile(
   new URL(`dist/shell-${revisionId}.html`, import.meta.url),
   await readFile(new URL("dist/index.html", import.meta.url)),
@@ -69,7 +69,7 @@ const precacheFiles = [entry, launch, ...files.slice(1)];
 const manifestFiles = await Promise.all(
   precacheFiles.map(async (url) => {
     const bytes = await readFile(
-      new URL(`dist/${url.slice("/rinowa/app/".length)}`, import.meta.url),
+      new URL(`dist/${url.slice("/app/".length)}`, import.meta.url),
     );
     return {
       url,

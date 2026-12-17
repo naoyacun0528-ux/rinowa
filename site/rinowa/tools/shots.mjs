@@ -17,7 +17,7 @@ const OUT = path.join(HERE, "..", "shots");
 const require = createRequire(path.join(HERE, "..", "..", "..", "web", "package.json"));
 const { chromium } = require("playwright-core");
 
-const BASE = "http://127.0.0.1:5173/rinowa/app/";
+const BASE = "http://127.0.0.1:5173/app/";
 const CHROME = "C:/Program Files/Google/Chrome/Application/chrome.exe";
 await mkdir(OUT, { recursive: true });
 
@@ -86,11 +86,11 @@ async function makeUser(key, displayName, status, viewport) {
   const uid = await page.evaluate(
     async ({ deps, displayName, status, colors, account }) => {
       window.deps = deps;
-      const { auth, db } = await import("/rinowa/app/src/firebase.ts");
+      const { auth, db } = await import("/app/src/firebase.ts");
       if (!auth.emulatorConfig) throw new Error("Use local emulators only");
       const { signInWithEmailAndPassword } = await import(deps.auth);
       const { doc, setDoc, Bytes } = await import(deps.firestore);
-      const { WebCrypto } = await import("/rinowa/app/src/crypto.ts");
+      const { WebCrypto } = await import("/app/src/crypto.ts");
       const user = (await signInWithEmailAndPassword(auth, account.email, account.password)).user;
       await setDoc(doc(db, "users", user.uid), { displayName, statusMessage: status, inviteCode: "SYNTH" + Math.random().toString(36).slice(2, 6).toUpperCase() });
       // 頭文字の入った丸いアイコンを描く。
@@ -125,7 +125,7 @@ async function makeUser(key, displayName, status, viewport) {
 async function makePhoto(user, room, kind) {
   return user.page.evaluate(
     async ({ room, kind }) => {
-      const { uploadMedia, base64 } = await import("/rinowa/app/src/media.ts");
+      const { uploadMedia, base64 } = await import("/app/src/media.ts");
       const W = 1280, H = 960;
       const c = document.createElement("canvas");
       c.width = W; c.height = H;
@@ -194,7 +194,7 @@ async function openConversation(creator, others, id, spec, lastAt) {
   const ids = [creator.uid, ...others.map((o) => o.uid)];
   await creator.page.evaluate(
     async ({ id, spec, ids, lastAt }) => {
-      const { db } = await import("/rinowa/app/src/firebase.ts");
+      const { db } = await import("/app/src/firebase.ts");
       const { doc, setDoc, updateDoc, Timestamp, serverTimestamp } = await import(window.deps.firestore);
       // 作成時は規則が「いま」の時刻を要求する。並び順に使う時刻は作ったあとで置く。
       await setDoc(doc(db, "conversations", id), { type: spec.type, title: spec.title || "", memberIds: ids, acceptedBy: [ids[0]], createdAt: serverTimestamp(), updatedAt: serverTimestamp(), lastMessageAt: serverTimestamp() });
@@ -204,7 +204,7 @@ async function openConversation(creator, others, id, spec, lastAt) {
   );
   for (const o of others) {
     await o.page.evaluate(async ({ id, uid }) => {
-      const { db } = await import("/rinowa/app/src/firebase.ts");
+      const { db } = await import("/app/src/firebase.ts");
       const { doc, updateDoc, arrayUnion } = await import(window.deps.firestore);
       await updateDoc(doc(db, "conversations", id), { acceptedBy: arrayUnion(uid) });
     }, { id, uid: o.uid });
@@ -286,12 +286,12 @@ await me.page.evaluate(() => window.engine.close());
 await me.page.unroute("**/src/main.tsx");
 
 async function boot(page) {
-  await page.evaluate(async () => { await import(`/rinowa/app/src/main.tsx?shot=${Date.now()}`); });
+  await page.evaluate(async () => { await import(`/app/src/main.tsx?shot=${Date.now()}`); });
   await page.locator(".chat-item").first().waitFor({ timeout: 30000 });
   await page.waitForTimeout(1500);
 }
 async function theme(page, t) {
-  await page.evaluate(async (t) => { const { setTheme } = await import("/rinowa/app/src/theme.ts"); setTheme(t); }, t);
+  await page.evaluate(async (t) => { const { setTheme } = await import("/app/src/theme.ts"); setTheme(t); }, t);
   await page.waitForTimeout(500);
 }
 const shot = (page, name, opts = {}) => page.screenshot({ path: path.join(OUT, name), ...opts });

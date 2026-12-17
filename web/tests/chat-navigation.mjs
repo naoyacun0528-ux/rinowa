@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 
-const base = 'http://127.0.0.1:5173/rinowa/app/';
+const base = 'http://127.0.0.1:5173/app/';
 const version = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 const output = testOutputURL(import.meta.url);
 await mkdir(output, { recursive: true });
@@ -21,44 +21,44 @@ try {
     await page.goto(base);
     ids.push(await page.evaluate(async ({ index, deps }) => {
       window.deps = deps;
-      const { auth, db } = await import('/rinowa/app/src/firebase.ts');
+      const { auth, db } = await import('/app/src/firebase.ts');
       if (!auth.emulatorConfig) throw new Error('Local emulators required');
       const { signInAnonymously } = await import(deps.auth), { doc, setDoc, Bytes, serverTimestamp } = await import(deps.firestore);
       const user = (await signInAnonymously(auth)).user;
       await setDoc(doc(db, 'users', user.uid), { displayName: index ? 'Navigation receiver' : 'Navigation sender', inviteCode: 'SYNTHETIC' });
       await setDoc(doc(db, 'users', user.uid, 'public', 'photo'), { bytes: Bytes.fromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG1cAAAAASUVORK5CYII='), updatedAt: serverTimestamp() });
       localStorage.setItem(`rinowa-setup-step:${user.uid}`, 'done');
-      const { WebCrypto } = await import('/rinowa/app/src/crypto.ts');
+      const { WebCrypto } = await import('/app/src/crypto.ts');
       window.engine = await WebCrypto.open(user.uid); await window.engine.pump();
       return user.uid;
     }, { index, deps }));
   }
   const room = `navigation-${Date.now()}`, start = Date.now() - 120000;
   await sender.evaluate(async ({ room, ids }) => {
-    const { db } = await import('/rinowa/app/src/firebase.ts'), { doc, setDoc, Timestamp } = await import(window.deps.firestore);
+    const { db } = await import('/app/src/firebase.ts'), { doc, setDoc, Timestamp } = await import(window.deps.firestore);
     await setDoc(doc(db, 'conversations', room), { type: 'direct', title: '', memberIds: ids, acceptedBy: [ids[0]], lastMessageAt: Timestamp.now() });
   }, { room, ids });
   await receiver.evaluate(async ({ room, uid }) => {
-    const { db } = await import('/rinowa/app/src/firebase.ts'), { doc, updateDoc, arrayUnion } = await import(window.deps.firestore);
+    const { db } = await import('/app/src/firebase.ts'), { doc, updateDoc, arrayUnion } = await import(window.deps.firestore);
     await updateDoc(doc(db, 'conversations', room), { acceptedBy: arrayUnion(uid) });
   }, { room, uid: ids[1] });
   async function send(id, at, body = `Navigation message ${id}`) {
     await sender.evaluate(async ({ room, ids, id, at, body }) => {
-      const { auth, db } = await import('/rinowa/app/src/firebase.ts'), { doc, setDoc, Timestamp } = await import(window.deps.firestore);
+      const { auth, db } = await import('/app/src/firebase.ts'), { doc, setDoc, Timestamp } = await import(window.deps.firestore);
       const ciphertext = await window.engine.encrypt(room, ids, JSON.stringify({ t: 'text', b: body }));
       await setDoc(doc(db, 'conversations', room, 'messages', id), { senderId: auth.currentUser.uid, kind: 'enc', ciphertext, sentAt: Timestamp.fromMillis(at), reactions: {} });
     }, { room, ids, id, at, body });
   }
   for (let i = 0; i < 45; i++) await send(String(i).padStart(2, '0'), start + i * 1000);
   await receiver.evaluate(async ({ room, through }) => {
-    const { auth, db } = await import('/rinowa/app/src/firebase.ts'), { doc, setDoc, Timestamp } = await import(window.deps.firestore);
+    const { auth, db } = await import('/app/src/firebase.ts'), { doc, setDoc, Timestamp } = await import(window.deps.firestore);
     await setDoc(doc(db, 'conversations', room, 'reads', auth.currentUser.uid), { lastReadAt: Timestamp.fromMillis(through) });
     await window.engine.receive(); window.engine.close();
   }, { room, through: start + 30 * 1000 });
   // JavaScript の前も、鍵の保存先を開くのが遅れている間も、同じアイコンが見える。
-  assert.equal(await receiver.locator('.startup-splash img').getAttribute('src'), '/rinowa/app/rinowa-icon-192-v2.png');
+  assert.equal(await receiver.locator('.startup-splash img').getAttribute('src'), '/app/rinowa-icon-192-v2.png');
   await receiver.evaluate(async () => {
-    const { WebCrypto } = await import('/rinowa/app/src/crypto.ts');
+    const { WebCrypto } = await import('/app/src/crypto.ts');
     const original = WebCrypto.open;
     WebCrypto.open = async function (...args) {
       await new Promise(resolve => setTimeout(resolve, 1200));
@@ -70,7 +70,7 @@ try {
     window.startupObserver.observe(root, { subtree: true, childList: true, characterData: true });
   });
   await receiver.unroute('**/src/main.tsx');
-  await receiver.evaluate(async () => { await import(`/rinowa/app/src/main.tsx?fixture=${Date.now()}`); });
+  await receiver.evaluate(async () => { await import(`/app/src/main.tsx?fixture=${Date.now()}`); });
   await receiver.locator('.startup-splash').waitFor();
   assert.equal(await receiver.locator('.startup-splash').textContent(), '');
   await receiver.locator('.chat-item').filter({ hasText: 'Navigation sender' }).waitFor();
@@ -107,7 +107,7 @@ try {
   await receiver.waitForFunction(() => { const el = document.querySelector('.messages'); return el.scrollHeight - el.scrollTop - el.clientHeight < 3; });
   assert.equal(await receiver.getByRole('button', { name: '最新のメッセージへ' }).count(), 0);
   await receiver.waitForFunction(async ({ room, uid }) => {
-    const { db } = await import('/rinowa/app/src/firebase.ts'), { doc, getDoc } = await import(window.deps.firestore);
+    const { db } = await import('/app/src/firebase.ts'), { doc, getDoc } = await import(window.deps.firestore);
     const read = await getDoc(doc(db, 'conversations', room, 'reads', uid));
     const latest = await getDoc(doc(db, 'conversations', room, 'messages', '51'));
     return read.data()?.lastReadAt?.toMillis() >= latest.data()?.sentAt?.toMillis();
@@ -158,7 +158,7 @@ try {
   await receiver.locator('.chat-item').filter({ hasText: 'Navigation sender' }).click();
   await receiver.getByText(longBody, { exact: true }).waitFor();
   for (const theme of ['light', 'dark']) {
-    await receiver.evaluate(async theme => { const { setTheme } = await import('/rinowa/app/src/theme.ts'); setTheme(theme); }, theme);
+    await receiver.evaluate(async theme => { const { setTheme } = await import('/app/src/theme.ts'); setTheme(theme); }, theme);
     for (const width of [320, 390, 820, 1440, 2560]) {
       await receiver.setViewportSize({ width, height: 900 });
       assert.equal(await receiver.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -167,7 +167,7 @@ try {
     }
   }
   await receiver.setViewportSize({ width: 390, height: 844 });
-  await receiver.evaluate(async () => { const { setTheme } = await import('/rinowa/app/src/theme.ts'); setTheme('light'); });
+  await receiver.evaluate(async () => { const { setTheme } = await import('/app/src/theme.ts'); setTheme('light'); });
   await receiver.screenshot({ path: new URL('navigation-chat-light.png', output).pathname.replace(/^\/([A-Za-z]:)/, '$1') });
   assert.deepEqual(errors, []);
   console.log('PASS in-app settings/version/check back navigation and browser back/forward, incoming bottom following after rapid and large decrypted messages, unread boundary before receipt updates, history scroll preservation on incoming messages, jump to latest, reopening without unread, and light/dark layouts at 320–2560px.');
@@ -175,13 +175,13 @@ try {
   await receiver.route('**/src/main.tsx', route => route.fulfill({ contentType: 'application/javascript', body: '' }));
   await receiver.reload();
   await receiver.evaluate(async deps => {
-    const { auth, db } = await import('/rinowa/app/src/firebase.ts');
+    const { auth, db } = await import('/app/src/firebase.ts');
     await auth.authStateReady();
     const { disableNetwork } = await import(deps.firestore);
     await disableNetwork(db);
   }, deps);
   await receiver.unroute('**/src/main.tsx');
-  await receiver.evaluate(async () => { await import(`/rinowa/app/src/main.tsx?offlineFixture=${Date.now()}`); });
+  await receiver.evaluate(async () => { await import(`/app/src/main.tsx?offlineFixture=${Date.now()}`); });
   await receiver.locator('.chat-item').filter({ hasText: 'Navigation sender' }).waitFor({ state: 'attached' });
   await receiver.locator('.conversation-head .profile-photo').waitFor();
   await receiver.getByText(longBody, { exact: true }).waitFor();

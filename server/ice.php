@@ -56,8 +56,8 @@ $expiry = time() + 1800; // STUN だけで返すときの再取得の期限。TU
  * この窓口は STUN だけで答え、同じ回線の2台の通話は動き続ける。秘密が無いときは
  * 壊れるのではなく落ちるべき。
  */
-// 秘密ファイルは公開ディレクトリ外の /home/nextlab/echo-secrets/ を優先し、未移行時だけ同階層へフォールバックする。
-$turnSecretsDir = '/home/nextlab/echo-secrets';
+// 秘密ファイルは公開ディレクトリ外の /home/rinowa/rinowa-secrets/ を優先し、未移行時だけ同階層へフォールバックする。
+$turnSecretsDir = '/home/rinowa/rinowa-secrets';
 $resolveTurnFile = static function (string $name) use ($turnSecretsDir): ?string {
     foreach ([$turnSecretsDir . '/' . $name, __DIR__ . '/' . $name] as $candidate) {
         if (is_file($candidate)) return $candidate;
@@ -123,7 +123,7 @@ if ($secretFile !== null) {
 function cloudflareIceServers(array $config): ?array
 {
     require_once __DIR__ . '/TurnCredentialCache.php';
-    return TurnCredentialCache::obtain('/home/nextlab/echo-secrets/.turn_cloudflare', $config,
+    return TurnCredentialCache::obtain('/home/rinowa/rinowa-secrets/.turn_cloudflare', $config,
         static function(string $keyId, string $token, int $ttl): mixed {
             [$status, $body] = httpPostJson(
                 "https://rtc.live.cloudflare.com/v1/turn/keys/$keyId/credentials/generate-ice-servers",

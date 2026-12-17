@@ -2,7 +2,7 @@
 
 **2026-10-08整理:** 研究した形式の紹介。通常チャットで稼働中という説明ではない。過去の比較値を現行暗号化通信の削減率へ流用しない。
 
-`https://echo.nextlab.blog/yosegi/` の中身。
+`https://rinowa.net/yosegi/` の中身。
 
 Rinowa（アプリ）のワイヤ形式である **Yosegi v1** を紹介する1枚のページ。
 数字はすべて `docs/YOSEGI_V1_SPEC.md` と `docs/RESEARCH_WIRE_FORMAT.md` の実測から取っている。
@@ -29,7 +29,7 @@ node serve.mjs      # http://localhost:4319 で見る
 ## 配る
 
 `index.html` と `og-6.jpg` と `htaccess`（`.htaccess` として）を
-`echo.nextlab.blog/yosegi/` に置くだけ。
+`rinowa.net/yosegi/` に置くだけ。
 
 **画像を差し替えたら名前も変えること。** `og-6.jpg` → `og-7.jpg`。
 同じ名前のままだと、一度読んだ端末も LINE も古いほうを出し続ける。

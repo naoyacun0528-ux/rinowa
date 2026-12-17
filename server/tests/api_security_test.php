@@ -12,15 +12,18 @@ try {
     must($key !== false, 'rsa_fixture');
     $certificate = openssl_pkey_get_details($key)['key'];
     file_put_contents($root . '/certs.json', json_encode(['synthetic' => $certificate]));
-    $auth = str_replace("'/home/nextlab/echo-secrets/.google_certs'", var_export($root . '/certs.json', true), file_get_contents($source . '/push_auth.php'));
+    file_put_contents($root . '/remote.json', json_encode(['synthetic' => $certificate]));
+    $auth = str_replace("'/home/rinowa/rinowa-secrets/.google_certs'", var_export($root . '/certs.json', true), file_get_contents($source . '/push_auth.php'));
+    // Google への通信だけ、手元のファイルを読む形に差し替える。行った回数も数える。
+    $auth = str_replace('httpGet(GOOGLE_CERTS)', '(file_put_contents(__DIR__."/fetches", "x", FILE_APPEND) ? file_get_contents(__DIR__."/remote.json") : null)', $auth);
     file_put_contents($root . '/auth.php', $auth);
     copy($source . '/AccountTokenStatus.php', $root . '/AccountTokenStatus.php');
     file_put_contents($root . '/account_service.php', '<?php function accountUser(string $uid):array { return ["localId"=>$uid==="deleted"?"":$uid,"disabled"=>$uid==="disabled","validSince"=>$uid==="revoked"?(string)(time()-10):"0"]; }');
     file_put_contents($root . '/verify.php', '<?php require __DIR__."/auth.php"; register_shutdown_function(function(){echo "\\nstatus=".(http_response_code()?:200);}); echo verifyIdToken($argv[1], ($argv[2]??"")==="allow");');
     $base = ['aud'=>'echo-cfe37', 'iss'=>'https://securetoken.google.com/echo-cfe37', 'iat'=>time(), 'exp'=>time()+3600, 'auth_time'=>time(), 'sub'=>'synthetic-owner', 'firebase'=>['sign_in_provider'=>'google.com']];
     $encode = static fn(array $value): string => rtrim(strtr(base64_encode(json_encode($value)), '+/', '-_'), '=');
-    $verify = function (array $claims, string $algorithm = 'RS256', bool $allow = false, bool $tamper = false) use ($key, $encode, $root): string {
-        $input = $encode(['alg'=>$algorithm, 'kid'=>'synthetic']) . '.' . $encode($claims);
+    $verify = function (array $claims, string $algorithm = 'RS256', bool $allow = false, bool $tamper = false, string $kid = 'synthetic') use ($key, $encode, $root): string {
+        $input = $encode(['alg'=>$algorithm, 'kid'=>$kid]) . '.' . $encode($claims);
         openssl_sign($input, $signature, $key, OPENSSL_ALGO_SHA256);
         if ($tamper) $signature[0] = chr(ord($signature[0]) ^ 1);
         $token = $input . '.' . rtrim(strtr(base64_encode($signature), '+/', '-_'), '=');
@@ -39,9 +42,24 @@ try {
     must(str_contains($verify($unverified, 'RS256', true), 'status=200'), 'verification_mail_still_possible');
     echo "PASS real token signature, issuer/audience/time/subject/algorithm and verification gates\n";
 
+    // 鍵の入れ替え。覚えている証明書に無い鍵IDでも、Google 側にあれば1回の取り直しで通る。
+    $fetches = static fn(): int => is_file($root . '/fetches') ? strlen((string) file_get_contents($root . '/fetches')) : 0;
+    must($fetches() === 0, 'known_key_needs_no_fetch');
+    file_put_contents($root . '/remote.json', json_encode(['synthetic' => $certificate, 'rotated' => $certificate]));
+    must(str_contains($verify($base, 'RS256', false, false, 'rotated'), 'status=200') && $fetches() === 1, 'rotated_key_accepted');
+    must(str_contains($verify($base, 'RS256', false, false, 'rotated'), 'status=200') && $fetches() === 1, 'rotated_key_is_cached');
+    must(str_contains($verify($base, 'RS256', false, false, 'invented'), 'status=401') && $fetches() === 1, 'unknown_key_is_rate_limited');
+    file_put_contents($root . '/certs.json.retry', (string) (time() - 61));
+    must(str_contains($verify($base, 'RS256', false, false, 'invented'), 'status=401') && $fetches() === 2, 'unknown_key_refetches_after_a_minute');
+    file_put_contents($root . '/certs.json.retry', (string) (time() - 61));
+    file_put_contents($root . '/remote.json', 'not json');
+    must(str_contains($verify($base, 'RS256', false, false, 'invented'), 'status=401'), 'broken_response_denied');
+    must(str_contains($verify($base), 'status=200'), 'broken_response_keeps_cached_keys');
+    echo "PASS signing key rotation: one rate-limited refetch, broken responses do not replace the cache\n";
+
     foreach (['push.php', 'PushRecipients.php', 'RequestHeaders.php', 'FcmRegistration.php', 'api_guard.php', 'media_guard.php', 'MediaQuota.php', 'RequestIdentity.php'] as $file) {
         $text = file_get_contents($source . '/' . $file);
-        if ($file === 'api_guard.php') $text = str_replace('/home/nextlab/echo-secrets/api-', $root . '/api-', $text);
+        if ($file === 'api_guard.php') $text = str_replace('/home/rinowa/rinowa-secrets/api-', $root . '/api-', $text);
         file_put_contents($root . '/' . $file, $text);
     }
     // 差し替えるのは情報の取得と配送だけ。権限の確認は本物の窓口がそのまま行う。
@@ -57,6 +75,7 @@ function serviceAccessToken():string{return 'synthetic';}
 function firestoreGet(string $path,string $token):?array{
  if($path==='conversations/room')return ['fields'=>['memberIds'=>['arrayValue'=>['values'=>[['stringValue'=>'member'],['stringValue'=>'recipient']]]]]];
  if($path==='conversations/pending')return ['fields'=>['memberIds'=>['arrayValue'=>['values'=>[['stringValue'=>'member'],['stringValue'=>'recipient']]]],'acceptedBy'=>['arrayValue'=>['values'=>[['stringValue'=>'member']]]]]];
+ if($path==='suspended/recipient' && is_file(__DIR__.'/suspended.flag'))return ['fields'=>[]];
  if($path==='conversations/room/calls/call')return ['fields'=>['callerId'=>['stringValue'=>'member'],'state'=>['stringValue'=>'ringing']]];
  if($path==='users/recipient/devices')return ['documents'=>[['fields'=>['fcmToken'=>['stringValue'=>'synthetic-device']]]]];
  if(str_starts_with($path,'users/'))return ['fields'=>['displayName'=>['stringValue'=>'Synthetic']]];
@@ -90,6 +109,14 @@ PHP);
         $call=json_decode(file_get_contents($root.'/delivery.json'),true)['message'];
         must($call['data']['callId']==='call' && $call['webpush']['headers']===['Urgency'=>'high','TTL'=>'30'],'web_call_priority_and_expiry');
         must($call['android']===['priority'=>'high','ttl'=>'30s'],'android_call_priority_and_expiry');
+        // 運営が止めたアカウントの端末は鳴らさず、解除すればまた届く。
+        @unlink($root.'/delivery.json');
+        touch($root.'/suspended.flag');
+        must($request('member',['conversationId'=>'room'])===200,'suspended_push_accepted_by_endpoint');
+        must(!is_file($root.'/delivery.json'),'suspended_recipient_is_not_notified');
+        unlink($root.'/suspended.flag');
+        must($request('member',['conversationId'=>'room'])===200,'restored_push');
+        must(is_file($root.'/delivery.json'),'restored_recipient_is_notified');
         $last=0;for($i=0;$i<125;$i++)$last=$request('member',['conversationId'=>'room']);
         must($last===429,'uid_request_limit');
         echo "PASS endpoint membership, path validation, caller authority, valid delivery and rate limit\n";

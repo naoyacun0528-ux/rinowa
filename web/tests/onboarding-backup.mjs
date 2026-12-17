@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { readFile, mkdir } from 'node:fs/promises';
 import { verifyRegistration, dismissSetup } from './registration-helper.mjs';
-const base = 'http://127.0.0.1:5173/rinowa/app/', password = 'LocalTest123!', secret = 'BackupTest123!';
+const base = 'http://127.0.0.1:5173/app/', password = 'LocalTest123!', secret = 'BackupTest123!';
 const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
 const errors = [], output = testOutput(import.meta.url); await mkdir(output, { recursive: true });
 async function page() { const p = await (await browser.newContext()).newPage(); p.on('pageerror', error => errors.push(error.message)); return p; }
@@ -28,8 +28,8 @@ try {
   assert.equal(await a.locator('.google-button img').evaluate(image => image.complete && image.naturalWidth > 0), true);
   await register(a, emailA);
   const gate = await a.evaluate(async () => {
-    const { auth, db } = await import('/rinowa/app/src/firebase.ts');
-    const { getDoc, setDoc, doc } = await import((await (await fetch('/rinowa/app/src/firebase.ts')).text()).match(/from\s+"([^"]*firebase_firestore[^"]*)"/)[1]);
+    const { auth, db } = await import('/app/src/firebase.ts');
+    const { getDoc, setDoc, doc } = await import((await (await fetch('/app/src/firebase.ts')).text()).match(/from\s+"([^"]*firebase_firestore[^"]*)"/)[1]);
     const uid = auth.currentUser.uid; let denied = false;
     try { await setDoc(doc(db, 'users', uid), { displayName: 'unverified' }); } catch (error) { denied = error.code === 'permission-denied'; }
     return { denied, verified: auth.currentUser.emailVerified };
@@ -46,8 +46,8 @@ try {
   await b.getByRole('button', { name: '戻る', exact: true }).click(); await b.locator('.chat-item').first().click(); await b.getByText('synthetic-key-backup', { exact: true }).waitFor();
   await b.getByRole('button', { name: '承諾', exact: true }).click();
   const fixture = await a.evaluate(async () => {
-    const { auth, db } = await import('/rinowa/app/src/firebase.ts');
-    const { getDocs, query, where, collection } = await import((await (await fetch('/rinowa/app/src/firebase.ts')).text()).match(/from\s+"([^"]*firebase_firestore[^"]*)"/)[1]);
+    const { auth, db } = await import('/app/src/firebase.ts');
+    const { getDocs, query, where, collection } = await import((await (await fetch('/app/src/firebase.ts')).text()).match(/from\s+"([^"]*firebase_firestore[^"]*)"/)[1]);
     const conversation = (await getDocs(query(collection(db, 'conversations'), where('memberIds', 'array-contains', auth.currentUser.uid)))).docs[0].id;
     const message = (await getDocs(collection(db, 'conversations', conversation, 'messages'))).docs[0].data();
     return { uid: auth.currentUser.uid, conversation, sender: message.senderId, ciphertext: message.ciphertext };
@@ -60,7 +60,7 @@ try {
   const c = await page(); await c.goto(base); await c.getByLabel('メールアドレス').fill(emailA); await c.getByLabel('パスワード', { exact: true }).fill(password); await c.getByRole('button', { name: 'ログイン', exact: true }).click();
   await c.getByText('メッセージ', { exact: true }).waitFor(); await dismissSetup(c);
   const restored = await c.evaluate(async ({ encoded, secret, fixture }) => {
-    const { WebCrypto } = await import('/rinowa/app/src/crypto.ts'); const { restoreBackup, saveBackupSettings, backupSettings } = await import('/rinowa/app/src/automaticBackup.ts'); const { openBackup } = await import('/rinowa/app/src/backup.ts');
+    const { WebCrypto } = await import('/app/src/crypto.ts'); const { restoreBackup, saveBackupSettings, backupSettings } = await import('/app/src/automaticBackup.ts'); const { openBackup } = await import('/app/src/backup.ts');
     const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0)); const archive = JSON.parse(await openBackup(bytes, secret));
     const engine = await WebCrypto.open(fixture.uid); let wrong = false, wrongOwner = false;
     try { await restoreBackup(fixture.uid, engine, bytes, 'Incorrect123!'); } catch { wrong = true; }

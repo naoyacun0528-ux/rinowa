@@ -4,9 +4,9 @@ declare(strict_types=1);
 // CLI only. Never fetch message documents or print credentials.
 if (PHP_SAPI !== 'cli') exit(1);
 $directory = realpath($argv[1] ?? '');
-if ($directory === false || !str_starts_with($directory . '/', '/home/nextlab/echo-checks/')) throw new RuntimeException('private_directory_required');
+if ($directory === false || !str_starts_with($directory . '/', '/home/rinowa/rinowa-checks/')) throw new RuntimeException('private_directory_required');
 $apply = ($argv[2] ?? '') === '--apply';
-$key = json_decode((string)file_get_contents('/home/nextlab/echo-secrets/service-account.json'), true, 512, JSON_THROW_ON_ERROR);
+$key = json_decode((string)file_get_contents('/home/rinowa/rinowa-secrets/service-account.json'), true, 512, JSON_THROW_ON_ERROR);
 $project = $key['project_id'];
 if (!preg_match('/^[a-z][a-z0-9-]+$/D', $project)) throw new RuntimeException('invalid_project');
 $encode = static fn(array $value): string => rtrim(strtr(base64_encode(json_encode($value, JSON_THROW_ON_ERROR)), '+/', '-_'), '=');

@@ -11,35 +11,35 @@ function eraseFixture(string $path): void {
     rmdir($path);
 }
 try {
-    mkdir($root.'/public/rinowa/app',0755,true); mkdir($root.'/stage/content/rinowa/app',0700,true);
-    file_put_contents($root.'/public/rinowa/app/index.html','previous');
-    file_put_contents($root.'/stage/content/rinowa/app/index.html','next');
-    $file=['path'=>'rinowa/app/index.html','sha256'=>hash('sha256','next'),'size'=>4,'immutable'=>false];
+    mkdir($root.'/public/app',0755,true); mkdir($root.'/stage/content/app',0700,true);
+    file_put_contents($root.'/public/app/index.html','previous');
+    file_put_contents($root.'/stage/content/app/index.html','next');
+    $file=['path'=>'app/index.html','sha256'=>hash('sha256','next'),'size'=>4,'immutable'=>false];
     file_put_contents($root.'/public/.htaccess','old-policy');
     file_put_contents($root.'/stage/content/.htaccess','new-policy');
     $policy=['path'=>'.htaccess','sha256'=>hash('sha256','new-policy'),'size'=>10,'immutable'=>false];
     $manifest=['version'=>'1.2.3','revision'=>str_repeat('a',20),'files'=>[$file,$policy]];
     file_put_contents($root.'/stage/manifest.json',json_encode($manifest));
     $deploy=new DeployFiles($root.'/public'); $deploy->prepare($root.'/stage');
-    file_put_contents($root.'/public/rinowa/app/index.html','concurrent');
+    file_put_contents($root.'/public/app/index.html','concurrent');
     rejects(fn()=>$deploy->apply($root.'/stage'),'concurrent_edit_stops_before_writes');
-    must(file_get_contents($root.'/public/rinowa/app/index.html')==='concurrent','concurrent_preserved');
-    file_put_contents($root.'/public/rinowa/app/index.html','previous');
-    file_put_contents($root.'/stage/content/rinowa/app/index.html','bad');
+    must(file_get_contents($root.'/public/app/index.html')==='concurrent','concurrent_preserved');
+    file_put_contents($root.'/public/app/index.html','previous');
+    file_put_contents($root.'/stage/content/app/index.html','bad');
     rejects(fn()=>$deploy->apply($root.'/stage'),'bad_hash_denied');
-    file_put_contents($root.'/stage/content/rinowa/app/index.html','next');
+    file_put_contents($root.'/stage/content/app/index.html','next');
     $deploy->apply($root.'/stage');
-    must(file_get_contents($root.'/public/rinowa/app/index.html')==='next','installed');
+    must(file_get_contents($root.'/public/app/index.html')==='next','installed');
     must(file_get_contents($root.'/public/.htaccess')==='new-policy','root_policy_installed');
-    must(file_get_contents($root.'/stage/backup/rinowa/app/index.html')==='previous','private_backup');
+    must(file_get_contents($root.'/stage/backup/app/index.html')==='previous','private_backup');
     $deploy->rollback($root.'/stage');
-    must(file_get_contents($root.'/public/rinowa/app/index.html')==='previous','rollback_restores');
+    must(file_get_contents($root.'/public/app/index.html')==='previous','rollback_restores');
     must(file_get_contents($root.'/public/.htaccess')==='old-policy','root_policy_rollback');
-    foreach (['../private.php','rinowa/app/../../private.php','turn_secret.php','.env','.git/config'] as $unsafe) {
+    foreach (['../private.php','app/../../private.php','turn_secret.php','.env','.git/config'] as $unsafe) {
         $manifest['files'][0]['path']=$unsafe; file_put_contents($root.'/stage/manifest.json',json_encode($manifest));
         rejects(fn()=>$deploy->prepare($root.'/stage'),'outside_or_secret_denied');
     }
-    $now=time(); $old='rinowa/app/assets/old-12345678.js'; $shared='rinowa/app/assets/shared-12345678.js';
+    $now=time(); $old='app/assets/old-12345678.js'; $shared='app/assets/shared-12345678.js';
     for($i=0;$i<5;$i++) {
         $generation=$root.'/generations/'.str_pad(dechex($i),20,'0',STR_PAD_LEFT);mkdir($generation,0700,true);
         $items=[['path'=>$shared,'sha256'=>hash('sha256','shared'),'immutable'=>true]];

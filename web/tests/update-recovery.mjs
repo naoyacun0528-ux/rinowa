@@ -5,12 +5,13 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 
 let latest = false, failRelease = true;
-const oldWorker = `self.addEventListener('install',e=>e.waitUntil(caches.open('rinowa-shell-stuck-fixture').then(c=>c.add('/rinowa/app/'))));self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));self.addEventListener('fetch',e=>{if(new URL(e.request.url).pathname==='/rinowa/app/')e.respondWith(caches.match('/rinowa/app/'));});`;
+const oldWorker = `self.addEventListener('install',e=>e.waitUntil(caches.open('rinowa-shell-stuck-fixture').then(c=>c.add('/app/'))));self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));self.addEventListener('fetch',e=>{if(new URL(e.request.url).pathname==='/app/')e.respondWith(caches.match('/app/'));});`;
 const server = createServer(async (request, response) => {
-  const path = new URL(request.url, 'http://localhost').pathname;
-  const update = path.startsWith('/rinowa/update/');
-  const relative = update ? `update/${path.slice('/rinowa/update/'.length) || 'index.html'}` : path.slice('/rinowa/app/'.length) || 'index.html';
-  if ((!update && !path.startsWith('/rinowa/app/')) || relative.includes('..')) { response.writeHead(404); response.end(); return; }
+  const requested = new URL(request.url, 'http://localhost');
+  const path = requested.pathname === '/update/file.php' ? '/app/' + requested.searchParams.get('name') : requested.pathname;
+  const update = path.startsWith('/update/');
+  const relative = update ? `update/${path.slice('/update/'.length) || 'index.html'}` : path.slice('/app/'.length) || 'index.html';
+  if ((!update && !path.startsWith('/app/')) || relative.includes('..')) { response.writeHead(404); response.end(); return; }
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('Content-Type', relative.endsWith('.js') ? 'application/javascript' : relative.endsWith('.css') ? 'text/css' : relative.endsWith('.html') ? 'text/html' : relative.endsWith('.wasm') ? 'application/wasm' : relative.endsWith('.json') ? 'application/json' : 'application/octet-stream');
   try {
@@ -26,9 +27,9 @@ const browser = await chromium.launch({ executablePath: browserExecutable(), hea
 try {
   const context = await browser.newContext();
   const oldPage = await context.newPage();
-  await oldPage.goto('http://127.0.0.1:8089/rinowa/app/');
+  await oldPage.goto('http://127.0.0.1:8089/app/');
   await oldPage.evaluate(async () => {
-    await navigator.serviceWorker.register('/rinowa/app/sw.js'); await navigator.serviceWorker.ready;
+    await navigator.serviceWorker.register('/app/sw.js'); await navigator.serviceWorker.ready;
     localStorage.setItem('synthetic-login-preservation', 'keep');
     const db = await new Promise((resolve, reject) => { const r = indexedDB.open('synthetic-update-preservation', 1); r.onupgradeneeded = () => r.result.createObjectStore('keys'); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
     const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt','decrypt']);
@@ -37,7 +38,7 @@ try {
   await oldPage.reload(); await oldPage.getByRole('heading', { name: 'Old fixture' }).waitFor();
   latest = true;
   const recovery = await context.newPage();
-  await recovery.goto('http://127.0.0.1:8089/rinowa/update/');
+  await recovery.goto('http://127.0.0.1:8089/update/');
   await recovery.getByRole('button', { name: 'もう一度試す' }).waitFor();
   assert.equal(await recovery.locator('#open').isVisible(), false, 'Failed update must not claim success');
   failRelease = false;

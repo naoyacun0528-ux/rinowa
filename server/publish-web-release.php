@@ -3,22 +3,22 @@ declare(strict_types=1);
 
 // 公開作業用の補助。公開領域の外に置いて使う。
 if (PHP_SAPI !== 'cli' || $argc !== 3) { exit(1); }
-$publicRoot = getenv('RINOWA_PUBLIC_ROOT') ?: '/home/nextlab/nextlab.blog/public_html/echo.nextlab.blog';
-require_once $publicRoot . '/push_auth.php';
+$publicRoot = getenv('RINOWA_PUBLIC_ROOT') ?: '/home/rinowa/domains/rinowa.net/public_html';
+require_once $publicRoot . '/api/push_auth.php';
 $version = $argv[1]; $revision = $argv[2];
 if (!preg_match('/^\d+\.\d+\.\d+$/D', $version) || !preg_match('/^[a-f0-9]{20}$/D', $revision)) { fwrite(STDERR, "Invalid release metadata\n"); exit(1); }
-$app = $publicRoot . '/rinowa/app';
+$app = $publicRoot . '/app';
 $entry = $app . '/shell-' . $revision . '.html';
 $launch = $app . '/launch-' . $revision . '.html';
 $worker = $app . '/worker-' . $revision . '.js';
 $manifest = json_decode((string) @file_get_contents($app . '/../update/files-' . $revision . '.json'), true);
 $complete = is_array($manifest) && ($manifest['version'] ?? '') === $version && ($manifest['revision'] ?? '') === $revision
-    && ($manifest['entry'] ?? '') === '/rinowa/app/shell-' . $revision . '.html'
-    && ($manifest['launch'] ?? '') === '/rinowa/app/launch-' . $revision . '.html'
+    && ($manifest['entry'] ?? '') === '/app/shell-' . $revision . '.html'
+    && ($manifest['launch'] ?? '') === '/app/launch-' . $revision . '.html'
     && is_array($manifest['files'] ?? null) && count($manifest['files']) >= 3;
 foreach (($manifest['files'] ?? []) as $file) {
-    $url = $file['url'] ?? ''; $path = $app . substr($url, strlen('/rinowa/app'));
-    if (!preg_match('#^/rinowa/app/(assets/)?[A-Za-z0-9_.-]+$#D', $url) || !is_file($path)
+    $url = $file['url'] ?? ''; $path = $app . substr($url, strlen('/app'));
+    if (!preg_match('#^/app/(assets/)?[A-Za-z0-9_.-]+$#D', $url) || !is_file($path)
         || filesize($path) !== ($file['size'] ?? -1) || hash_file('sha256', $path) !== ($file['sha256'] ?? '')) $complete = false;
 }
 ob_start(); require $app . '/../update/release.php'; $release = json_decode((string) ob_get_clean(), true);

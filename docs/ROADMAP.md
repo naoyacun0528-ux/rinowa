@@ -1,17 +1,20 @@
 # ROADMAP
 
-<!-- docs-current: android=0.24.1 web=3.2.16 -->
+<!-- docs-current: android=0.27.0 web=3.5.0 -->
 
-2026-12-13更新。全体の現在地と資料の入口は [CURRENT_STATUS.md](CURRENT_STATUS.md)、版ごとの確認は [STATE.md](STATE.md)。[整理前の記録](archive/ROADMAP_BEFORE_2026_10_08.md)は履歴として保管し、現行の作業指示には使わない。
+2026-12-16更新。全体の現在地と資料の入口は [CURRENT_STATUS.md](CURRENT_STATUS.md)、版ごとの確認は [STATE.md](STATE.md)。[整理前の記録](archive/ROADMAP_BEFORE_2026_10_08.md)は履歴として保管し、現行の作業指示には使わない。
 
 ## 現在地
 
-Android 0.24.1 / Web 3.2.16公開済み（アプリ内自動更新、匿名フィードバック、端末ごとの自動合言葉トークン、端末/公開鍵削除のサーバー経由化・Rules厳格化、P0セキュリティ修正を反映。0.23.6〜0.23.9 / 3.2.11の変更と合わせて本番反映済み。実機確認は未了）。監査A〜G全167項目の判断は[AUDIT_REMEDIATION](AUDIT_REMEDIATION_2026_10_09.md)、今回の公開・試験・未検証は[AUDIT_VALIDATION](AUDIT_VALIDATION_2026_10_10.md)を参照。通常チャット・グループ・E2EE・写真/動画・スタンプ・通話・通知・登録・バックアップを実装。Prototype 0のローカル専用制約は終了している。ネイティブiOSは画面/コア試作で製品通信未接続。
+Web 3.5.0 公開済み、Android 0.27.0 は配布前（配布中は 0.26.0）。0.26.0 / 3.4.0 で管理者ページ（使用量・利用停止・削除）、3.4.1 でサーバーの堅牢化と Rules の締め直し。公式アカウントは[構想のみ](OFFICIAL_ACCOUNT.md)。2026-12-16 に CORE-X / `rinowa.net` / `net.rinowa.app` へ移行した（機能は 0.24.1 / 3.2.16 と同じ）。監査A〜G全167項目の判断は[AUDIT_REMEDIATION](AUDIT_REMEDIATION_2026_10_09.md)を参照。通常チャット・グループ・E2EE・写真/動画・スタンプ・通話・通知・登録・バックアップを実装。
 
 We2の履歴キャッシュ保存→再起動後再表示は0.22.7で実機確認済み。既読キャッシュとWeb送信・通知保留の修正を実装し合成試験で確認。iOSの長時間中断や実通知での解消は未確認。続く依頼で画面共有・音声/ビデオ切り替え・Web着信音も実装。
 
 ## 1. 現行版の不具合と実環境確認
 
+- [x] 移行後の実機確認: `net.rinowa.app` でのログイン（メール認証コード）、Drive からの履歴復元（2026-12-16、Pixel、698件）。
+- [ ] 移行後の実機確認の残り: 通知、通話、写真、0.25.2 のログイン直後の表示。アプリ内更新は 0.25.1→0.25.2 を Pixel で確認済み。
+- [ ] 移行の後始末: Firebase と OAuth から旧ドメインと旧パッケージを外す、旧アプリを端末から消す、CORE-X の旧フォルダと退避を片付ける、iOS 試作の bundle id。
 - [x] 既読位置の端末保存、Web送信の永続オフライン保留の廃止、通知保留の保存・再試行、通知キーのオフ/オン再保存。
 - [ ] iOS実機で長時間中断・スタンプ通知・本文表示を確認。未到着の新しい暗号鍵をPWA終了中に常時取得できる保証はない。
 - [x] 通話中の画面共有とカメラ切り替え、Web起動中の着信音。CALL_SCREEN_SHARING.md。
@@ -73,7 +76,8 @@ LabのtrustForTestingを製品の本人確認に使わない。Directを無効�
 
 - Android Custom Sticker Composer。Webは写真加工・カスタムスタンプ保存を実装済み。背景除去・文字合成など完全なパリティは別途確認。
 - 共有パック・保持と削除・moderation。スタンプ正本は現行Firestore Blobで、Cloud Storageではない。
-- Presence、本文を扱わないDeveloper Console。
+- Presence。本文を扱わないDeveloper Console は、集計とアカウント管理だけ `rinowa.net/admin/` に作った。
+- 公式アカウント（運営からのお知らせ・個別送信）。[構想](OFFICIAL_ACCOUNT.md)。
 - ネイティブiOSへ実認証・鍵・通信・通話・通知・Driveを接続。macOS CI定義はあるが、最新結果・署名/実機配布は確認が必要。8月の画面配色一致を0.22.xの刷新完了と扱わない。
 - Apple/LINEログインは外部登録未準備で未公開。
 - Shirube/Meshは研究のみ。通常E2EEはあるがRelay固有の同意・認可・TTL・電池・悪用対策・実測が必要。

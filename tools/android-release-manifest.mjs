@@ -28,12 +28,8 @@ if (badging.status !== 0) throw new Error('aapt2 dump badging failed');
 const info = /package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'/.exec(badging.stdout);
 if (!info) throw new Error('cannot read the APK version');
 const [, packageName, versionCode, versionName] = info;
-if (packageName !== 'blog.nextlab.echo') throw new Error(`unexpected package: ${packageName}`);
+if (packageName !== 'net.rinowa.app') throw new Error(`unexpected package: ${packageName}`);
 if (versionName !== version) throw new Error(`APK is ${versionName}, not ${version}`);
-
-const slugFile = path.join(repo, 'outputs', '0.6.1', '.download-slug');
-const slug = existsSync(slugFile) ? readFileSync(slugFile, 'utf8').trim() : 'dly5sfc4x1';
-if (!/^[A-Za-z0-9_-]{1,64}$/.test(slug)) throw new Error('invalid download slug');
 
 const notesFile = path.join(folder, 'UPDATE-NOTES.txt');
 const notes = existsSync(notesFile) ? readFileSync(notesFile, 'utf8').trim() : '';
@@ -44,7 +40,7 @@ const manifest = {
   versionName,
   sha256: createHash('sha256').update(readFileSync(apk)).digest('hex'),
   size: statSync(apk).size,
-  url: `https://echo.nextlab.blog/${slug}/download.php?f=rinowa-${version}-release.apk`,
+  url: `https://rinowa.net/download/download.php?f=rinowa-${version}-release.apk`,
   notes,
 };
 const output = process.argv[3] ?? path.join(folder, 'android-release.json');

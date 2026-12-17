@@ -2,11 +2,11 @@
 
 AndroidアプリとWeb/PWAで使うメッセンジャー。触覚と操作感を中心に設計する。
 
-- パッケージ ID: `blog.nextlab.echo`
+- パッケージ ID: `net.rinowa.app`
 - 現在: クラウド通信・E2EE・通話を実装した検証版。Public Betaの公開条件は未達。
 - 対象: Androidアプリ、Web/PWA（iPhone・iPad・PCを含む）。iOSネイティブは別途開発中。
-- Web版は触覚を除いてAndroid版から移植中。公開先・確認状況は [docs/WEB.md](docs/WEB.md)
-- 2026-10-11の現行版: Android 0.23.5 / Web 3.2.6。直近の端末メール認証・退会時Drive選択を保持し、監査の追加修正を統合。全167項目の対応と未了は [監査対応台帳](docs/AUDIT_REMEDIATION_2026_10_09.md)、検証・配布状態は [検証記録](docs/AUDIT_VALIDATION_2026_10_10.md)。
+- Web版は `https://rinowa.net/app/`。触覚を除いてAndroid版から移植。公開先・確認状況は [docs/WEB.md](docs/WEB.md)
+- 2026-12-17の現行版: Android 0.27.0 / Web 3.5.0。現在地は [CURRENT_STATUS](docs/CURRENT_STATUS.md)。
 
 ## 正本と優先順位
 

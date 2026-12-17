@@ -8,8 +8,8 @@ try {
   const page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/src/main.tsx', route => route.fulfill({ contentType: 'application/javascript', body: '' }));
-  await page.goto('http://127.0.0.1:5173/rinowa/app/');
-  await page.evaluate(() => import('/rinowa/app/tests/motion-fixture.tsx'));
+  await page.goto('http://127.0.0.1:5173/app/');
+  await page.evaluate(() => import('/app/tests/motion-fixture.tsx'));
   await page.evaluate(() => {
     window.fixtureArrivals = 0;
     document.addEventListener('animationstart', event => {

@@ -17,7 +17,7 @@ export function driveSession(uid: string) {
 export function forgetDriveSession(uid: string) { sessions.delete(uid); }
 type SessionReply = { connected: boolean; token: string; accountId: string; email: string; expiresIn: number };
 async function serverSession(user: User, value: { kind: 'connect' | 'refresh' | 'disconnect'; code?: string; accountId?: string }): Promise<SessionReply> {
-  const response = await fetch('/drive-session.php', { method: 'POST', headers: { ...(await appCheckHeaders()), 'Content-Type': 'application/json', 'X-Requested-With': 'XmlHttpRequest', Authorization: `Bearer ${await user.getIdToken()}` }, body: JSON.stringify(value) });
+  const response = await fetch('/api/drive-session.php', { method: 'POST', headers: { ...(await appCheckHeaders()), 'Content-Type': 'application/json', 'X-Requested-With': 'XmlHttpRequest', Authorization: `Bearer ${await user.getIdToken()}` }, body: JSON.stringify(value) });
   if (!response.ok) throw new Error(response.status === 409 ? '設定済みの保存先と異なるGoogleアカウントか、再度の許可が必要です。同じGoogleアカウントで接続し直してください。' : 'Googleドライブに接続できません。もう一度お試しください。');
   return response.json();
 }

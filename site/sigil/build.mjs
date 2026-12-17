@@ -10,7 +10,7 @@ import { fileURLToPath } from "url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const core = fs.readFileSync(path.join(HERE, "core.html"), "utf8");
 
-const URL = "https://echo.nextlab.blog/sigil/";
+const URL = "https://rinowa.net/sigil/";
 const IMG = "og-1.jpg";   // **差し替えたら名前も変える。** 同じ名前だと古い写しが出続ける
 const DESC = "サーバーに残る本文は0バイト。鍵は7日で捨てる、Rinowa の封の仕組み。";
 const ALT = "Sigil v1 — Rinowa のためだけに、ゼロから設計された。";

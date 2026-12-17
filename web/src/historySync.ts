@@ -1,6 +1,6 @@
 // ここは受け渡しの枠だけ。暗号化と鍵の書き出し・取り込みは
 // matrix-sdk-crypto が行う。鍵やメッセージの中身はアカウント設定に書かない。
-export const HISTORY_EVENT = 'blog.nextlab.rinowa.history.v1';
+export const HISTORY_EVENT = 'net.rinowa.history.v1';
 export const HISTORY_KIND = 'history-sync-v1';
 export const HISTORY_CHUNK = 35000;
 export const HISTORY_LIMIT = 256;

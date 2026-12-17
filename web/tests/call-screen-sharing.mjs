@@ -6,9 +6,9 @@ const browser = await chromium.launch({ executablePath: browserExecutable(), hea
 try {
   const page = await browser.newPage();
   await page.route('**/src/main.tsx', route => route.fulfill({ contentType: 'application/javascript', body: '' }));
-  await page.goto('http://127.0.0.1:5173/rinowa/app/');
+  await page.goto('http://127.0.0.1:5173/app/');
   const result = await page.evaluate(async () => {
-    const { ScreenShareLane, addCallVideoLane } = await import('/rinowa/app/src/callVideo.ts');
+    const { ScreenShareLane, addCallVideoLane } = await import('/app/src/callVideo.ts');
     const context = new AudioContext(), audio = context.createMediaStreamDestination().stream;
     const pc = new RTCPeerConnection({ iceServers: [] }), receiver = new RTCPeerConnection({ iceServers: [] });
     const pending = [[], []];
@@ -70,7 +70,7 @@ try {
       createOscillator() { return { frequency: {}, connect() {}, disconnect() {}, start() { starts++; }, stop() { stops++; } }; }
       close() { closes++; return Promise.resolve(); }
     };
-    const { CallRingtone } = await import('/rinowa/app/src/callRingtone.ts');
+    const { CallRingtone } = await import('/app/src/callRingtone.ts');
     const tone = new CallRingtone(); tone.start();
     if (starts) throw Error('Ringtone tried to bypass user activation');
     tone.unlock(); await Promise.resolve();

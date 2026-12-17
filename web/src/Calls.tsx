@@ -305,6 +305,7 @@ export function Calls({
           transaction.update(callDoc(record), {
             state: "connecting",
             answeredBy: uid,
+            answeredAt: serverTimestamp(),
           });
         });
       claimed = true;

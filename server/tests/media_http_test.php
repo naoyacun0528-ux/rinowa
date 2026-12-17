@@ -21,7 +21,7 @@ mkdir($root, 0700); mkdir($root . '/storage', 0700);
 $source = dirname(__DIR__);
 foreach (['MediaQuota.php', 'RequestIdentity.php', 'RequestHeaders.php', 'media_guard.php', 'media_common.php', 'media.php', 'media_get.php', 'media_delete.php', 'media_bind.php', 'media_maintenance.php'] as $name) {
     $text = file_get_contents($source . '/' . $name);
-    if ($name === 'media_common.php') $text = str_replace("'/home/nextlab/echo-media'", var_export($root . '/storage', true), $text);
+    if ($name === 'media_common.php') $text = str_replace("'/home/rinowa/rinowa-media'", var_export($root . '/storage', true), $text);
     if ($name === 'media_guard.php') {
         $begin = strpos($text, 'function mediaPolicy(): array {');
         $end = strpos($text, 'function mediaGuard(): MediaQuota {');
@@ -148,6 +148,12 @@ try {
     checkHttp(bindingStatus(bindingRequest(hash('sha256','missing-object'))) === 'missing', 'expired_missing_object_skipped');
     checkHttp(requestHttp('media_bind.php', 'POST', json_encode(['conversation'=>'synthetic-room','objects'=>[['id'=>$boundId,'class'=>'perm'],['id'=>'invalid','class'=>'perm']]]))[0] === 400, 'whole_request_validated');
     checkHttp(requestHttp('media_bind.php', 'POST', str_repeat('x',8193))[0] === 413, 'migration_body_limit');
+    // 予約のあとでファイルを開けなかったときは、予約した容量を返す。
+    $blockedId = hash('sha256', 'zz');
+    mkdir($root.'/storage/parts/'.$blockedId.'.perm.part', 0700, true);
+    checkHttp(requestHttp('media.php?id='.$blockedId.'&offset=0', 'POST', 'zz', 'test-three')[0] === 500, 'unopenable_part_fails');
+    $db = new PDO('sqlite:'.$root.'/storage/quota.sqlite');
+    checkHttp((int)$db->query("SELECT COALESCE(SUM(bytes),0) FROM objects WHERE id='".$blockedId.".perm'")->fetchColumn() === 0, 'unopenable_part_releases_reservation'); unset($db);
     echo "PASS legacy migration: owner-only, member-only, idempotent, no rebinding, unknown-owner refusal\n";
     echo "PASS conversation-bound upload/download, outsiders and former members denied\n";
     echo "PASS: HTTP chunk resume, ownership, hash, range, quota, deletion, concurrent offsets\n";

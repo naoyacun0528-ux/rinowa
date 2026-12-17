@@ -7,7 +7,7 @@ import { chromium, webkit } from 'playwright-core';
 const base = 'http://127.0.0.1:8091';
 const release = JSON.parse(await readFile(new URL('../dist/update/release.json', import.meta.url), 'utf8'));
 const expected = (await readFile(new URL('../dist/index.html', import.meta.url), 'utf8')).match(/assets\/index-[^" ]+\.js/)[0];
-const oldRevision = 'a'.repeat(20), oldEntry = `/rinowa/app/shell-${oldRevision}.html`;
+const oldRevision = 'a'.repeat(20), oldEntry = `/app/shell-${oldRevision}.html`;
 const oldHTML = '<!doctype html><h1>Old 3.0.11 fixture</h1><textarea aria-label="Synthetic draft"></textarea>';
 // この作り物は 3.0.11 の掃除の動きを再現する。待機中の worker が
 // 入れ終えたキャッシュでも、ほかの本体のキャッシュをすべて消す。
@@ -22,9 +22,9 @@ self.addEventListener('message',e=>{
 let latest = false, failRepair = false;
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, base), path = url.pathname;
-  const update = path.startsWith('/rinowa/update/');
-  const relative = update ? `update/${path.slice('/rinowa/update/'.length) || 'index.html'}` : path.slice('/rinowa/app/'.length) || 'index.html';
-  if ((!update && !path.startsWith('/rinowa/app/')) || relative.includes('..')) { response.writeHead(404); response.end(); return; }
+  const update = path.startsWith('/update/');
+  const relative = update ? `update/${path.slice('/update/'.length) || 'index.html'}` : path.slice('/app/'.length) || 'index.html';
+  if ((!update && !path.startsWith('/app/')) || relative.includes('..')) { response.writeHead(404); response.end(); return; }
   response.setHeader('Cache-Control', 'no-store');
   // 古い worker の範囲の外で、今の PHP の経路をまねる。
   if (relative === 'update/file.php') {
@@ -50,8 +50,8 @@ const useWebKit = process.argv.includes('--webkit');
 const browser = await (useWebKit ? webkit : chromium).launch({ headless: true, ...(useWebKit ? {} : { executablePath: browserExecutable() }) });
 try {
   const context = await browser.newContext(), old = await context.newPage();
-  await old.goto(`${base}/rinowa/app/`);
-  await old.evaluate(async () => { await navigator.serviceWorker.register('/rinowa/app/sw.js'); await navigator.serviceWorker.ready; localStorage.setItem('synthetic-preserved-login', 'keep'); });
+  await old.goto(`${base}/app/`);
+  await old.evaluate(async () => { await navigator.serviceWorker.register('/app/sw.js'); await navigator.serviceWorker.ready; localStorage.setItem('synthetic-preserved-login', 'keep'); });
   await old.reload(); await old.getByLabel('Synthetic draft').fill('Preserved synthetic draft');
   latest = true;
   await old.evaluate(async () => { await (await navigator.serviceWorker.getRegistration()).update(); });
@@ -70,7 +70,7 @@ try {
   assert.equal(await old.evaluate(name => caches.has(name), targetCache), false);
   console.log('REPRODUCED: 3.0.11 worker pruning removes the fully installed newer shell cache.');
   const recovery = await context.newPage();
-  await recovery.goto(`${base}/rinowa/update/`);
+  await recovery.goto(`${base}/update/`);
   await recovery.getByRole('link', { name: 'Rinowaを開く' }).waitFor({ timeout: 45000 });
   assert.equal(await recovery.evaluate(name => caches.has(name), targetCache), true, 'Success must restore the deleted newer shell, not just report its worker version');
   await recovery.getByRole('link', { name: 'Rinowaを開く' }).click();
@@ -81,7 +81,7 @@ try {
   console.log('PASS recovery repairs a shell deleted by the legacy worker, loads the exact latest build despite a stale network entry, and preserves the old draft and login fixture.');
   // 修復に失敗したら、入れ終えた今の worker でも「準備完了」と言ってはいけない。
   await recovery.evaluate(name => caches.delete(name), targetCache); failRepair = true;
-  const failed = await context.newPage(); await failed.goto(`${base}/rinowa/update/`);
+  const failed = await context.newPage(); await failed.goto(`${base}/update/`);
   await failed.getByRole('button', { name: 'もう一度試す' }).waitFor({ timeout: 45000 });
   assert.equal(await failed.getByRole('link', { name: 'Rinowaを開く' }).isVisible(), false);
   failRepair = false; await failed.getByRole('button', { name: 'もう一度試す' }).click();

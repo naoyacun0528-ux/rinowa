@@ -13,13 +13,13 @@ try {
     await page.route("**/src/main.tsx", (route) =>
       route.fulfill({ contentType: "text/javascript", body: "" }),
     );
-    await page.goto("http://127.0.0.1:5173/rinowa/app/");
+    await page.goto("http://127.0.0.1:5173/app/");
     return page;
   }
   const page = await fixture();
   const result = await page.evaluate(async () => {
     const { openDatabase, databaseTransaction, readRecord, serialQueue } =
-      await import("/rinowa/app/src/indexedDb.ts");
+      await import("/app/src/indexedDb.ts");
     const db = await openDatabase("synthetic-transaction", 1, ["records"]);
     let aborted = false,
       threw = false;
@@ -117,7 +117,7 @@ try {
   await Promise.all(
     [page, second].map((target, tab) =>
       target.evaluate(async (tab) => {
-        const { saveArchive } = await import("/rinowa/app/src/localArchive.ts");
+        const { saveArchive } = await import("/app/src/localArchive.ts");
         await Promise.all(
           Array.from({ length: 12 }, (_, index) =>
             saveArchive("synthetic-archive", [
@@ -136,7 +136,7 @@ try {
   );
   const archive = await page.evaluate(async () => {
     const { loadArchive, saveArchive } =
-      await import("/rinowa/app/src/localArchive.ts");
+      await import("/app/src/localArchive.ts");
     await saveArchive("synthetic-archive", [
       { c: "room:part", m: "message", s: "synthetic", t: 1, e: "{}" },
       { c: "room", m: "part:message", s: "synthetic", t: 2, e: "{}" },

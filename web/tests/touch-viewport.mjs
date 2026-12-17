@@ -4,7 +4,7 @@ import { browserExecutable } from './browser.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright-core';
-const base = 'http://127.0.0.1:5173/rinowa/app/';
+const base = 'http://127.0.0.1:5173/app/';
 const version = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 const output = testOutputURL(import.meta.url); await mkdir(output, { recursive: true });
 const component = await (await fetch(base + 'src/PhotoEditor.tsx')).text();
@@ -23,12 +23,12 @@ for (const [name, type, options] of [
       await page.route('**/src/main.tsx', route => route.fulfill({ contentType: 'text/javascript', body: '' }));
       await page.goto(base);
       await page.evaluate(async reactPath => {
-        await import('/rinowa/app/src/style.css');
+        await import('/app/src/style.css');
         const reactModule = await import(reactPath), React = reactModule.default ?? reactModule;
-        const domModule = await import('/rinowa/app/node_modules/.vite/deps/react-dom_client.js');
+        const domModule = await import('/app/node_modules/.vite/deps/react-dom_client.js');
         const { createRoot } = domModule.default ?? domModule;
-        const { PhotoEditor } = await import('/rinowa/app/src/PhotoEditor.tsx');
-        const { CallNotice } = await import('/rinowa/app/src/CallNotice.tsx');
+        const { PhotoEditor } = await import('/app/src/PhotoEditor.tsx');
+        const { CallNotice } = await import('/app/src/CallNotice.tsx');
         const h = React.createElement;
         const canvas = document.createElement('canvas'); canvas.width = 800; canvas.height = 1200;
         const ctx = canvas.getContext('2d'); ctx.fillStyle = '#8fc3b2'; ctx.fillRect(0, 0, 800, 1200); ctx.fillStyle = '#c55519'; ctx.fillRect(100, 160, 600, 880);

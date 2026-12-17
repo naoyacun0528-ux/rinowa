@@ -37,7 +37,7 @@ export async function uploadMedia(
   for (let offset = 0; offset < sealed.length; offset += chunkSize) {
     const end = Math.min(sealed.length, offset + chunkSize);
     const response = await fetch(
-      `/media.php?id=${id}&class=${storage}&offset=${offset}${end === sealed.length ? "&final=1" : ""}`,
+      `/api/media.php?id=${id}&class=${storage}&offset=${offset}${end === sealed.length ? "&final=1" : ""}`,
       {
         method: "POST",
         headers: {
@@ -75,7 +75,7 @@ export async function fetchMedia(
       assertActiveOwner(uid);
       if (auth.currentUser?.uid !== uid)
         throw new Error("ログイン状態が変わりました");
-      const response = await fetch(`/media_get.php?id=${id}&class=${storage}`, {
+      const response = await fetch(`/api/media_get.php?id=${id}&class=${storage}`, {
         headers: await authorization(),
       });
       if (!response.ok)

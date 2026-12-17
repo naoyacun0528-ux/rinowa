@@ -7,7 +7,7 @@ const version = JSON.parse(
 if (!/^\d+\.\d+\.\d+$/.test(version))
   throw new Error("Invalid application version");
 export default defineConfig({
-  base: "/rinowa/app/",
+  base: "/app/",
   build: { target: "es2022" },
   define: { __APP_VERSION__: JSON.stringify(version) },
 });

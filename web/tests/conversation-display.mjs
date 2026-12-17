@@ -3,7 +3,7 @@ import { browserExecutable } from './browser.mjs';
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
-const base = 'http://127.0.0.1:5173/rinowa/app/';
+const base = 'http://127.0.0.1:5173/app/';
 const currentVersion = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 const source = await (await fetch(`${base}src/firebase.ts`)).text();
 const deps = Object.fromEntries(['auth', 'firestore'].map(name => [name, source.match(new RegExp(`"([^"\\n]*firebase_${name}\\.js[^"\\n]*)"`))[1]]));
@@ -18,11 +18,11 @@ try {
     await page.goto(base);
     ids.push(await page.evaluate(async ({ index, deps }) => {
       window.deps = deps;
-      const { auth, db } = await import('/rinowa/app/src/firebase.ts');
+      const { auth, db } = await import('/app/src/firebase.ts');
       if (!auth.emulatorConfig) throw new Error('Synthetic test requires the Auth emulator');
       const { signInAnonymously } = await import(deps.auth);
       const { doc, setDoc } = await import(deps.firestore);
-      const { WebCrypto } = await import('/rinowa/app/src/crypto.ts');
+      const { WebCrypto } = await import('/app/src/crypto.ts');
       const user = (await signInAnonymously(auth)).user;
       await setDoc(doc(db, 'users', user.uid), { displayName: `Synthetic display ${index}`, inviteCode: 'SYNTHETIC' });
       localStorage.setItem(`rinowa-setup-step:${user.uid}`, 'done');
@@ -32,7 +32,7 @@ try {
   }
   const rooms = [`display-normal-${Date.now()}`, `display-split-${Date.now()}`];
   await pages[0].evaluate(async ({ ids, rooms }) => {
-    const { db } = await import('/rinowa/app/src/firebase.ts');
+    const { db } = await import('/app/src/firebase.ts');
     const { doc, setDoc, Timestamp } = await import(window.deps.firestore);
     const start = Date.now() - 60000;
     for (const [index, room] of rooms.entries()) {
@@ -49,18 +49,18 @@ try {
   }, { ids, rooms });
   const page = pages[1];
   await page.evaluate(async ({ uid, rooms }) => {
-    const { db } = await import('/rinowa/app/src/firebase.ts');
+    const { db } = await import('/app/src/firebase.ts');
     const { doc, updateDoc, arrayUnion } = await import(window.deps.firestore);
     for (const room of rooms) await updateDoc(doc(db, 'conversations', room), { acceptedBy: arrayUnion(uid) });
     await window.engine.receive(); window.engine.close();
   }, { uid: ids[1], rooms });
   await page.unroute('**/src/main.tsx');
   await page.evaluate(async () => {
-    const { WebCrypto } = await import('/rinowa/app/src/crypto.ts');
+    const { WebCrypto } = await import('/app/src/crypto.ts');
     const decrypt = WebCrypto.prototype.decryptStatus;
     // 暗号化は変えずに、少しずつ読める状態にする順番を毎回同じにする。
     WebCrypto.prototype.decryptStatus = async function(...args) { await new Promise(resolve => setTimeout(resolve, 30)); return decrypt.apply(this, args); };
-    await import(`/rinowa/app/src/main.tsx?fixture=${Date.now()}`);
+    await import(`/app/src/main.tsx?fixture=${Date.now()}`);
   });
   for (let i = 0; i < 2; i++) await page.locator('.chat-preview').filter({ hasText: `Synthetic latest ${i}` }).waitFor();
   assert.equal(await page.locator('.chat-preview').filter({ hasText: '読み込み中' }).count(), 0);
@@ -94,8 +94,8 @@ try {
     const React = reactModule.default || reactModule;
     const rootModule = await import(window.deps['react-dom_client']);
     const createRoot = rootModule.createRoot || rootModule.default.createRoot;
-    const { useChatPreviews } = await import('/rinowa/app/src/chatPreviews.ts');
-    const { auth } = await import('/rinowa/app/src/firebase.ts');
+    const { useChatPreviews } = await import('/app/src/chatPreviews.ts');
+    const { auth } = await import('/app/src/firebase.ts');
     const engine = { decryptStatus: async () => { window.previewAttempted = true; return { plaintext: null, problem: 'missing-key' }; } };
     const chats = [{ id: room, lastAt: Date.now(), preview: '🔒 メッセージ' }];
     function Fixture() { const previews = useChatPreviews(auth.currentUser.uid, chats, engine); return React.createElement('output', { id: 'preview-fixture' }, previews[room]?.text || 'pending'); }
@@ -104,9 +104,9 @@ try {
   await pages[0].waitForFunction(() => window.previewAttempted === true);
   await pages[0].getByText('pending', { exact: true }).waitFor();
   await pages[0].evaluate(async room => {
-    const { auth, db } = await import('/rinowa/app/src/firebase.ts');
+    const { auth, db } = await import('/app/src/firebase.ts');
     const { doc, getDoc } = await import(window.deps.firestore);
-    const { saveThread } = await import('/rinowa/app/src/threadCache.ts');
+    const { saveThread } = await import('/app/src/threadCache.ts');
     const data = (await getDoc(doc(db, 'conversations', room, 'messages', 'fixture-0'))).data();
     const opened = await window.engine.decryptStatus(room, data.senderId, data.ciphertext);
     await saveThread(auth.currentUser.uid, room, [{ id: 'fixture-0', senderId: data.senderId, kind: 'enc', ciphertext: data.ciphertext, sentAt: data.sentAt.toMillis(), content: JSON.parse(opened.plaintext) }]);

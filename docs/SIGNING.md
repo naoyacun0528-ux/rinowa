@@ -86,7 +86,7 @@ apksigner verify --print-certs --min-sdk-version 24 echo-0.1.2-release.apk
 **このファイルが無い環境では、release ビルドは署名なしになるだけで失敗しません。**
 配布しているソース zip には含まれないため、他の人がビルドしても止まらないようにしてあります。
 
-debug ビルドは従来どおり開発用の鍵で署名され、`blog.nextlab.echo.debug` として入ります。
+debug ビルドは従来どおり開発用の鍵で署名され、`net.rinowa.app.debug` として入ります。
 release とは applicationId が違うので、同じ端末に両方入れられます。
 
 ---

@@ -12,7 +12,7 @@ function accountServiceFailure(bool $throwOnFailure): never
 function accountAccessToken(bool $throwOnFailure = false): string
 {
     try {
-        return serviceAccountToken('https://www.googleapis.com/auth/identitytoolkit', '/home/nextlab/echo-secrets/.account_access');
+        return serviceAccountToken('https://www.googleapis.com/auth/identitytoolkit', '/home/rinowa/rinowa-secrets/.account_access');
     } catch (RuntimeException $error) {
         accountServiceFailure($throwOnFailure);
     }
@@ -64,15 +64,28 @@ function accountAction(string $action, array $input): array
 function accountSend(string $email, string $subject, string $body): void
 {
     if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strpbrk($email, "\r\n") !== false) throw new RuntimeException('invalid_email');
-    $configPath = '/home/nextlab/echo-secrets/rinowa-mail.json';
+    $configPath = '/home/rinowa/rinowa-secrets/rinowa-mail.json';
     if (!is_readable($configPath)) throw new RuntimeException('mail_unavailable');
     $config = json_decode((string) file_get_contents($configPath), true);
-    require_once '/home/nextlab/echo-secrets/vendor/autoload.php';
+    require_once '/home/rinowa/rinowa-secrets/vendor/autoload.php';
     $mail = new PHPMailer\PHPMailer\PHPMailer(true);
     try {
-        $mail->isSMTP(); $mail->Host = $config['host']; $mail->SMTPAuth = true;
-        $mail->Username = $config['username']; $mail->Password = $config['password'];
-        $mail->SMTPSecure = PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS; $mail->Port = 465;
+        // 既定はこのサーバーのメール機能で出す（パスワードが要らない）。別のサーバーから出すときだけ、設定に host を書く。
+        if (($config['host'] ?? '') === '') {
+            $mail->isMail();
+        } else {
+            $mail->isSMTP(); $mail->Host = $config['host']; $mail->SMTPAuth = true;
+            $mail->Username = $config['username']; $mail->Password = $config['password'];
+            $mail->SMTPSecure = PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS; $mail->Port = 465;
+        }
+        // 設定に鍵があれば DKIM で署名する。対になる公開鍵は DNS の <selector>._domainkey に置く。
+        $dkim = $config['dkim'] ?? null;
+        if (is_array($dkim) && is_readable((string) ($dkim['key'] ?? ''))) {
+            $mail->DKIM_domain = substr((string) strrchr($config['from'], '@'), 1);
+            $mail->DKIM_selector = (string) ($dkim['selector'] ?? '');
+            $mail->DKIM_private = (string) $dkim['key'];
+            $mail->DKIM_identity = $config['from'];
+        }
         $mail->Timeout = 15; $mail->CharSet = 'UTF-8'; $mail->SMTPDebug = 0;
         $mail->setFrom($config['from'], 'Rinowa'); $mail->Sender = $config['from']; $mail->addAddress($email);
         $mail->Subject = $subject; $mail->Body = $body; $mail->send();
@@ -83,14 +96,14 @@ function accountVerify(array $user, ?int &$retryAfter = null): bool
 {
     if (($user['emailVerified'] ?? false) === true) return true;
     $email = $user['email'] ?? ''; if (!filter_var($email, FILTER_VALIDATE_EMAIL)) fail(400, 'invalid_email');
-    $path = '/home/nextlab/echo-secrets/mail-state/' . hash('sha256', $user['localId']) . '.verify';
+    $path = '/home/rinowa/rinowa-secrets/mail-state/' . hash('sha256', $user['localId']) . '.verify';
     $lock = fopen($path, 'c+'); if ($lock === false || !flock($lock, LOCK_EX)) fail(503, 'mail_unavailable');
     try {
         $old = trim(stream_get_contents($lock)); $record = json_decode($old, true);
         $sentAt = ctype_digit($old) ? (int) $old : (int) ($record['sentAt'] ?? 0);
         if ($sentAt > time() - 60) { $retryAfter = max(1, $sentAt + 60 - time()); return true; }
         if (is_array($record) && ($record['attemptAt'] ?? 0) > time() - 60) { $retryAfter = max(1, (int) $record['attemptAt'] + 60 - time()); return false; }
-        $retryAfter = MailRecipientQuota::consume('/home/nextlab/echo-secrets/mail-recipient-quota', $email, time());
+        $retryAfter = MailRecipientQuota::consume('/home/rinowa/rinowa-secrets/mail-recipient-quota', $email, time());
         if ($retryAfter > 0) return false;
         // 一度きりのリンクを作る前に予約する。残すのはアカウントIDだけ。
         $record = ['uid' => $user['localId'], 'sentAt' => 0, 'attemptAt' => time(), 'attempts' => (int) ($record['attempts'] ?? 0) + 1];
@@ -99,7 +112,7 @@ function accountVerify(array $user, ?int &$retryAfter = null): bool
         $link = accountRequest('sendOobCode', ['requestType' => 'VERIFY_EMAIL', 'email' => $email, 'returnOobLink' => true], true)['oobLink'] ?? '';
         parse_str((string) parse_url($link, PHP_URL_QUERY), $params);
         $code = $params['oobCode'] ?? ''; if ($code === '') return false;
-        $url = 'https://echo.nextlab.blog/rinowa/app/?mode=verifyEmail&oobCode=' . rawurlencode($code);
+        $url = 'https://rinowa.net/app/?mode=verifyEmail&oobCode=' . rawurlencode($code);
         accountSend($email, 'Rinowaのメールアドレスを確認してください', "Rinowaへの登録を完了するには、以下のリンクを開いてください。\n\n$url\n\n心当たりがない場合は、このメールを破棄してください。\nパスワードをメールでお尋ねすることはありません。\nこのメールは送信専用です。\n"); }
         catch (Throwable $error) { return false; }
         $record['sentAt'] = time();
@@ -115,7 +128,7 @@ function accountComplete(array $user): bool
     if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return true;
     // この仕組みを入れる前に作られたアカウントには、ようこそメールを送らない。
     if ((int) ($user['createdAt'] ?? 0) < 1791126000000) return true;
-    $path = '/home/nextlab/echo-secrets/mail-state/' . hash('sha256', $user['localId']) . '.complete';
+    $path = '/home/rinowa/rinowa-secrets/mail-state/' . hash('sha256', $user['localId']) . '.complete';
     $lock = fopen($path, 'c+'); if ($lock === false || !flock($lock, LOCK_EX)) fail(503, 'mail_unavailable');
     try {
         $old = trim(stream_get_contents($lock));
@@ -123,7 +136,7 @@ function accountComplete(array $user): bool
         if (ctype_digit($old) || (is_array($record) && ($record['sentAt'] ?? 0) > 0)) return true;
         // 予約に入れるのはアカウントIDだけ。リンク・パスワード・メッセージは保存しない。
         rewind($lock); ftruncate($lock, 0); fwrite($lock, json_encode(['uid' => $user['localId'], 'sentAt' => 0])); fflush($lock); chmod($path, 0600);
-        try { accountSend($email, 'Rinowaへの登録が完了しました', "Rinowaへの登録が完了しました。\n\n以下からRinowaを開けます。\nhttps://echo.nextlab.blog/rinowa/app/\n\nこのメールにパスワードや会話の内容は含まれていません。\nこのメールは送信専用です。\n"); }
+        try { accountSend($email, 'Rinowaへの登録が完了しました', "Rinowaへの登録が完了しました。\n\n以下からRinowaを開けます。\nhttps://rinowa.net/app/\n\nこのメールにパスワードや会話の内容は含まれていません。\nこのメールは送信専用です。\n"); }
         catch (Throwable $error) { return false; }
         rewind($lock); ftruncate($lock, 0); fwrite($lock, json_encode(['uid' => $user['localId'], 'sentAt' => time()])); fflush($lock);
         return true;

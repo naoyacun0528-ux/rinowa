@@ -9,7 +9,7 @@ import { pushSettings, setPushPreferences } from './pushStorage';
 export async function notifyPeers(conversationId: string, type = 'message', callId = '', messageId = '') {
   if (import.meta.env.VITE_FIREBASE_EMULATOR === '1' || !auth.currentUser) return;
   // 表示名はサーバーが確かめて決める。先にプロフィールを読む必要はない。
-  const response = await fetch('/push.php', { method: 'POST', keepalive: true, signal: AbortSignal.timeout(10000), headers: { ...(await appCheckHeaders()), Authorization: `Bearer ${await auth.currentUser.getIdToken()}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId, type, callId, messageId, body: type === 'call' ? '通話の着信です' : '新しいメッセージ' }) });
+  const response = await fetch('/api/push.php', { method: 'POST', keepalive: true, signal: AbortSignal.timeout(10000), headers: { ...(await appCheckHeaders()), Authorization: `Bearer ${await auth.currentUser.getIdToken()}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId, type, callId, messageId, body: type === 'call' ? '通話の着信です' : '新しいメッセージ' }) });
   if (!response.ok) throw new Error('通知を配信できませんでした。メッセージは保存されています。');
 }
 function deviceId() {

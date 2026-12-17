@@ -143,10 +143,26 @@ asked.
 A version number that does not move is not "no release yet". It is a wrong answer to
 "what is in this build", given confidently.
 
+## Every release ships immediately, and every batch of work is pushed
+
+Android and Web run like a canary channel: a finished build is published at once.
+
+- Android: write `outputs/<version>/RELEASE-<version>.md` (and `UPDATE-NOTES.txt`, shown in the
+  app), then run `tools/release.ps1`. It runs the unit tests, builds, publishes through
+  `tools/publish.sh`, and commits and pushes. `-NoPublish` builds only.
+- Web: `web/deploy.ps1` deploys, announces, then commits and pushes.
+- Anything else worth keeping (server, rules, docs, tools): `tools/save.ps1 -Message "..."`
+  before ending the session.
+
+The GitHub repository is **public**. `tools/save.ps1` scans what is about to be pushed and
+stops on a hit; do not bypass it with a bare `git push`. Server addresses and logins stay in
+`tools/deploy.local.json`.
+
 ## Delivering a build
 
 After every `tools/release.ps1` run, **attach the files in the conversation** — the
-release APK, the debug APK, the source zip, and the release notes. Writing the path and
+release APK, the source zip, and the release notes (not the debug APK; the owner does not
+want it). Writing the path and
 expecting them to be fetched from disk is not delivery; the owner asked for the files
 themselves, every time.
 

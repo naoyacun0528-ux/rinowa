@@ -1,5 +1,5 @@
 Options -Indexes
-# Keep the application and its update page byte-for-byte as built on XServer.
+# アプリと更新ページは、ビルドした内容のまま配る（ハッシュで照合するため）。
 XPagespeed off
 # wasm は text/javascript として配る。前段のサーバーは、この種類なら圧縮し、application/wasm は圧縮しない（約8MBが約1/4になる）。
 # 受け取る側は、種類に関係なくバイト列として読む（src/cryptoWasm.ts）。

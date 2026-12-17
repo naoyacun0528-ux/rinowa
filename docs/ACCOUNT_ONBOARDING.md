@@ -57,7 +57,7 @@ Apple Developerの有料会員登録は未実施。Apple本番ログインは未
 
 ## サーバー再構築
 
-`server/composer.json` の依存を非公開領域に導入する。`account_service.php` は非公開領域のFirebase管理資格情報、`rinowa-mail.json`、`firebase-public.json`を利用。SMTPはXServerの正規サーバー名と465/TLSを使用。メール用パスワードはソースに含めない。
+`server/composer.json` の依存を非公開領域に導入する。`account_service.php` は非公開領域のFirebase管理資格情報、`rinowa-mail.json`、`firebase-public.json`を利用。メールは既定でサーバー自身の `mail()` から送る（`rinowa-mail.json` は `from` と、DKIM 署名の `dkim`）。別のSMTPを使うときだけ `host` 等を書き、パスワードはソースに含めない。
 
 `drive-session.php` は同領域の `drive-oauth.json` とユーザー別の更新許可を利用。更新許可は0700のフォルダ、0600のファイルに保管する。Google認可コードは接続元とリクエストヘッダーを確認して交換する。アーカイブはWebから直接Google Driveへ送る。
 

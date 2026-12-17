@@ -87,8 +87,10 @@ try {
         mediaLimited(fn(MediaQuota $quota) => $quota->truncate($uid, $object, $have)); fail(500, 'store_failed');
     }
     @chmod($ownerMeta, 0600);
-    $handle = fopen($part, 'c+b');
-    if ($handle === false) fail(500, 'storage_unavailable');
+    $handle = @fopen($part, 'c+b');
+    if ($handle === false) {
+        mediaLimited(fn(MediaQuota $quota) => $quota->truncate($uid, $object, $have)); fail(500, 'storage_unavailable');
+    }
     try {
         fseek($handle, $have);
         $written = $chunk === 0 ? 0 : fwrite($handle, $body);

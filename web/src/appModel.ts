@@ -29,6 +29,7 @@ export type Message = {
   retractedSeenBy?: string[];
   content?: Envelope;
   missingKey?: boolean;
+  unreadable?: boolean;
   replyToId?: string;
   replyToName?: string;
   delivery?: "sending" | "failed";

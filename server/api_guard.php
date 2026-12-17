@@ -10,7 +10,7 @@ function apiRate(string $endpoint, ?string $uid = null): void {
     $kind = $uid === null ? 'ip' : 'account';
     $key = $endpoint . '-' . $kind;
     try {
-        if (!isset($guards[$key])) $guards[$key] = new MediaQuota('/home/nextlab/echo-secrets/api-' . $key . '.sqlite', [
+        if (!isset($guards[$key])) $guards[$key] = new MediaQuota('/home/rinowa/rinowa-secrets/api-' . $key . '.sqlite', [
             // 共有回線のIP枠は緩め、認証後のUID枠で個別に制限する。
             'requests_per_minute' => $uid === null ? 1200 : $minute,
             'requests_per_day' => $uid === null ? 200000 : 5000,

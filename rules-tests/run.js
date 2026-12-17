@@ -261,8 +261,9 @@ const photo = (overrides = {}) => ({
   ...overrides,
 });
 
-await check('can send a photo', () =>
-  assertSucceeds(addDoc(collection(alice, 'conversations', CONVERSATION, 'messages'), photo())));
+// 新規はどれも enc だけなので、平文の写真は形が正しくても作れない。
+await check('a new plaintext photo is refused even when well formed', () =>
+  assertFails(addDoc(collection(alice, 'conversations', CONVERSATION, 'messages'), photo())));
 
 await check('cannot push a whole image through the thumbnail field', () =>
   assertFails(addDoc(collection(alice, 'conversations', CONVERSATION, 'messages'),
@@ -302,8 +303,8 @@ const call = (overrides = {}) => ({
   ...overrides,
 });
 
-await check('can leave a call record', () =>
-  assertSucceeds(addDoc(collection(alice, 'conversations', CONVERSATION, 'messages'), call())));
+await check('a new plaintext call record is refused even when well formed', () =>
+  assertFails(addDoc(collection(alice, 'conversations', CONVERSATION, 'messages'), call())));
 
 await check('a call record cannot claim an impossible duration', () =>
   assertFails(addDoc(collection(alice, 'conversations', CONVERSATION, 'messages'),
@@ -891,6 +892,16 @@ await check('next video call is independent of ended voice call', () => assertSu
   callerId: BOB, kind: 'video', state: 'ringing', startedAt: serverTimestamp(),
 })));
 
+const timedRef = db => doc(db, 'conversations', CONVERSATION, 'calls', 'synthetic_timed');
+await check('the answer can carry the server time', async () => {
+  await assertSucceeds(setDoc(timedRef(alice), { callerId: ALICE, kind: 'audio', state: 'ringing', startedAt: serverTimestamp() }));
+  await assertFails(updateDoc(timedRef(bob), { state: 'connecting', answeredBy: BOB, answeredAt: new Date(0) }));
+  await assertFails(updateDoc(timedRef(bob), { answeredAt: serverTimestamp() }));
+  await assertSucceeds(updateDoc(timedRef(bob), { state: 'connecting', answeredBy: BOB, answeredAt: serverTimestamp() }));
+});
+await check('the answer time cannot be rewritten later', () => assertFails(updateDoc(timedRef(alice), { state: 'active', answeredAt: serverTimestamp() })));
+await check('a timed call can still end', () => assertSucceeds(updateDoc(timedRef(alice), { state: 'ended', endedAt: serverTimestamp(), endReason: 'hangup' })));
+
 await check('a member cannot remove another member acceptance', () => assertFails(updateDoc(doc(alice, 'conversations', CONVERSATION), { acceptedBy: [ALICE] })));
 await check('direct conversations cannot have three members', () => assertFails(setDoc(doc(alice, 'conversations', 'synthetic-three'), { type: 'direct', memberIds: [ALICE, BOB, MALLORY], acceptedBy: [ALICE], lastMessage: null })));
 await check('new conversation cannot contain a forged preview', () => assertFails(setDoc(doc(alice, 'conversations', 'synthetic-preview'), { type: 'direct', memberIds: [ALICE, BOB], acceptedBy: [ALICE], lastMessage: { senderId: BOB, preview: 'Synthetic forgery' } })));
@@ -938,6 +949,29 @@ await check('an encrypted message cannot carry plaintext fields', async () => {
   await assertFails(addDoc(messages, enc({ stickerId: 'abc' })));
   await assertFails(addDoc(messages, enc({ mediaThumb: Bytes.fromUint8Array(new Uint8Array(10)) })));
   await assertSucceeds(addDoc(messages, enc({ replyToId: 'm1', replyToName: 'Bob', replyToExcerpt: '🔒 メッセージ' })));
+});
+
+await check('new plaintext text and stickers are refused', async () => {
+  const messages = collection(alice, 'conversations', CONVERSATION, 'messages');
+  await assertFails(addDoc(messages, { senderId: ALICE, kind: 'text', text: 'hi', sentAt: serverTimestamp(), reactions: {} }));
+  await assertFails(addDoc(messages, { senderId: ALICE, kind: 'sticker', stickerId: 'st_ok', sentAt: serverTimestamp(), reactions: {} }));
+});
+
+await check('the readable reply excerpt can only be the placeholder', async () => {
+  const messages = collection(alice, 'conversations', CONVERSATION, 'messages');
+  // Android と Web が実際に送る形。
+  await assertSucceeds(addDoc(messages, enc({ replyToId: 'm1', replyToName: '', replyToExcerpt: '🔒 メッセージ' })));
+  await assertSucceeds(addDoc(messages, enc({ replyToId: 'm1' })));
+  await assertFails(addDoc(messages, enc({ replyToId: 'm1', replyToName: 'Bob', replyToExcerpt: '明日3時に駅で' })));
+  await assertFails(addDoc(messages, enc({ replyToId: 'm1', replyToName: 'Bob', replyToExcerpt: '🔒 メッセージ 明日3時に駅で' })));
+  await assertFails(addDoc(messages, enc({ replyToExcerpt: 42 })));
+});
+
+await check('a read position cannot be set far in the future', async () => {
+  const receipt = doc(bob, 'conversations', CONVERSATION, 'reads', BOB);
+  await assertFails(setDoc(receipt, { lastReadAt: Timestamp.fromMillis(Date.now() + 2 * 3600 * 1000) }));
+  await assertFails(setDoc(receipt, { lastReadAt: Timestamp.fromMillis(Date.now() + 365 * 86400 * 1000) }));
+  await assertSucceeds(setDoc(receipt, { lastReadAt: Timestamp.fromMillis(Date.now() + 10 * 60 * 1000) }));
 });
 
 await check('string fields of other message kinds have ceilings too', async () => {
@@ -1067,6 +1101,32 @@ await check('client cannot delete cryptoDevices or list/delete push devices or l
   await assertFails(deleteDoc(pushRef));
   await assertFails(getDoc(doc(bob, 'users', ALICE, 'devices', 'push_dev_1')));
 });
+
+
+console.log('\nSUSPENSION');
+const conversationRef = db => doc(db, 'conversations', CONVERSATION);
+const setSuspended = (owner, on) => testEnv.withSecurityRulesDisabled(async (ctx) => {
+  const ref = doc(ctx.firestore(), 'suspended', owner);
+  if (on) await setDoc(ref, { at: new Date() });
+  else await deleteDoc(ref);
+});
+await check('before suspension a member reads their conversation', () => assertSucceeds(getDoc(conversationRef(bob))));
+await setSuspended(BOB, true);
+await check('a suspended member cannot read their conversation', () => assertFails(getDoc(conversationRef(bob))));
+await check('a suspended member cannot send', () => assertFails(setDoc(doc(bob, 'conversations', CONVERSATION, 'messages', 'while_suspended'), {
+  senderId: BOB, kind: 'enc', ciphertext: 'synthetic', sentAt: serverTimestamp(), reactions: {},
+})));
+await check('a suspended member cannot place a call', () => assertFails(setDoc(doc(bob, 'conversations', CONVERSATION, 'calls', 'while_suspended'), {
+  callerId: BOB, kind: 'audio', state: 'ringing', startedAt: serverTimestamp(),
+})));
+await check('a suspended account cannot write its profile', () => assertFails(setDoc(doc(bob, 'users', BOB), { displayName: 'synthetic' })));
+await check('a suspended account can read that it is suspended', () => assertSucceeds(getDoc(doc(bob, 'suspended', BOB))));
+await check('nobody else can read that it is suspended', () => assertFails(getDoc(doc(alice, 'suspended', BOB))));
+await check('a suspended account cannot lift its own suspension', () => assertFails(deleteDoc(doc(bob, 'suspended', BOB))));
+await check('an account cannot suspend somebody else', () => assertFails(setDoc(doc(bob, 'suspended', ALICE), { at: new Date() })));
+await check('the other member keeps reading', () => assertSucceeds(getDoc(conversationRef(alice))));
+await setSuspended(BOB, false);
+await check('lifting the suspension restores access', () => assertSucceeds(getDoc(conversationRef(bob))));
 
 await testEnv.cleanup();
 

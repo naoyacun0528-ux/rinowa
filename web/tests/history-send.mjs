@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { mkdir, readFile } from 'node:fs/promises';
 
-const base = process.env.TEST_URL || 'http://127.0.0.1:5173/rinowa/app/';
+const base = process.env.TEST_URL || 'http://127.0.0.1:5173/app/';
 if (!/^(localhost|127\.0\.0\.1)$/.test(new URL(base).hostname)) throw new Error('Local emulators required');
 const output = testOutput(import.meta.url);
 await mkdir(output, { recursive: true });
@@ -63,8 +63,8 @@ try {
   const backup = await readFile(await (await download).path());
   assert.equal(backup.includes(Buffer.from('synthetic-before-new-browser')), false);
   const ids = await a.evaluate(async () => {
-    const { auth, db } = await import('/rinowa/app/src/firebase.ts');
-    const { getDocs, query, where, collection, deleteDoc, doc } = await import((await (await fetch('/rinowa/app/src/firebase.ts')).text()).match(/from\s+"([^"]*firebase_firestore[^"]*)"/)[1]);
+    const { auth, db } = await import('/app/src/firebase.ts');
+    const { getDocs, query, where, collection, deleteDoc, doc } = await import((await (await fetch('/app/src/firebase.ts')).text()).match(/from\s+"([^"]*firebase_firestore[^"]*)"/)[1]);
     const chats = await getDocs(query(collection(db, 'conversations'), where('memberIds', 'array-contains', auth.currentUser.uid)));
     const conversation = chats.docs[0].id, owner = auth.currentUser.uid;
     await deleteDoc(doc(db, 'conversations', conversation, 'reads', owner));
@@ -76,8 +76,8 @@ try {
   await c.getByRole('region', { name: '履歴の引き継ぎ' }).waitFor({ timeout: 30000 });
   assert.equal(await c.getByText('synthetic-before-new-browser', { exact: true }).count(), 0);
   assert.equal(await c.evaluate(async ({ conversation, owner }) => {
-    const { db } = await import('/rinowa/app/src/firebase.ts');
-    const { getDoc, doc } = await import((await (await fetch('/rinowa/app/src/firebase.ts')).text()).match(/from\s+"([^"]*firebase_firestore[^"]*)"/)[1]);
+    const { db } = await import('/app/src/firebase.ts');
+    const { getDoc, doc } = await import((await (await fetch('/app/src/firebase.ts')).text()).match(/from\s+"([^"]*firebase_firestore[^"]*)"/)[1]);
     return (await getDoc(doc(db, 'conversations', conversation, 'reads', owner))).exists();
   }, ids), false, 'Unreadable history never advances read receipts');
   for (const width of [1920, 2560]) {
@@ -104,7 +104,7 @@ try {
   console.log('PASS: new messages decrypt; wrong backup phrase is rejected; history import survives reload.');
   // 通信より前の暗号化を遅らせ、報告された「何も起きない時間」を再現する。
   await c.evaluate(async () => {
-    const { WebCrypto } = await import('/rinowa/app/src/crypto.ts');
+    const { WebCrypto } = await import('/app/src/crypto.ts');
     const original = WebCrypto.prototype.encrypt;
     WebCrypto.prototype.encrypt = async function(...args) { await new Promise(resolve => setTimeout(resolve, 3000)); return original.apply(this, args); };
   });
@@ -123,7 +123,7 @@ try {
   assert.equal(await c.getByText('synthetic-delayed-send', { exact: true }).count(), 1);
   console.log('PASS: immediate bubble and cleared composer during a 3-second delay; timestamp after acknowledgement; consecutive sends.');
   await c.evaluate(async () => {
-    const { WebCrypto } = await import('/rinowa/app/src/crypto.ts');
+    const { WebCrypto } = await import('/app/src/crypto.ts');
     WebCrypto.prototype.encrypt = async () => { throw new Error('Synthetic offline test'); };
   });
   await send(c, 'synthetic-failed-send');

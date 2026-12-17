@@ -39,7 +39,7 @@ jobs:
           FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080"
         run: |
           npm run dev -- --mode test > /tmp/rinowa-vite.log 2>&1 &
-          for n in $(seq 1 30); do curl -fsS http://127.0.0.1:5173/rinowa/app/ >/dev/null && break; sleep 1; done
+          for n in $(seq 1 30); do curl -fsS http://127.0.0.1:5173/app/ >/dev/null && break; sleep 1; done
           npx --yes firebase-tools@15.33.0 emulators:exec --config ../firebase.json --only auth,firestore --project echo-cfe37 "npm test && node ../rules-tests/run.js"
         working-directory: web
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

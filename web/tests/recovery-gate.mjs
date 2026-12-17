@@ -1,7 +1,7 @@
 import { browserExecutable } from './browser.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
-const base = 'http://127.0.0.1:5173/rinowa/app/';
+const base = 'http://127.0.0.1:5173/app/';
 const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
 const email = `recovery-${Date.now()}@example.test`, secret = 'BackupTest123!';
 let mode = 'fail', saved, uploads = 0;
@@ -55,7 +55,7 @@ try {
   assert.equal(await bodySwitch.getAttribute('aria-checked'), 'true'); await bodySwitch.click(); await page.getByRole('status').filter({ hasText: '本文の表示設定を変更しました' }).waitFor();
   assert.equal(await bodySwitch.getAttribute('aria-checked'), 'false');
   const protectedKeys = await page.evaluate(async () => {
-    const p = await import('/rinowa/app/src/pushStorage.ts');
+    const p = await import('/app/src/pushStorage.ts');
     await p.setPushPreferences('synthetic-owner', true, true); await p.savePushKeys('synthetic-owner', 'synthetic-sdk-export');
     const local = await p.pushSettings('synthetic-owner');
     const opened = await p.openPushKeys('synthetic-owner');
@@ -64,7 +64,7 @@ try {
   });
   assert.deepEqual(protectedKeys, { nonExportable: true, protected: true, opened: 'synthetic-sdk-export', stopped: true });
   assert.deepEqual(errors, []); console.log('PASS notification body toggle and protected notification room keys; disabling removes access.');
-  await page.evaluate(async () => { const { auth } = await import('/rinowa/app/src/firebase.ts'); localStorage.setItem(`rinowa-started:${auth.currentUser.uid}`, '1'); const { saveBackupSettings } = await import('/rinowa/app/src/automaticBackup.ts'); await saveBackupSettings(auth.currentUser.uid, null); });
+  await page.evaluate(async () => { const { auth } = await import('/app/src/firebase.ts'); localStorage.setItem(`rinowa-started:${auth.currentUser.uid}`, '1'); const { saveBackupSettings } = await import('/app/src/automaticBackup.ts'); await saveBackupSettings(auth.currentUser.uid, null); });
   await page.locator('.app-shell').waitFor();
   assert.equal(await page.getByRole('dialog', { name: 'Rinowaの初期設定' }).count(), 0); console.log('PASS shared setup remains complete without falsely creating local recovery proof.');
 } finally { await browser.close(); }

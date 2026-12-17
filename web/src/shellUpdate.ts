@@ -75,7 +75,7 @@ async function download(url: string): Promise<Response> {
 }
 export async function latestShellRelease(): Promise<ShellRelease> {
   const response = await download(
-    `/rinowa/update/release.php?check=${Date.now()}`,
+    `/update/release.php?check=${Date.now()}`,
   );
   const release: unknown = await response.json();
   if (!validRelease(release))
@@ -110,20 +110,20 @@ export function stageShell(
   const task = bounded(
     (async () => {
       const manifest = (await (
-        await download(`/rinowa/update/files-${release.revision}.json`)
+        await download(`/update/files-${release.revision}.json`)
       ).json()) as ShellManifest;
       if (
         !validRelease(manifest) ||
         manifest.version !== release.version ||
         manifest.revision !== release.revision ||
-        manifest.entry !== `/rinowa/app/shell-${release.revision}.html` ||
-        manifest.launch !== `/rinowa/app/launch-${release.revision}.html` ||
+        manifest.entry !== `/app/shell-${release.revision}.html` ||
+        manifest.launch !== `/app/launch-${release.revision}.html` ||
         !Array.isArray(manifest.files) ||
         manifest.files.length < 3 ||
         manifest.files.length > 100 ||
         manifest.files.some(
           (file) =>
-            !/^\/rinowa\/app\/(assets\/)?[A-Za-z0-9_.-]+$/.test(file.url) ||
+            !/^\/app\/(assets\/)?[A-Za-z0-9_.-]+$/.test(file.url) ||
             !/^[a-f0-9]{64}$/.test(file.sha256) ||
             !Number.isInteger(file.size) ||
             file.size < 0 ||
@@ -149,7 +149,7 @@ export function stageShell(
             const file = manifest.files[cursor++];
             if (!(await verified(await cache.match(file.url), file))) {
               const response = await download(
-                `/rinowa/update/file.php?revision=${release.revision}&name=${encodeURIComponent(file.url.slice("/rinowa/app/".length))}`,
+                `/update/file.php?revision=${release.revision}&name=${encodeURIComponent(file.url.slice("/app/".length))}`,
               );
               if (!(await verified(response.clone(), file)))
                 throw new Error(
@@ -199,8 +199,8 @@ export async function startShellWorker(
   try {
     const registration = await bounded(
       navigator.serviceWorker.register(
-        `/rinowa/app/worker-${release.revision}.js`,
-        { scope: "/rinowa/app/", updateViaCache: "none" },
+        `/app/worker-${release.revision}.js`,
+        { scope: "/app/", updateViaCache: "none" },
       ),
       3000,
       "worker registration timeout",
@@ -261,7 +261,7 @@ export async function startShellWorker(
   }
 }
 export function shellLaunch(release: ShellRelease) {
-  return `/rinowa/app/launch-${release.revision}.html`;
+  return `/app/launch-${release.revision}.html`;
 }
 export async function preparedShellRelease(): Promise<ShellRelease | null> {
   try {

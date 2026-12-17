@@ -13,7 +13,7 @@ if ($config.host -notmatch '^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$' -or $config.port -
 foreach ($path in @($config.publicRoot, $config.privateRoot, $config.php)) {
     if ($path -notmatch '^/[A-Za-z0-9_./-]+$' -or $path.Contains('..')) { throw 'Invalid remote path' }
 }
-if ($config.publicUrl -notmatch '^https://[^/]+/rinowa/app/$') { throw 'Invalid public application URL' }
+if ($config.publicUrl -notmatch '^https://[^/]+/app/$') { throw 'Invalid public application URL' }
 $connection = $config.host
 $key = $config.keyPath
 $port = $config.port
@@ -57,16 +57,25 @@ try {
     foreach ($file in Get-ChildItem -LiteralPath $dist -File -Recurse -Force) {
         # Windows PowerShell 5.1 には GetRelativePath が無い。dist の下だけを列挙しているので、先頭を切れば足りる。
         $relative = $file.FullName.Substring($dist.Length).TrimStart('\', '/').Replace('\', '/')
-        $destination = if ($relative.StartsWith('update/')) { 'rinowa/' + $relative } else { 'rinowa/app/' + $relative }
+        $destination = if ($relative.StartsWith('update/')) { $relative } else { 'app/' + $relative }
         $immutable = $relative -match '^(assets/|(?:shell|launch|worker)-[a-f0-9]{20}\.|update/files-[a-f0-9]{20}\.json$)'
         $order = if ($immutable) { 0 } elseif ($relative -in @('sw.js','index.html','update/release.php','update/release.json')) { 30 } else { 20 }
         StageFile $file.FullName $destination $immutable $order
     }
+    # 管理者ページは /admin/ に置く。名前にハッシュの付く部品から先に、HTML は最後に。
+    $admin = (Resolve-Path -LiteralPath dist-admin).Path
+    foreach ($file in Get-ChildItem -LiteralPath $admin -File -Recurse -Force) {
+        $relative = $file.FullName.Substring($admin.Length).TrimStart('\', '/').Replace('\', '/')
+        $immutable = $relative.StartsWith('assets/')
+        StageFile $file.FullName ('admin/' + $relative) $immutable $(if ($immutable) { 0 } else { 30 })
+    }
     if ($IncludeBackend) {
         StageFile (Join-Path $repo 'server/.htaccess') '.htaccess' $false 5
+        StageFile (Join-Path $repo 'server/api.htaccess') 'api/.htaccess' $false 5
+        StageFile (Join-Path $repo 'server/firebase-public.json') 'api/firebase-public.json' $false 10
         foreach ($file in Get-ChildItem -LiteralPath (Join-Path $repo server) -Filter '*.php' -File) {
-            if ($file.Name -match '^turn_' -or $file.Name -in @('download.php','publish-web-release.php','mail-retry.php','media_maintenance.php')) { continue }
-            StageFile $file.FullName $file.Name $false $(if ($file.Name -eq 'push_auth.php') { 15 } else { 10 })
+            if ($file.Name -match '^turn_' -or $file.Name -in @('download.php','publish-web-release.php')) { continue }
+            StageFile $file.FullName ('api/' + $file.Name) $false $(if ($file.Name -eq 'push_auth.php') { 15 } else { 10 })
         }
     }
     $utf8 = [Text.UTF8Encoding]::new($false)
@@ -90,6 +99,7 @@ try {
     Remote "RINOWA_PUBLIC_ROOT=$($config.publicRoot) $php $stage/publish-web-release.php $($release.version) $revision"
     Remote "$php $privateRoot/web-deploy.php announced $stage"
     Write-Host "Published $($config.publicUrl) (Web $($release.version))"
+    & (Join-Path $repo 'tools/save.ps1') -Message "release: Web $($release.version)"
 } finally {
     Pop-Location
     if ($stageChecked -and $localStage -and (Test-Path -LiteralPath $localStage)) { Remove-Item -LiteralPath $localStage -Recurse -Force }

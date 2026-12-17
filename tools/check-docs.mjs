@@ -22,6 +22,7 @@ const current = [
   "docs/CURRENT_STATUS.md",
   "docs/ROADMAP.md",
   "docs/STATE.md",
+  "docs/RINOWA_OVERVIEW.md",
   "docs/AUDIT_REMEDIATION_2026_10_09.md",
   "docs/AUDIT_CODE_FOLLOWUP_2026_10_10.md",
 ];

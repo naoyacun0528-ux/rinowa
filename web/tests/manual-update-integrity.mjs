@@ -14,9 +14,9 @@ const release = JSON.parse(
   ),
 );
 const oldRelease = { version: "3.0.13", revision: "b".repeat(20) };
-const oldEntry = `/rinowa/app/shell-${oldRelease.revision}.html`,
+const oldEntry = `/app/shell-${oldRelease.revision}.html`,
   oldCache = `rinowa-shell-${oldRelease.revision}`;
-const base = "http://127.0.0.1:8092/rinowa/app/";
+const base = "http://127.0.0.1:8092/app/";
 const expected = (
   await readFile(new URL("../dist/index.html", import.meta.url), "utf8")
 ).match(/assets\/index-[^" ]+\.js/)[0];
@@ -44,7 +44,7 @@ const coordinator = (
     globalName: "fixtureUpdates",
     define: {
       "import.meta.env.PROD": "true",
-      "import.meta.env.BASE_URL": '"/rinowa/app/"',
+      "import.meta.env.BASE_URL": '"/app/"',
       __APP_VERSION__: JSON.stringify(oldRelease.version),
     },
     plugins: [
@@ -66,10 +66,10 @@ const coordinator = (
     ],
   })
 ).outputFiles[0].text;
-const html = `<!doctype html><meta name="rinowa-version" content="${oldRelease.version}"><link rel="stylesheet" href="/rinowa/app/${css}"><div id="existing"><h1>Existing fixture</h1><textarea aria-label="Synthetic draft"></textarea><button onclick="fixtureUpdates.settings()">Version settings</button></div><div id="settings"></div><script>window.fixtureRelease=${JSON.stringify(oldRelease)};</script><script src="/rinowa/app/coordinator.js"></script>`;
+const html = `<!doctype html><meta name="rinowa-version" content="${oldRelease.version}"><link rel="stylesheet" href="/app/${css}"><div id="existing"><h1>Existing fixture</h1><textarea aria-label="Synthetic draft"></textarea><button onclick="fixtureUpdates.settings()">Version settings</button></div><div id="settings"></div><script>window.fixtureRelease=${JSON.stringify(oldRelease)};</script><script src="/app/coordinator.js"></script>`;
 const wasm = (
   await readFile(new URL("../dist/sw.js", import.meta.url), "utf8")
-).match(/\/rinowa\/app\/assets\/matrix_sdk_crypto_wasm_bg[^" ]+\.wasm/)[0];
+).match(/\/app\/assets\/matrix_sdk_crypto_wasm_bg[^" ]+\.wasm/)[0];
 const worker =
   (
     await build({
@@ -83,8 +83,8 @@ const worker =
         __CRYPTO_WASM_URL__: JSON.stringify(wasm),
         __SHELL_FILES__: JSON.stringify([
           oldEntry,
-          "/rinowa/app/coordinator.js",
-          `/rinowa/app/${css}`,
+          "/app/coordinator.js",
+          `/app/${css}`,
         ]),
         __SHELL_ENTRY__: JSON.stringify(oldEntry),
         __APP_VERSION__: JSON.stringify(oldRelease.version),
@@ -123,10 +123,10 @@ let latest = false,
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, base),
     path = url.pathname;
-  const update = path.startsWith("/rinowa/update/");
+  const update = path.startsWith("/update/");
   const relative = update
-    ? `update/${path.slice("/rinowa/update/".length) || "index.html"}`
-    : path.slice("/rinowa/app/".length) || "index.html";
+    ? `update/${path.slice("/update/".length) || "index.html"}`
+    : path.slice("/app/".length) || "index.html";
   response.setHeader("Cache-Control", "no-store");
   if (relative === "update/release.php") {
     response.setHeader("Content-Type", "application/json");
@@ -183,7 +183,7 @@ const server = createServer(async (request, response) => {
   );
   try {
     if (
-      (!update && !path.startsWith("/rinowa/app/")) ||
+      (!update && !path.startsWith("/app/")) ||
       relative.includes("..")
     ) {
       response.writeHead(404);
@@ -215,7 +215,7 @@ try {
     old = await context.newPage();
   await old.goto(base);
   await old.evaluate(async () => {
-    await navigator.serviceWorker.register("/rinowa/app/sw.js");
+    await navigator.serviceWorker.register("/app/sw.js");
     await navigator.serviceWorker.ready;
   });
   await old.waitForFunction(
@@ -269,7 +269,7 @@ try {
     manual = await manualContext.newPage();
   await manual.goto(base);
   await manual.evaluate(async () => {
-    await navigator.serviceWorker.register("/rinowa/app/sw.js");
+    await navigator.serviceWorker.register("/app/sw.js");
     await navigator.serviceWorker.ready;
   });
   await manual.waitForFunction(
@@ -302,7 +302,7 @@ try {
   await manual.getByRole("button", { name: "アップデートする" }).click();
   await manual.getByRole("button", { name: "Googleで続ける" }).waitFor();
   assert.equal(await manual.locator(`script[src$="${expected}"]`).count(), 1);
-  assert.equal(new URL(manual.url()).pathname, "/rinowa/app/");
+  assert.equal(new URL(manual.url()).pathname, "/app/");
   console.log(
     "PASS actual settings refuses an incomplete update, retries its repair, and loads the exact build in place despite a stale server index.",
   );

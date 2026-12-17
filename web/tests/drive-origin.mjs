@@ -6,7 +6,7 @@ const { clientId } = JSON.parse(await readFile('src/drive-client.json', 'utf8'))
 const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
 try {
   const page = await browser.newPage();
-  await page.goto('https://echo.nextlab.blog/rinowa/app/');
+  await page.goto('https://rinowa.net/app/');
   await page.addScriptTag({ url: 'https://accounts.google.com/gsi/client' });
   await page.evaluate(clientId => {
     const client = google.accounts.oauth2.initTokenClient({ client_id: clientId, scope: 'https://www.googleapis.com/auth/drive.appdata', callback: () => {} });

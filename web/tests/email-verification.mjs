@@ -1,7 +1,7 @@
 import { browserExecutable } from './browser.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
-const base = 'http://127.0.0.1:5173/rinowa/app/';
+const base = 'http://127.0.0.1:5173/app/';
 const src = await (await fetch(base + 'src/firebase.ts')).text();
 const authPath = src.match(/"([^"\n]*firebase_auth\.js[^"\n]*)"/)[1];
 const firestorePath = src.match(/"([^"\n]*firebase_firestore\.js[^"\n]*)"/)[1];
@@ -11,7 +11,7 @@ try {
   await page.route('**/src/main.tsx', r => r.fulfill({ contentType: 'text/javascript', body: '' }));
   await page.goto(base);
   await page.evaluate(async authPath => {
-    const { auth } = await import('/rinowa/app/src/firebase.ts');
+    const { auth } = await import('/app/src/firebase.ts');
     if (!auth.emulatorConfig) throw Error('Local emulator required');
     const sdk = await import(authPath);
     window.user = (await sdk.createUserWithEmailAndPassword(auth, `synthetic-verify-${Date.now()}@example.test`, 'Testmail!123')).user;
@@ -26,7 +26,7 @@ try {
     window.holdToken = true;
   }, authPath);
   await page.unroute('**/src/main.tsx');
-  await page.evaluate(() => import('/rinowa/app/src/main.tsx?verificationFixture=' + Date.now()));
+  await page.evaluate(() => import('/app/src/main.tsx?verificationFixture=' + Date.now()));
   await page.getByRole('heading', { name: 'メールをご確認ください', exact: true }).waitFor();
   const uid = await page.evaluate(() => window.uid);
   const response = await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:update?key=synthetic', {
@@ -58,7 +58,7 @@ try {
   if (process.env.REPRO !== '1') {
     assert.equal(await page.getByRole('alert').count(), 0);
     const authorized = await page.evaluate(async firestorePath => {
-      const { db } = await import('/rinowa/app/src/firebase.ts');
+      const { db } = await import('/app/src/firebase.ts');
       const fs = await import(firestorePath);
       return (await fs.getDocsFromServer(fs.query(fs.collection(db, 'conversations'), fs.where('memberIds', 'array-contains', window.uid), fs.orderBy('lastMessageAt', 'desc')))).empty;
     }, firestorePath);
@@ -77,7 +77,7 @@ try {
       await registration.getByRole('heading', { name: 'メールをご確認ください', exact: true }).waitFor();
       assert.equal(await registration.getByRole('button', { name: /確認.*続ける/ }).count(), 0);
       await registration.evaluate(async () => {
-        const { auth } = await import('/rinowa/app/src/firebase.ts');
+        const { auth } = await import('/app/src/firebase.ts');
         localStorage.setItem('rinowa-setup-step:' + auth.currentUser.uid, 'done');
       });
       let code;

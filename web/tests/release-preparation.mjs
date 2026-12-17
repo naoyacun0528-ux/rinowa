@@ -19,7 +19,7 @@ const shellManifest = JSON.parse(
     "utf8",
   ),
 );
-const base = "http://127.0.0.1:8089/rinowa/app/";
+const base = "http://127.0.0.1:8089/app/";
 const initial = { version: "3.0.6", revision: "a".repeat(20) };
 const expected = (
   await readFile(new URL("../dist/index.html", import.meta.url), "utf8")
@@ -86,20 +86,20 @@ const coordinator = (
       "import.meta.env": JSON.stringify({
         PROD: true,
         DEV: false,
-        BASE_URL: "/rinowa/app/",
+        BASE_URL: "/app/",
         VITE_FIREBASE_EMULATOR: "1",
       }),
       __APP_VERSION__: '"3.0.6"',
     },
   })
 ).outputFiles[0].text;
-const oldHTML = `<meta name="rinowa-version" content="${initial.version}"><link rel="stylesheet" href="/rinowa/app/${css}"><div id="existing"><h1>Existing fixture</h1><textarea aria-label="Synthetic draft"></textarea><button onclick="fixtureUpdates.settings()">Version settings</button></div><div id="settings"></div><script>navigator.serviceWorker.register('/rinowa/app/sw.js');</script><script type="module" src="/rinowa/app/coordinator.js"></script>`;
+const oldHTML = `<meta name="rinowa-version" content="${initial.version}"><link rel="stylesheet" href="/app/${css}"><div id="existing"><h1>Existing fixture</h1><textarea aria-label="Synthetic draft"></textarea><button onclick="fixtureUpdates.settings()">Version settings</button></div><div id="settings"></div><script>navigator.serviceWorker.register('/app/sw.js');</script><script type="module" src="/app/coordinator.js"></script>`;
 // 古い作り物の版を使い、実際の worker の「次に開いたときに切り替える」方針を試す。
 // 最初の作り物はそのページを受け持つ。新しい本番の worker が横取りしてはいけない。
-const initialEntry = `/rinowa/app/shell-${initial.revision}.html`;
+const initialEntry = `/app/shell-${initial.revision}.html`;
 const wasm = (
   await readFile(new URL("../dist/sw.js", import.meta.url), "utf8")
-).match(/\/rinowa\/app\/assets\/matrix_sdk_crypto_wasm_bg[^" ]+\.wasm/)[0];
+).match(/\/app\/assets\/matrix_sdk_crypto_wasm_bg[^" ]+\.wasm/)[0];
 const oldWorker =
   (
     await build({
@@ -130,7 +130,7 @@ const oldWorker =
         __CRYPTO_WASM_URL__: JSON.stringify(wasm),
         __SHELL_FILES__: JSON.stringify([
           initialEntry,
-          "/rinowa/app/assets/old-fixture.js",
+          "/app/assets/old-fixture.js",
         ]),
         __SHELL_ENTRY__: JSON.stringify(initialEntry),
         __APP_VERSION__: JSON.stringify(initial.version),
@@ -140,8 +140,8 @@ const oldWorker =
   ).outputFiles[0].text +
   "\nself.addEventListener('activate', event => event.waitUntil(self.clients.claim()));";
 // 方針より前のページは controllerchange に反応する。準備でそれを起こしてはいけない。
-const legacyHTML = `<h1>Legacy fixture</h1><textarea aria-label="Legacy draft"></textarea><script>navigator.serviceWorker.register('/rinowa/app/sw.js?legacy');navigator.serviceWorker.addEventListener('controllerchange',()=>{if(window.guardReload)location.reload();});</script>`;
-const legacyWorker = `self.addEventListener('install',e=>e.waitUntil(caches.open('rinowa-shell-legacy-fixture').then(c=>c.add('/rinowa/app/?legacy'))));self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));self.addEventListener('fetch',e=>{if(e.request.mode==='navigate')e.respondWith(caches.match('/rinowa/app/?legacy'));});`;
+const legacyHTML = `<h1>Legacy fixture</h1><textarea aria-label="Legacy draft"></textarea><script>navigator.serviceWorker.register('/app/sw.js?legacy');navigator.serviceWorker.addEventListener('controllerchange',()=>{if(window.guardReload)location.reload();});</script>`;
+const legacyWorker = `self.addEventListener('install',e=>e.waitUntil(caches.open('rinowa-shell-legacy-fixture').then(c=>c.add('/app/?legacy'))));self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));self.addEventListener('fetch',e=>{if(e.request.mode==='navigate')e.respondWith(caches.match('/app/?legacy'));});`;
 let latest = false,
   failAsset = false,
   swRequests = 0,
@@ -155,13 +155,13 @@ const server = createServer(async (request, response) => {
     response.end("<!doctype html><h1>Outside the app scope</h1>");
     return;
   }
-  if (path.startsWith("/rinowa/update/")) {
-    const file = path.slice("/rinowa/update/".length);
+  if (path.startsWith("/update/")) {
+    const file = path.slice("/update/".length);
     if (file === "file.php") {
       const name = url.searchParams.get("name");
       if (
         url.searchParams.get("revision") !== metadata.revision ||
-        !shellManifest.files.some((file) => file.url === "/rinowa/app/" + name)
+        !shellManifest.files.some((file) => file.url === "/app/" + name)
       ) {
         response.writeHead(404);
         response.end();
@@ -209,8 +209,8 @@ const server = createServer(async (request, response) => {
     }
     return;
   }
-  const relative = path.slice("/rinowa/app/".length) || "index.html";
-  if (!path.startsWith("/rinowa/app/") || relative.includes("..")) {
+  const relative = path.slice("/app/".length) || "index.html";
+  if (!path.startsWith("/app/") || relative.includes("..")) {
     response.writeHead(404);
     response.end();
     return;
@@ -460,12 +460,12 @@ try {
       boot: await (
         await caches.open("rinowa-boot")
       )
-        .match("/rinowa/app/.boot-release")
+        .match("/app/.boot-release")
         .then((value) => value?.json()),
       html: await (
         await caches.open("rinowa-shell-legacy-fixture")
       )
-        .match("/rinowa/app/?legacy")
+        .match("/app/?legacy")
         .then((value) => value?.text()),
     }));
     if (!legacyBoot.boot)
@@ -502,7 +502,7 @@ try {
       if (
         await legacyNext.evaluate(async () => {
           const reg =
-            await navigator.serviceWorker.getRegistration("/rinowa/app/");
+            await navigator.serviceWorker.getRegistration("/app/");
           return !reg.waiting && reg.active?.state === "activated";
         })
       )
@@ -539,7 +539,7 @@ try {
     await context.setOffline(true);
     assert.equal(
       await page.evaluate(async () =>
-        (await fetch("/rinowa/app/assets/old-fixture.js")).text(),
+        (await fetch("/app/assets/old-fixture.js")).text(),
       ),
       "/* Synthetic old cached chunk */",
     );
@@ -610,7 +610,7 @@ try {
   }
   assert.equal(await page.locator(`script[src$="${expected}"]`).count(), 1);
   assert.equal(await page.locator(".update-ready").count(), 0);
-  assert.equal(new URL(page.url()).pathname, "/rinowa/app/");
+  assert.equal(new URL(page.url()).pathname, "/app/");
   console.log(
     "PASS explicit version settings check and manual update reload in place, without the dedicated update site.",
   );

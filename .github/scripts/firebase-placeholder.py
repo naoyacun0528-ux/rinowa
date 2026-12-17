@@ -8,7 +8,7 @@ if os.environ.get("GITHUB_ACTIONS") != "true":
 if target.exists():
     raise SystemExit("Refusing to overwrite an existing Firebase configuration")
 clients = []
-for i, package in enumerate(("blog.nextlab.echo", "blog.nextlab.echo.debug")):
+for i, package in enumerate(("net.rinowa.app", "net.rinowa.app.debug")):
     clients.append({
         "client_info": {"mobilesdk_app_id": f"1:000000000000:android:{i:022d}", "android_client_info": {"package_name": package}},
         "oauth_client": [{"client_id": "000000000000-ci.apps.googleusercontent.com", "client_type": 3}],

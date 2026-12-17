@@ -3,7 +3,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 // 運用者が入れた SDK との結合試験。非公開の場所で CLI から実行する。
-$private = $argv[1] ?? '/home/nextlab/echo-secrets';
+$private = $argv[1] ?? '/home/rinowa/rinowa-secrets';
 require_once $private . '/vendor/autoload.php';
 $cache = new Symfony\Component\Cache\Adapter\FilesystemAdapter('rinowa-appcheck', 21600, $private . '/appcheck-public-keys');
 $credentials = $private . '/service-account.json';

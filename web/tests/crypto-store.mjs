@@ -12,9 +12,9 @@ try {
   await page.route("**/src/main.tsx", (route) =>
     route.fulfill({ contentType: "text/javascript", body: "" }),
   );
-  await page.goto("http://127.0.0.1:5173/rinowa/app/");
+  await page.goto("http://127.0.0.1:5173/app/");
   const result = await page.evaluate(async () => {
-    const { WebCrypto } = await import("/rinowa/app/src/crypto.ts");
+    const { WebCrypto } = await import("/app/src/crypto.ts");
     const uid = "synthetic-store-encrypted";
     const first = await WebCrypto.open(uid),
       before = first.fingerprint();
@@ -72,12 +72,12 @@ try {
     "corrupt wrapping is never replaced by new keys",
   );
   const legacy = await page.evaluate(async () => {
-    const source = await (await fetch("/rinowa/app/src/crypto.ts")).text();
+    const source = await (await fetch("/app/src/crypto.ts")).text();
     const sdk = await import(
       source.match(/from\s+"([^"]*matrix-sdk-crypto-wasm[^"]*)"/)[1]
     );
     const { durableCryptoDevice } =
-      await import("/rinowa/app/src/cryptoDevice.ts");
+      await import("/app/src/cryptoDevice.ts");
     const uid = "synthetic-store-legacy",
       device = await durableCryptoDevice(uid);
     const old = await sdk.OlmMachine.initialize(
@@ -87,7 +87,7 @@ try {
     );
     const before = old.identityKeys.ed25519.toBase64();
     old.close();
-    const { WebCrypto } = await import("/rinowa/app/src/crypto.ts");
+    const { WebCrypto } = await import("/app/src/crypto.ts");
     const current = await WebCrypto.open(uid),
       after = current.fingerprint().key;
     await current.close();
@@ -106,7 +106,7 @@ try {
   );
   const unsupported = await page.evaluate(async () => {
     const { acquireCryptoStore } =
-      await import("/rinowa/app/src/cryptoDevice.ts");
+      await import("/app/src/cryptoDevice.ts");
     try {
       await acquireCryptoStore("synthetic-unsupported");
       return false;

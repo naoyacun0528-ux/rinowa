@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 
-const base = process.env.TEST_URL || 'http://127.0.0.1:5173/rinowa/app/';
+const base = process.env.TEST_URL || 'http://127.0.0.1:5173/app/';
 if (!['localhost', '127.0.0.1'].includes(new URL(base).hostname)) throw new Error('Use a local development server.');
 const output = resolve(testOutput(import.meta.url));
 await mkdir(output, { recursive: true });
@@ -19,7 +19,7 @@ const report = [];
 try {
   const page = await browser.newPage(); await page.goto(base);
   const photos = await page.evaluate(async () => {
-    const { imageBytes } = await import('/rinowa/app/src/media.ts');
+    const { imageBytes } = await import('/app/src/media.ts');
     const canvas = document.createElement('canvas'); canvas.width = 4096; canvas.height = 3072;
     const context = canvas.getContext('2d'), pixels = context.createImageData(canvas.width, canvas.height);
     let seed = 42;
@@ -41,8 +41,8 @@ try {
   for (const [name, path, expected, hasAudio] of [['landscape', landscape, [1280, 720], true], ['rotated', rotated, [720, 1280], true], ['small', small, [640, 360], false]]) {
     const bytes = await readFile(path);
     const result = await page.evaluate(async ({ value, name }) => {
-      const { prepareVideo } = await import('/rinowa/app/src/video.ts');
-      const { base64 } = await import('/rinowa/app/src/media.ts');
+      const { prepareVideo } = await import('/app/src/video.ts');
+      const { base64 } = await import('/app/src/media.ts');
       const source = new File([Uint8Array.from(atob(value), c => c.charCodeAt(0))], name, { type: 'video/mp4' });
       const progress = [];
       const video = await prepareVideo(source, p => progress.push(p));
@@ -61,7 +61,7 @@ try {
     console.log(`PASS: ${name}, ${expected.join('×')}, H.264/30fps${hasAudio ? ' + AAC' : ''}, no source location/title/rotation tags.`);
   }
   const cancel = await page.evaluate(async value => {
-    const { prepareVideo } = await import('/rinowa/app/src/video.ts');
+    const { prepareVideo } = await import('/app/src/video.ts');
     const controller = new AbortController();
     try { await prepareVideo(new File([Uint8Array.from(atob(value), c => c.charCodeAt(0))], 'cancel.mp4'), p => { if (p > 0) controller.abort(); }, controller.signal); return false; }
     catch { return controller.signal.aborted; }

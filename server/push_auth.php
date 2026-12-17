@@ -12,13 +12,13 @@
 declare(strict_types=1);
 
 const PROJECT_ID    = 'echo-cfe37';
-const SERVICE_KEY   = '/home/nextlab/echo-secrets/service-account.json';
+const SERVICE_KEY   = '/home/rinowa/rinowa-secrets/service-account.json';
 const GOOGLE_CERTS  = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 const FCM_ENDPOINT  = 'https://fcm.googleapis.com/v1/projects/' . PROJECT_ID . '/messages:send';
 const FIRESTORE     = 'https://firestore.googleapis.com/v1/projects/' . PROJECT_ID . '/databases/(default)/documents';
 
-const TOKEN_CACHE    = '/home/nextlab/echo-secrets/.access_token';
-const CERT_CACHE     = '/home/nextlab/echo-secrets/.google_certs';
+const TOKEN_CACHE    = '/home/rinowa/rinowa-secrets/.access_token';
+const CERT_CACHE     = '/home/rinowa/rinowa-secrets/.google_certs';
 
 function fail(int $status, string $code): never
 {
@@ -114,7 +114,7 @@ function accountStatusCache(int $seconds = 60): AccountStatusCache
 {
     require_once __DIR__ . '/AccountTokenStatus.php';
     require_once __DIR__ . '/AccountStatusCache.php';
-    return new AccountStatusCache('/home/nextlab/echo-secrets/account-status', $seconds);
+    return new AccountStatusCache('/home/rinowa/rinowa-secrets/account-status', $seconds);
 }
 
 /** 写真・動画・通話の準備のように、短い間に何度も来る窓口で使う。 */
@@ -133,7 +133,7 @@ function verifyIdTokenRecent(string $jwt, int $seconds = 60): string
  * 署名・発行者・期限・ログイン方法だけを確かめる。アカウント状態の照会はしない。
  * 呼んだ側が、結果を使う前に必ずアカウント状態を確かめること。
  *
- * @return array{uid: string, authTime: int}
+ * @return array{uid: string, authTime: int, provider: string}
  */
 function verifyIdTokenClaims(string $jwt, bool $allowUnverified = false): array
 {
@@ -149,7 +149,11 @@ function verifyIdTokenClaims(string $jwt, bool $allowUnverified = false): array
 
     $certs = json_decode(readGoogleCerts(), true);
     $kid = $header['kid'] ?? '';
-    if (!isset($certs[$kid])) fail(401, 'unknown_key');
+    if (!isset($certs[$kid])) {
+        // Google が鍵を入れ替えた直後は、覚えている証明書に新しい鍵が無い。
+        $certs = json_decode(refetchGoogleCerts() ?? '', true);
+        if (!is_array($certs) || !isset($certs[$kid])) fail(401, 'unknown_key');
+    }
 
     $publicKey = openssl_pkey_get_public($certs[$kid]);
     if ($publicKey === false) fail(500, 'key_error');
@@ -173,7 +177,7 @@ function verifyIdTokenClaims(string $jwt, bool $allowUnverified = false): array
     if (!is_string($uid) || $uid === '' || strlen($uid) > 128) fail(401, 'no_subject');
     if (!in_array($payload['firebase']['sign_in_provider'] ?? '', ['password', 'google.com', 'apple.com', 'oidc.line'], true)) fail(403, 'unsupported_provider');
     if (!$allowUnverified && ($payload['firebase']['sign_in_provider'] ?? '') === 'password' && ($payload['email_verified'] ?? false) !== true) fail(403, 'email_unverified');
-    return ['uid' => $uid, 'authTime' => $payload['auth_time']];
+    return ['uid' => $uid, 'authTime' => $payload['auth_time'], 'provider' => $payload['firebase']['sign_in_provider']];
 }
 
 /** Google はこれを入れ替える。要求ごとに取らず1時間キャッシュする。 */
@@ -189,6 +193,33 @@ function readGoogleCerts(): string
     }
     writePrivateCache(CERT_CACHE, $fresh);
     return $fresh;
+}
+
+/**
+ * 知らない鍵IDが来たときの取り直し。鍵IDは誰でも好きに書けるので、Google へ行くのは全体で1分に1回まで。
+ * その1分の間は、直前の取り直しの結果（いまのキャッシュ）を返す。取れなければ null で、キャッシュは変えない。
+ */
+function refetchGoogleCerts(): ?string
+{
+    $stamp = @fopen(CERT_CACHE . '.retry', 'c+');
+    if ($stamp === false) return null;
+    try {
+        if (!flock($stamp, LOCK_EX)) return null;
+        if (time() - (int) stream_get_contents($stamp) < 60) {
+            return is_readable(CERT_CACHE) ? (string) file_get_contents(CERT_CACHE) : null;
+        }
+        ftruncate($stamp, 0);
+        rewind($stamp);
+        fwrite($stamp, (string) time());
+        fflush($stamp);
+        $fresh = httpGet(GOOGLE_CERTS);
+        if ($fresh === null || !is_array(json_decode($fresh, true))) return null;
+        writePrivateCache(CERT_CACHE, $fresh);
+        return $fresh;
+    } finally {
+        flock($stamp, LOCK_UN);
+        fclose($stamp);
+    }
 }
 
 /**

@@ -4,7 +4,7 @@
 }
 
 android {
-    namespace = "blog.nextlab.echo.core.haptics"
+    namespace = "net.rinowa.app.core.haptics"
     compileSdk = 37
 
     defaultConfig {

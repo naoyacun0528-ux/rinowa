@@ -7,7 +7,7 @@ export async function relayVideoRange(event: FetchEvent, scope: ServiceWorkerGlo
   let closed = false, timer: ReturnType<typeof setTimeout>;
   const done = new Promise<void>(resolve => { finish = resolve; }); event.waitUntil(done);
   const client = event.clientId && await scope.clients.get(event.clientId).catch(() => undefined);
-  if (!client || new URL(client.url).origin !== scope.location.origin || !new URL(client.url).pathname.startsWith('/rinowa/app/')) { channel.port1.close(); channel.port2.close(); finish(); return new Response(null, { status: 403 }); }
+  if (!client || new URL(client.url).origin !== scope.location.origin || !new URL(client.url).pathname.startsWith('/app/')) { channel.port1.close(); channel.port2.close(); finish(); return new Response(null, { status: 403 }); }
   const headers = new Promise<{ status: number; headers?: Record<string, string> }>(resolve => { resolveHeaders = resolve; });
   function close(failed = false) {
     if (closed) return; closed = true; clearTimeout(timer);

@@ -1,5 +1,5 @@
 Options -Indexes
-# Keep the application and its update page byte-for-byte as built on XServer.
+# アプリと更新ページは、ビルドした内容のまま配る（ハッシュで照合するため）。
 XPagespeed off
 AddType application/wasm .wasm
 AddType application/manifest+json .webmanifest

@@ -3,7 +3,7 @@
 }
 
 android {
-    namespace = "blog.nextlab.echo.core.analytics"
+    namespace = "net.rinowa.app.core.analytics"
     compileSdk = 37
 
     defaultConfig {

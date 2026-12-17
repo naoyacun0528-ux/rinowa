@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "blog.nextlab.echo.core.wire"
+    namespace = "net.rinowa.app.core.wire"
     compileSdk = 37
 
     defaultConfig {

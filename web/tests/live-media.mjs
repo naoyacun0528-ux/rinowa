@@ -5,7 +5,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 
 // 匿名のブラウザで手元の変換だけを行う。メディアのサーバーには何も送らない。
-const base = 'https://echo.nextlab.blog/rinowa/app/';
+const base = 'https://rinowa.net/app/';
 const bundle = (await readdir('dist/assets')).find(name => /^video-[\w-]+\.js$/.test(name));
 assert.ok(bundle);
 assert.equal((await fetch(`${base}assets/${bundle}`)).status, 200);

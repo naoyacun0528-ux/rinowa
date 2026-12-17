@@ -6,7 +6,7 @@ export async function loadIceLease() {
   const began = Date.now();
   const user = auth.currentUser;
   if (!user) throw Error("ログインし直してください");
-  const response = await fetch("/ice.php", {
+  const response = await fetch("/api/ice.php", {
     method: "POST",
     headers: {
       ...(await appCheckHeaders()),

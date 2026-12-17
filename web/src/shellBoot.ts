@@ -1,5 +1,5 @@
 export const bootCache = "rinowa-boot";
-export const bootState = "/rinowa/app/.boot-release";
+export const bootState = "/app/.boot-release";
 type Release = { version: string; revision: string };
 
 function valid(value: unknown): value is Release {
@@ -56,9 +56,9 @@ export async function commitShellBoot(
         if (
           url.origin !== location.origin ||
           !(
-            url.pathname === "/rinowa/app/" ||
-            url.pathname === "/rinowa/app/index.html" ||
-            /^\/rinowa\/app\/shell-[a-f0-9]{20}\.html$/.test(url.pathname)
+            url.pathname === "/app/" ||
+            url.pathname === "/app/index.html" ||
+            /^\/app\/shell-[a-f0-9]{20}\.html$/.test(url.pathname)
           )
         )
           continue;
@@ -74,7 +74,7 @@ export async function commitShellBoot(
       }
     }
     check();
-    await boot.put("/rinowa/app/", entry.clone());
+    await boot.put("/app/", entry.clone());
     await boot.put(
       bootState,
       new Response(JSON.stringify(release), {

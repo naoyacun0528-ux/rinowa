@@ -8,12 +8,12 @@ try {
     const page = await browser.newPage({ viewport:{ width, height:844 } });
     await page.route('**/src/main.tsx', route => route.fulfill({ contentType:'application/javascript', body:'' }));
     await page.route(/https:\/\/.*(?:googleapis|firebase).*\//, route => route.abort());
-    await page.goto('http://127.0.0.1:5173/rinowa/app/');
+    await page.goto('http://127.0.0.1:5173/app/');
     await page.evaluate(async () => {
-      const { default:React } = await import('/rinowa/app/node_modules/.vite/deps/react.js');
-      const { default:{ createRoot } } = await import('/rinowa/app/node_modules/.vite/deps/react-dom_client.js');
-      const { ChatMessage } = await import('/rinowa/app/src/ChatMessage.tsx');
-      await import('/rinowa/app/src/style.css');
+      const { default:React } = await import('/app/node_modules/.vite/deps/react.js');
+      const { default:{ createRoot } } = await import('/app/node_modules/.vite/deps/react-dom_client.js');
+      const { ChatMessage } = await import('/app/src/ChatMessage.tsx');
+      await import('/app/src/style.css');
       const rows = [false,true].flatMap(outgoing => [false,true].map(grouped => React.createElement(ChatMessage, {
         key:`${outgoing}-${grouped}`, message:{ id:`${outgoing}-${grouped}`, senderId:'', content:{ t:'sticker', s:'st_ok', r:{ n:'Sample', b:'Reply' } } },
         outgoing, grouped, time:'12:34', read:false, showMeta:true, reactionOpen:false,

@@ -37,9 +37,9 @@ try {
     requested += body.length; requests++;
     return route.fulfill({ status: 206, headers: { 'Content-Range': `bytes ${start}-${end}/${cipher.length}`, 'Content-Length': String(body.length), 'Content-Type': 'application/octet-stream' }, body });
   });
-  await page.goto('http://127.0.0.1:5173/rinowa/app/');
-  await page.evaluate(async () => { await navigator.serviceWorker.register('/rinowa/app/test-video-worker.js', { scope: '/rinowa/app/' }); await navigator.serviceWorker.ready; if (!navigator.serviceWorker.controller) await new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true })); });
-  const url = await page.evaluate(async k => { const { openVideoStream } = await import('/rinowa/app/src/videoStream.ts'); window.stream = await openVideoStream('a'.repeat(64), k); return window.stream.url; }, key.toString('base64'));
+  await page.goto('http://127.0.0.1:5173/app/');
+  await page.evaluate(async () => { await navigator.serviceWorker.register('/app/test-video-worker.js', { scope: '/app/' }); await navigator.serviceWorker.ready; if (!navigator.serviceWorker.controller) await new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true })); });
+  const url = await page.evaluate(async k => { const { openVideoStream } = await import('/app/src/videoStream.ts'); window.stream = await openVideoStream('a'.repeat(64), k); return window.stream.url; }, key.toString('base64'));
   const first = await page.evaluate(async url => { const response = await fetch(url, { headers: { Range: 'bytes=0-99' } }); return { status: response.status, bytes: [...new Uint8Array(await response.arrayBuffer())], range: response.headers.get('Content-Range') }; }, url);
   assert.equal(first.status, 206); assert.deepEqual(Buffer.from(first.bytes), source.subarray(0, 100)); assert.equal(first.range, `bytes 0-99/${source.length}`);
   assert.ok(requested < cipher.length / 2); assert.equal(requests, 2);
@@ -52,14 +52,14 @@ try {
     await video.play(); const result = [video.videoWidth, video.videoHeight]; video.removeAttribute('src'); video.load(); video.remove(); return result;
   }, url);
   assert.deepEqual(dimensions, [1920, 1080]);
-  const other = await context.newPage(); await other.goto('http://127.0.0.1:5173/rinowa/app/');
-  await other.evaluate(() => import('/rinowa/app/src/videoStream.ts'));
+  const other = await context.newPage(); await other.goto('http://127.0.0.1:5173/app/');
+  await other.evaluate(() => import('/app/src/videoStream.ts'));
   assert.equal(await other.evaluate(async url => (await fetch(url)).status, url), 404);
   await page.evaluate(() => window.stream.close());
   assert.equal(await page.evaluate(async url => (await fetch(url)).status, url), 404);
   tamper = true;
   const rejected = await page.evaluate(async k => {
-    const { openVideoStream } = await import('/rinowa/app/src/videoStream.ts'); const stream = await openVideoStream('a'.repeat(64), k);
+    const { openVideoStream } = await import('/app/src/videoStream.ts'); const stream = await openVideoStream('a'.repeat(64), k);
     try { await (await fetch(stream.url, { headers: { Range: 'bytes=0-99' } })).arrayBuffer(); return false; } catch { return true; } finally { stream.close(); }
   }, key.toString('base64'));
   assert.equal(rejected, true);

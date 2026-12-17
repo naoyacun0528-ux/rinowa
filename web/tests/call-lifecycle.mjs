@@ -2,7 +2,7 @@ import { browserExecutable } from './browser.mjs';
 // 手元の作り物の情報だけを使う。本物の会話・マイク・相手は使わない。
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
-const base = 'http://127.0.0.1:5173/rinowa/app/';
+const base = 'http://127.0.0.1:5173/app/';
 const firebase = await (await fetch(base + 'src/firebase.ts')).text();
 const calls = await (await fetch(base + 'src/Calls.tsx')).text();
 const authPath = firebase.match(/"([^"\n]*firebase_auth\.js[^"\n]*)"/)[1];
@@ -24,15 +24,15 @@ try {
   await page.route('**/push.php', r => r.fulfill({ json: { ok: true } }));
   await page.goto(base);
   const { uid, chat } = await page.evaluate(async ({ authPath, firestorePath, reactPath }) => {
-    const { auth, db } = await import('/rinowa/app/src/firebase.ts');
+    const { auth, db } = await import('/app/src/firebase.ts');
     if (!auth.emulatorConfig) throw Error('Local emulator required');
     const sdk = await import(authPath), fs = await import(firestorePath);
     const uid = (await sdk.signInAnonymously(auth)).user.uid;
     const chat = { id: `synthetic-calls-${Date.now()}`, members: [uid, 'synthetic-peer'], type: 'direct', accepted: [uid] };
     const reactModule = await import(reactPath), React = reactModule.default ?? reactModule;
-    const domModule = await import('/rinowa/app/node_modules/.vite/deps/react-dom_client.js');
+    const domModule = await import('/app/node_modules/.vite/deps/react-dom_client.js');
     const { createRoot } = domModule.default ?? domModule;
-    const { Calls } = await import('/rinowa/app/src/Calls.tsx');
+    const { Calls } = await import('/app/src/Calls.tsx');
     window.fs = fs; window.db = db; window.chat = chat; window.uid = uid;
     window.mediaRequests = 0; window.mediaQueue = []; window.stopped = 0; window.peers = []; window.errors = [];
     navigator.mediaDevices.getUserMedia = () => {

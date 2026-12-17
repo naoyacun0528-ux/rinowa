@@ -89,7 +89,7 @@ CIはUbuntuのx86_64エミュレータでAPI 26と37を対象に、R8を有効�
 
 ## サーバー
 
-Xserver 上の PHP（`server/` 以下）。`echo.nextlab.blog` に置いている。
+CORE-X 上の PHP（`server/` 以下）。`rinowa.net/api/` に置き、PHP 8.4 で動かす（理由は `server/api.htaccess`）。
 写真・動画の保管庫、push の中継、ICE サーバー情報の配布。
 
 今回のサーバー試験はPHP 8.5.9（CLI）で実施。現在の私有SDKはPHP 8.4.1以上を要求する。PDO SQLite・curl・opensslを使用。App CheckにはKreait Firebase Admin SDK、公開鍵のキャッシュにはSymfony Cacheを使用し、依存はserver/composer.jsonで管理する。SSH既定のphpコマンドと公開HTTPの実行環境を同一と推測せず、デプロイ設定のPHP実行パスを指定する。

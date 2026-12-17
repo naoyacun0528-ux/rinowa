@@ -62,7 +62,7 @@ try {
         echo json_encode(['revoked' => $trusted->revoke($uid, $target, time())]); exit;
     }
 
-    $secrets = '/home/nextlab/echo-secrets';
+    $secrets = '/home/rinowa/rinowa-secrets';
     $keyPath = $secrets . '/device-verify.key';
     if (!is_readable($keyPath)) {
         // 初回生成の競合と権限露出を防ぐため、排他ロックの下で 0600 の一時ファイルから原子的に配置する。

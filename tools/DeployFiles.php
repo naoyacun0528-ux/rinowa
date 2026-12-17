@@ -129,7 +129,7 @@ final class DeployFiles
     }
 
     private function target(string $path): string {
-        if (!preg_match('#^(?:\.htaccess|[A-Za-z0-9_-]+\.php|rinowa/(?:app|update)/(?:assets/|stickers/(?:[A-Za-z0-9_-]+/)?)?[A-Za-z0-9_.-]+)$#D', $path)
+        if (!preg_match('#^(?:\.htaccess|[A-Za-z0-9_-]+\.php|api/(?:\.htaccess|[A-Za-z0-9_-]+\.php|firebase-public\.json)|app/(?:assets/|stickers/(?:[A-Za-z0-9_-]+/)?)?[A-Za-z0-9_.-]+|admin/(?:assets/)?[A-Za-z0-9_.-]+|update/[A-Za-z0-9_.-]+)$#D', $path)
             || str_contains($path, '..') || preg_match('#(?:^|/)(?:turn_|service[-_]|drive-oauth|local\.)#', $path)) throw new RuntimeException('invalid_target');
         $target = $this->root . '/' . $path;
         $parent = dirname($target);

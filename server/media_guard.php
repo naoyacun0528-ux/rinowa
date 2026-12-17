@@ -6,7 +6,7 @@ require_once __DIR__ . '/MediaQuota.php';
 function mediaPolicy(): array {
     static $policy;
     if ($policy !== null) return $policy;
-    $path = '/home/nextlab/echo-secrets/media-policy.json';
+    $path = '/home/rinowa/rinowa-secrets/media-policy.json';
     $policy = is_file($path) ? json_decode((string)file_get_contents($path), true, 32, JSON_THROW_ON_ERROR) : [];
     if (!is_array($policy) || !in_array($policy['app_check'] ?? 'monitor', ['monitor', 'enforce'], true)) throw new RuntimeException('invalid_media_policy');
     return $policy;
@@ -31,11 +31,11 @@ function mediaAppCheck(): void {
     $token = $_SERVER['HTTP_X_FIREBASE_APPCHECK'] ?? '';
     if ($token === '') { if ($enforce) fail(401, 'app_check_required'); return; }
     try {
-        $autoload = '/home/nextlab/echo-secrets/vendor/autoload.php';
+        $autoload = '/home/rinowa/rinowa-secrets/vendor/autoload.php';
         if (!is_readable($autoload)) { if ($enforce) fail(503, 'app_check_unavailable'); return; }
         require_once $autoload;
         // 保存するのは Google の公開検証鍵だけ。トークンや中身は保存しない。
-        $keyCache = new Symfony\Component\Cache\Adapter\FilesystemAdapter('rinowa-appcheck', 21600, '/home/nextlab/echo-secrets/appcheck-public-keys');
+        $keyCache = new Symfony\Component\Cache\Adapter\FilesystemAdapter('rinowa-appcheck', 21600, '/home/rinowa/rinowa-secrets/appcheck-public-keys');
         $appCheck = (new Kreait\Firebase\Factory())->withServiceAccount(SERVICE_KEY)->withProjectId(PROJECT_ID)->withKeySetCache($keyCache)->createAppCheck();
         $verified = $appCheck->verifyToken($token);
         $allowed = mediaPolicy()['allowed_apps'] ?? [];

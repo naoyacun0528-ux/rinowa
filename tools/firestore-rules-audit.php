@@ -3,8 +3,8 @@ declare(strict_types=1);
 // Run only through private SSH/CLI. Credentials and access tokens never leave the server.
 if (PHP_SAPI !== 'cli') exit(1);
 $directory = $argv[1] ?? '';
-if (!is_dir($directory) || !str_starts_with(realpath($directory), '/home/nextlab/echo-checks/')) throw new RuntimeException('private_directory_required');
-$key = json_decode((string)file_get_contents('/home/nextlab/echo-secrets/service-account.json'), true);
+if (!is_dir($directory) || !str_starts_with(realpath($directory), '/home/rinowa/rinowa-checks/')) throw new RuntimeException('private_directory_required');
+$key = json_decode((string)file_get_contents('/home/rinowa/rinowa-secrets/service-account.json'), true);
 $encode = static fn(array $value): string => rtrim(strtr(base64_encode(json_encode($value)), '+/', '-_'), '=');
 $jwt = $encode(['alg'=>'RS256','typ'=>'JWT']) . '.' . $encode(['iss'=>$key['client_email'],'scope'=>'https://www.googleapis.com/auth/cloud-platform','aud'=>'https://oauth2.googleapis.com/token','iat'=>time(),'exp'=>time()+3600]);
 openssl_sign($jwt, $signature, $key['private_key'], OPENSSL_ALGO_SHA256);

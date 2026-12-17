@@ -15,9 +15,9 @@
 iPhoneの利用者と会話するため、Androidの機能・画面をWebへ移す。触覚は対象外。
 以前の「Web/PWAを作らない」方針は変更した。
 
-公開先: https://echo.nextlab.blog/rinowa/app/
+公開先: https://rinowa.net/app/ （更新・復旧ページは https://rinowa.net/update/ ）
 
-XServerには `web/dist` の公開用ファイルだけを配置する。
+サーバーには `web/dist` の公開用ファイルだけを配置する。`dist/` は `/app/` に、`dist/update/` は `/update/` に入る。更新ページは worker の scope（`/app/`）の外に置く。
 Firebaseのアカウント・会話・暗号鍵・スタンプはAndroidと同じプロジェクトを使う。
 メッセージ、添付参照・鍵、通話のSDP/ICEはOlm/Megolmで暗号化する。
 写真・動画はAndroidのTink形式、バックアップは既存のLOWANBK v1形式を維持する。

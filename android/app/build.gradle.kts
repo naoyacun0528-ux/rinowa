@@ -40,11 +40,11 @@ val appCheckEnabled = providers.gradleProperty("appCheckEnabled").orNull == "tru
 val inAppUpdate = providers.gradleProperty("inAppUpdate").orNull != "false"
 
 android {
-    namespace = "blog.nextlab.echo"
+    namespace = "net.rinowa.app"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "blog.nextlab.echo"
+        applicationId = "net.rinowa.app"
         // Android 8.0 (2017年8月)。24 から上げた。
         //
         // 24 のままだと、着信通知のチャンネルを作る処理（NotificationChannel は
@@ -58,8 +58,8 @@ android {
         targetSdk = 37
         // 版の付け方: 修正や小さな追加は末尾を上げる（0.1.0 → 0.1.1）。
         // 大きな新機能は真ん中を上げる（0.1.x → 0.2.0）。outputs/README.md と合わせること。
-        versionCode = 145
-        versionName = "0.24.1"
+        versionCode = 152
+        versionName = "0.27.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "APP_CHECK_ENABLED", appCheckEnabled.toString())
         buildConfigField("boolean", "IN_APP_UPDATE", inAppUpdate.toString())

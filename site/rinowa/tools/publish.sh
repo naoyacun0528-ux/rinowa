@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
 #
-# 紹介サイトを echo.nextlab.blog/rinowa-intro/ に置く。  tools/publish.sh
+# 紹介サイトを rinowa.net/intro/ に置く。  tools/publish.sh
 #
-# 触るのは rinowa-intro/ の中だけ。sigil/ yosegi/ rinowa/ やルートの index.html には触れない。
-# アプリの配備（web/deploy.ps1）が管理するのは rinowa/app・rinowa/update・PHP・ルートの .htaccess だけなので、
+# 触るのは intro/ の中だけ。sigil/ yosegi/ app/ やルートの index.html には触れない。
+# アプリの配備（web/deploy.ps1）が管理するのは app/・update/・api/・ルートの .htaccess だけなので、
 # このフォルダはそれとぶつからない。
 
 set -euo pipefail
 
 SITE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-KEY="$HOME/.ssh/nextlab_echo_ed25519"
-HOST="nextlab@nextlab.xsrv.jp"
-PORT=10022
-DEST="/home/nextlab/nextlab.blog/public_html/echo.nextlab.blog/rinowa-intro"
-URL="https://echo.nextlab.blog/rinowa-intro/"
+# 接続先はアプリの配備と同じ tools/deploy.local.json（git に入らない）から読む。
+cfg() {
+    (cd "$SITE/../.." && node -e 'const c=JSON.parse(require("fs").readFileSync("tools/deploy.local.json","utf8").replace(/^﻿/,""));process.stdout.write(String(c[process.argv[1]]))' "$1")
+}
+KEY="$(cfg keyPath)"
+HOST="$(cfg host)"
+PORT="$(cfg port)"
+DEST="$(cfg publicRoot)/intro"
+URL="https://rinowa.net/intro/"
 
 quiet() { grep -vE "WARNING: connection|store now|may need to be upgraded" || true; }
 ssh_() { ssh -i "$KEY" -p "$PORT" -o BatchMode=yes -o ConnectTimeout=15 "$HOST" "$@" 2>&1 | quiet; }

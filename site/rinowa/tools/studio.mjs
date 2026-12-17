@@ -10,7 +10,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.join(HERE, "..", "..", "..", "web", "package.json"));
 export const { chromium } = require("playwright-core");
 
-export const BASE = "http://127.0.0.1:5173/rinowa/app/";
+export const BASE = "http://127.0.0.1:5173/app/";
 export const CHROME = "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const AUTH = "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts";
 const FS = "http://127.0.0.1:8080/v1/projects/echo-cfe37/databases/(default)/documents";
@@ -75,11 +75,11 @@ export async function startStudio() {
     const uid = await page.evaluate(
       async ({ deps, displayName, status, colors, account }) => {
         window.deps = deps;
-        const { auth, db } = await import("/rinowa/app/src/firebase.ts");
+        const { auth, db } = await import("/app/src/firebase.ts");
         if (!auth.emulatorConfig) throw new Error("Use local emulators only");
         const { signInWithEmailAndPassword } = await import(deps.auth);
         const { doc, setDoc, Bytes } = await import(deps.firestore);
-        const { WebCrypto } = await import("/rinowa/app/src/crypto.ts");
+        const { WebCrypto } = await import("/app/src/crypto.ts");
         const user = (await signInWithEmailAndPassword(auth, account.email, account.password)).user;
         await setDoc(doc(db, "users", user.uid), { displayName, statusMessage: status, inviteCode: "SYNTH" + Math.random().toString(36).slice(2, 6).toUpperCase() });
         // 頭文字の入った丸いアイコン
@@ -111,7 +111,7 @@ export async function startStudio() {
   function makePhoto(user, room) {
     return user.page.evaluate(
       async ({ room }) => {
-        const { uploadMedia, base64 } = await import("/rinowa/app/src/media.ts");
+        const { uploadMedia, base64 } = await import("/app/src/media.ts");
         const W = 1280, H = 960;
         const c = document.createElement("canvas");
         c.width = W; c.height = H;
@@ -166,7 +166,7 @@ export async function startStudio() {
     const ids = [creator.uid, ...others.map((o) => o.uid)];
     await creator.page.evaluate(
       async ({ id, spec, ids, lastAt }) => {
-        const { db } = await import("/rinowa/app/src/firebase.ts");
+        const { db } = await import("/app/src/firebase.ts");
         const { doc, setDoc, updateDoc, Timestamp, serverTimestamp } = await import(window.deps.firestore);
         // 作成時は規則が「いま」の時刻を要求する。並び順に使う時刻は作ったあとで置く。
         await setDoc(doc(db, "conversations", id), { type: spec.type, title: spec.title || "", memberIds: ids, acceptedBy: [ids[0]], createdAt: serverTimestamp(), updatedAt: serverTimestamp(), lastMessageAt: serverTimestamp() });
@@ -176,7 +176,7 @@ export async function startStudio() {
     );
     for (const o of others) {
       await o.page.evaluate(async ({ id, uid }) => {
-        const { db } = await import("/rinowa/app/src/firebase.ts");
+        const { db } = await import("/app/src/firebase.ts");
         const { doc, updateDoc, arrayUnion } = await import(window.deps.firestore);
         await updateDoc(doc(db, "conversations", id), { acceptedBy: arrayUnion(uid) });
       }, { id, uid: o.uid });
@@ -196,7 +196,7 @@ export async function startStudio() {
   async function boot(user) {
     await user.page.evaluate(() => window.engine.close());
     await user.page.unroute("**/src/main.tsx");
-    await user.page.evaluate(async () => { await import(`/rinowa/app/src/main.tsx?shot=${Date.now()}`); });
+    await user.page.evaluate(async () => { await import(`/app/src/main.tsx?shot=${Date.now()}`); });
     await user.page.locator(".chat-item").first().waitFor({ timeout: 30000 });
   }
 

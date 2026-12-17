@@ -35,15 +35,15 @@ node tools/serve.mjs      # http://127.0.0.1:4321
 
 ## 公開先
 
-`https://echo.nextlab.blog/rinowa-intro/`（2026-10-17 に新設）
+`https://rinowa.net/intro/`（2026-10-17 に新設）
 
-- 更新は `tools/publish.sh`。`rinowa-intro/` の中だけを書き換え、`sigil/` `yosegi/` `rinowa/` とルートの `index.html` には触れない。
-- アプリの配備（`web/deploy.ps1`）が管理するのは `rinowa/app`・`rinowa/update`・PHP・ルートの `.htaccess` だけ。このフォルダとはぶつからない。
+- 更新は `tools/publish.sh`。`intro/` の中だけを書き換え、`sigil/` `yosegi/` `app/` とルートの `index.html` には触れない。
+- アプリの配備（`web/deploy.ps1`）が管理するのは `app/`・`update/`・`api/`・ルートの `.htaccess` だけ。このフォルダとはぶつからない。
 - サーバーが HTML を自動で書き換える。確認した範囲では、画像の先読み指定（`preload`）が外されるだけで、動作に影響はない。
 - 画像の中身を変えたら、ファイル名も変えること（`og.jpg` は共有先に長く残る）。
 
 ## 未了
 
 - Android 版の入手リンクは載せていない。
-- 「使ってみる」は `/rinowa/app/`（Web 版）へ向けてある。
+- 「使ってみる」は `/app/`（Web 版）へ向けてある。
 - ルートの `index.html`（サーバー既定の仮ページ）と `/rinowa/`（旧 Yosegi への転送ページ）は、そのまま。

@@ -1,12 +1,12 @@
 # Android のアプリ内更新（自動更新）
 
-Google Play で配る前の間、APK を毎回手で入れ直さなくてよいようにする仕組み。**XServer だけ**で動く（GitHub は使わない。理由は下）。
+Google Play で配る前の間、APK を毎回手で入れ直さなくてよいようにする仕組み。**rinowa.net のサーバーだけ**で動く（GitHub は使わない。理由は下）。
 画面は 設定 → 「アプリの更新」。
 
 ## 流れ
 
 1. 手元で `tools/release.ps1` が署名つき APK を作る（署名の鍵は、この PC の中だけ）。
-2. `tools/publish.sh <版>` が、APK を XServer に上げ、そのあとで**更新の案内**（`android-release.json`）を公開領域の外に置く。
+2. `tools/publish.sh <版>` が、APK を `rinowa.net/download/` に上げ、そのあとで**更新の案内**（`android-release.json`）を公開領域の外に置く。
    案内は APK 自身から読んだ版・SHA-256・大きさと、取得先（`download.php`）。更新内容は `outputs/<版>/UPDATE-NOTES.txt`（500字まで・任意）。
 3. サーバーの `android-update.php` が、案内の形を検査して返す（無い・壊れていれば 204）。
 4. アプリが **6時間おき**（通信できて、電池が少なくないとき）と、設定画面の「今すぐ確認」で、案内を見る。
@@ -22,7 +22,7 @@ Google Play で配る前の間、APK を毎回手で入れ直さなくてよい�
 
 ## 安全
 
-- **最後に守るのは Android。** 元の APK と同じ署名でない更新は、OS が断る。サーバー（XServer）が乗っ取られても、偽の APK は入らない。
+- **最後に守るのは Android。** 元の APK と同じ署名でない更新は、OS が断る。サーバーが乗っ取られても、偽の APK は入らない。
   起こりうるのは、更新を止められること、古い署名つきの版に戻されること（後者は、版が手元より大きいものだけを受けて防ぐ）。
 - 渡す前に自分でも確かめる: 案内の形（決まったホスト・版とファイル名の一致）、大きさ、SHA-256、APK を Android に読ませて、
   パッケージ名・版・署名が自分と案内に合うこと。合わなければ消す。
@@ -42,7 +42,7 @@ Google Play で配る前の間、APK を毎回手で入れ直さなくてよい�
 
 ```
 tools/release.ps1                 # 署名つき APK
-tools/publish.sh 0.24.0           # 上げて、案内を置く（android-update.php が 200 を返すこと）
+tools/publish.sh 0.25.0           # 上げて、案内を置く（android-update.php が 200 を返すこと）
 ```
 
 サーバーには `server/android-update.php` と `server/AndroidRelease.php` が要る（`web/deploy.ps1 -IncludeBackend` で上がる）。

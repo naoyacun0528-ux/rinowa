@@ -3,7 +3,7 @@ import { browserExecutable } from './browser.mjs';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright-core';
-const base='http://127.0.0.1:5173/rinowa/app/';
+const base='http://127.0.0.1:5173/app/';
 const src=await(await fetch(base+'src/firebase.ts')).text();
 const deps=Object.fromEntries(['auth','firestore'].map(n=>[n,src.match(new RegExp(`"([^"\\n]*firebase_${n}\\.js[^"\\n]*)"`))[1]]));
 const main=await(await fetch(base+'src/main.tsx')).text();deps.crypto=main.match(/from\s+"([^"]*\/src\/crypto\.ts[^"]*)"/)[1];
@@ -22,7 +22,7 @@ async function device(subject,tablet=false,delay=false){
  p.on('pageerror',e=>console.log('FIXTURE PAGE ERROR',e.message));await p.goto(base);
  await p.evaluate(async({deps,subject,tablet})=>{
   if(tablet){Object.defineProperty(navigator,'platform',{configurable:true,value:'MacIntel'});Object.defineProperty(navigator,'maxTouchPoints',{configurable:true,value:5});}
-  const {auth,db}=await import('/rinowa/app/src/firebase.ts');if(!auth.emulatorConfig)throw Error('Local emulator required');window.fs=await import(deps.firestore);window.db=db;
+  const {auth,db}=await import('/app/src/firebase.ts');if(!auth.emulatorConfig)throw Error('Local emulator required');window.fs=await import(deps.firestore);window.db=db;
   const sdk=await import(deps.auth);window.user=(await sdk.signInWithCredential(auth,sdk.GoogleAuthProvider.credential(JSON.stringify({sub:subject,email:subject+'@example.test',email_verified:true})))).user;
   window.uid=window.user.uid;localStorage.setItem(`rinowa-setup-step:${window.uid}`,'done');
   await window.fs.setDoc(window.fs.doc(db,'users',window.uid),{displayName:subject,inviteCode:'TABLETTEST'});
@@ -53,7 +53,7 @@ try{
   window.hadReadable=false;window.loadingRegressions=0;
   new MutationObserver(()=>{const messages=document.querySelector('.messages');if(!messages)return;const readable=messages.querySelectorAll('.text-bubble').length;if(readable)window.hadReadable=true;if(window.hadReadable&&!readable&&messages.querySelector('.pending-message'))window.loadingRegressions++;}).observe(document.getElementById('root'),{childList:true,subtree:true});
  });
- await tablet.unroute('**/src/main.tsx');await tablet.evaluate(()=>import('/rinowa/app/src/main.tsx?fixture='+Date.now()));
+ await tablet.unroute('**/src/main.tsx');await tablet.evaluate(()=>import('/app/src/main.tsx?fixture='+Date.now()));
  try{await tablet.waitForFunction(()=>window.heldRequest===true);}catch(e){console.log('FIXTURE STATE',await tablet.evaluate(()=>({text:document.body.innerText,started:!!window.engine,held:window.heldRequest,primed:window.requestPrimed,steps:window.steps})));throw e;}
  try{await tablet.waitForFunction(()=>[...document.querySelectorAll('.chat-preview')].filter(n=>n.textContent.includes('Synthetic room')).length===3,{},{timeout:20000});}catch(e){console.log('SYNTHETIC DIAGNOSTIC',await tablet.evaluate(async()=>({text:document.body.innerText,primed:window.requestPrimed,held:window.heldRequest,processed:window.processed,receiveError:window.receiveError,roomKeys:JSON.parse(await window.engine.exclusive(()=>window.engine.machine.exportRoomKeys(()=>true))).length,inbox:(await window.fs.getDocs(window.fs.collection(window.db,'users',window.uid,'toDevice'))).docs.map(doc=>{const d=doc.data(),body=JSON.parse(d.body);return {targetMatch:d.recipientDeviceId===window.engine.device,senderSelf:d.senderId===window.uid,bodyFields:Object.keys(body),ownCipher:!!body.ciphertext?.[window.engine.machine.identityKeys.curve25519.toBase64()]};})})));console.log('SYNTHETIC SOURCE',await source.evaluate(()=>({answered:window.engine.historySent.size,closed:window.engine.closed,keys:window.engine.machine.roomKeyCounts})));throw e;}
  assert.equal(await tablet.evaluate(()=>window.requestPrimed),true);

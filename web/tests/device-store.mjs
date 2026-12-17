@@ -7,11 +7,11 @@ const browser = await chromium.launch({ executablePath: browserExecutable(), hea
 try {
   const context = await browser.newContext();
   const page = await context.newPage();
-  const base = 'http://127.0.0.1:5173/rinowa/app/';
+  const base = 'http://127.0.0.1:5173/app/';
   await page.goto(base + 'icon.svg');
   const saved = await page.evaluate(async () => {
-    const source = await (await fetch('/rinowa/app/src/firebase.ts')).text();
-    const f = await import('/rinowa/app/src/firebase.ts');
+    const source = await (await fetch('/app/src/firebase.ts')).text();
+    const f = await import('/app/src/firebase.ts');
     const auth = await import(source.match(/from\s+"([^"]*firebase_auth[^"]*)"/)[1]);
     await auth.createUserWithEmailAndPassword(f.auth, `device-store-${Date.now()}@example.test`, 'Synthetic123!');
     const owner = f.auth.currentUser.uid;
@@ -20,7 +20,7 @@ try {
       body: JSON.stringify({localId: owner, emailVerified: true}),
     });
     await f.auth.currentUser.reload(); await f.auth.currentUser.getIdToken(true);
-    window.WebCrypto = (await import('/rinowa/app/src/crypto.ts')).WebCrypto;
+    window.WebCrypto = (await import('/app/src/crypto.ts')).WebCrypto;
     window.engine = await window.WebCrypto.open(owner);
     const identity = window.engine.machine.identityKeys.curve25519.toBase64();
     const cipher = await window.engine.encrypt('synthetic-device-store', [owner], 'synthetic durable history');
@@ -36,7 +36,7 @@ try {
   const second = await context.newPage();
   await second.goto(base + 'icon.svg');
   const rejected = await second.evaluate(async owner => {
-    window.WebCrypto = (await import('/rinowa/app/src/crypto.ts')).WebCrypto;
+    window.WebCrypto = (await import('/app/src/crypto.ts')).WebCrypto;
     try { window.engine = await window.WebCrypto.open(owner); return false; }
     catch (error) { return error.message.includes('別のタブ'); }
   }, saved.owner);

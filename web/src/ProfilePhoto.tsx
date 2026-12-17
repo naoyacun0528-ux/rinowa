@@ -37,5 +37,5 @@ export function ProfilePhoto({ uid, name }: { uid?: string; name: string }) {
   const listen = useCallback((changed: () => void) => subscribe(uid, changed), [uid]);
   const snapshot = useCallback(() => uid ? photos.get(uid)?.url || '' : '', [uid]);
   const url = useSyncExternalStore(listen, snapshot, () => '');
-  return url ? <img className="profile-photo" src={url} alt={name}/> : <>{[...name].slice(0, 1).join('') || 'R'}</>;
+  return url ? <img className="profile-photo" src={url} alt={name}/> : <>{[...name].slice(0, 1).join('')}</>;
 }

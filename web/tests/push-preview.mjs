@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-// Service Worker の通知本文復号が、送信者の食い違い・検証違反・Yosegi の差出人偽装を拒否することを確かめる。
+// Service Worker の通知本文復号が、送信者の食い違い・検証違反を拒否することを確かめる。
 
 const dir = await mkdtemp(join(tmpdir(), 'rinowa-push-preview-'));
 const originalFetch = globalThis.fetch;
@@ -86,24 +86,11 @@ try {
       },
     }],
   });
-  await build({
-    entryPoints: [resolve('src/cloudPayloadCodec.ts')],
-    outfile: codecOut,
-    bundle: true,
-    platform: 'node',
-    format: 'esm',
-    logLevel: 'silent',
-  });
-
   const { previewText, notificationPreview } = await import(pathToFileURL(previewOut).href);
-  const { sealCloudPayload } = await import(pathToFileURL(codecOut).href);
 
   const senderA = 'SenderAlice00000000000000001';
   const senderB = 'SenderBob0000000000000000002';
   const messageId = 'MsgId000000000000001';
-  const yosegiA = sealCloudPayload({ t: 'text', b: 'こんにちは' }, messageId, senderA, 1700000000000, true);
-  assert.equal(previewText(yosegiA, senderA), 'こんにちは', '差出人が一致する Yosegi 本文は表示できる');
-  assert.equal(previewText(yosegiA, senderB), '新しいメッセージ', '差出人が食い違う Yosegi 本文は拒否して既定文言に戻す');
   assert.equal(previewText(JSON.stringify({ t: 'image' })), '写真');
   assert.equal(previewText(JSON.stringify({ t: 'sticker' })), 'スタンプ');
 
@@ -141,19 +128,8 @@ try {
     'VerificationViolation の封を通知本文に出さない',
   );
 
-  // Yosegi 内側の差出人偽装も拒否する
-  globalThis.__pushPreviewNext = {
-    body: sealCloudPayload({ t: 'text', b: '内側偽装' }, messageId, senderB, 1700000000000, true),
-    shieldCode: 0,
-  };
-  assert.equal(
-    await resolvePreview({ conversationId: 'conv1', messageId: 'm1', senderId: senderA }),
-    '新しいメッセージ',
-    '外側の senderId と内側の Yosegi 差出人が食い違う通知を拒否する',
-  );
-
-  assert.equal(globalThis.__pushPreviewShieldFreed, 4, 'shieldState を毎回解放する');
-  assert.equal(globalThis.__pushPreviewClosed, 4, 'OlmMachine を毎回閉じる');
+  assert.equal(globalThis.__pushPreviewShieldFreed, 3, 'shieldState を毎回解放する');
+  assert.equal(globalThis.__pushPreviewClosed, 3, 'OlmMachine を毎回閉じる');
   console.log('PASS pushPreview の送信者検証と shieldState 拒否を確認');
 } finally {
   globalThis.fetch = originalFetch;

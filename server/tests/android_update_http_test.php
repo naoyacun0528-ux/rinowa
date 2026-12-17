@@ -6,7 +6,7 @@ function must(bool $ok, string $label): void { if (!$ok) throw new RuntimeExcept
 $root = sys_get_temp_dir() . '/rinowa-update-' . bin2hex(random_bytes(8));
 mkdir($root, 0700);
 $source = dirname(__DIR__);
-$code = str_replace("'/home/nextlab/echo-secrets/android-release.json'", var_export($root . '/release.json', true), (string) file_get_contents($source . '/android-update.php'));
+$code = str_replace("'/home/rinowa/rinowa-secrets/android-release.json'", var_export($root . '/release.json', true), (string) file_get_contents($source . '/android-update.php'));
 file_put_contents($root . '/android-update.php', $code);
 copy($source . '/AndroidRelease.php', $root . '/AndroidRelease.php');
 file_put_contents($root . '/push_auth.php', '<?php function fail(int $s, string $c): never { http_response_code($s); echo json_encode(["error"=>$c]); exit; }');
@@ -30,7 +30,7 @@ try {
     must($status === 204, 'no_release_is_204');
 
     $good = ['versionCode' => 150, 'versionName' => '0.24.1', 'sha256' => str_repeat('cd', 32), 'size' => 123456,
-        'url' => 'https://echo.nextlab.blog/slug123/download.php?f=rinowa-0.24.1-release.apk', 'notes' => 'テスト', 'internalPath' => '/secret'];
+        'url' => 'https://rinowa.net/download/download.php?f=rinowa-0.24.1-release.apk', 'notes' => 'テスト', 'internalPath' => '/secret'];
     file_put_contents($root . '/release.json', json_encode($good));
     [$status, $body] = $request();
     $view = json_decode($body, true);

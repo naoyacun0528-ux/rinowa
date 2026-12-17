@@ -11,8 +11,8 @@ try {
     const page = await browser.newPage({ viewport:{width,height:844} });
     await page.route('**/src/main.tsx', route => route.fulfill({contentType:'application/javascript',body:''}));
     await page.route('**/firestore.googleapis.com/**', route => route.abort());
-    await page.goto('http://127.0.0.1:5173/rinowa/app/');
-    await page.evaluate(async theme => {document.documentElement.dataset.theme=theme; await import('/rinowa/app/tests/call-message-fixture.tsx');}, theme);
+    await page.goto('http://127.0.0.1:5173/app/');
+    await page.evaluate(async theme => {document.documentElement.dataset.theme=theme; await import('/app/tests/call-message-fixture.tsx');}, theme);
     await page.getByText('応答なし',{exact:true}).waitFor();
     assert.equal(await page.locator('.message-row').first().locator('.message-time').innerText(),'既読\n12:34');
     assert.equal(await page.locator('.call-bubble').count(),2);

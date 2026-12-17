@@ -27,10 +27,15 @@ param(
     [string]$SourceScope = 'Android',
     # 同日の試作/全部入りを書き換えず、別の確認済み成果物として残す。
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')]
-    [string]$ArtifactTag
+    [string]$ArtifactTag,
+    # 作るだけで、配らず push もしない。
+    [switch]$NoPublish
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Android を普通に作ったら、そのまま配って GitHub まで出す（作った版がすぐ届く運用）。
+$shipping = -not ($NoPublish -or $SourceOnly -or $WebSourceOnly -or $ArtifactTag -or $SourceScope -ne 'Android')
 
 $repo = Split-Path -Parent $PSScriptRoot
 $android = Join-Path $repo 'android'
@@ -66,6 +71,11 @@ if ($ArtifactTag) { $version += '-' + $ArtifactTag }
 Write-Host "version: $version"
 
 $outDir = Join-Path $repo "outputs\$version"
+
+# 配るときはノートが要る。10分ビルドしたあとで気づかないよう、先に見る。
+if ($shipping -and -not (Test-Path (Join-Path $outDir "RELEASE-$version.md"))) {
+    throw "write outputs\$version\RELEASE-$version.md first (or pass -NoPublish)"
+}
 
 # ---- docs freshness ---------------------------------------------------------
 # Docs that describe the current state must carry the current version (tools/check-docs.mjs).
@@ -107,7 +117,15 @@ if ($SourceOnly) {
 
 # ---- ビルド（端末は要らない）-------------------------------------------------
 Write-Host 'building...'
-& (Join-Path $android 'gradlew.bat') -p $android assembleDebug --console=plain 2>&1 | Tee-Object -FilePath (Join-Path $outDir "build-debug.log")
+# Gradle と Kotlin のデーモンを残さない。
+# Windows では、残ったデーモンがこのスクリプトを呼んだ側の出力の口を受け継いで握り続け、
+# スクリプトが終わっても、呼んだ側には「実行中」のままに見える（デーモンが消えるまで何時間でも）。
+$gradleFlags = @('--console=plain', '--no-daemon', '-Pkotlin.compiler.execution.strategy=in-process')
+if ($shipping) {
+    & (Join-Path $android 'gradlew.bat') -p $android testDebugUnitTest @gradleFlags 2>&1 | Tee-Object -FilePath (Join-Path $outDir "build-test.log")
+    if ($LASTEXITCODE -ne 0) { throw "unit tests failed ($LASTEXITCODE): nothing was published" }
+}
+& (Join-Path $android 'gradlew.bat') -p $android assembleDebug @gradleFlags 2>&1 | Tee-Object -FilePath (Join-Path $outDir "build-debug.log")
 if ($LASTEXITCODE -ne 0) { throw "gradle assembleDebug failed ($LASTEXITCODE)" }
 
 # ABI 分割が debug 側にも効くので app-debug.apk はもう出ない。
@@ -126,13 +144,13 @@ $hasReleaseFirebase = (Test-Path (Join-Path $android 'app\src\release\google-ser
                       (Test-Path (Join-Path $android 'app\google-services.json'))
 
 if (-not $hasReleaseFirebase) {
-    Write-Host 'release: skipped -- blog.nextlab.echo is not registered in Firebase yet.'
+    Write-Host 'release: skipped -- net.rinowa.app is not registered in Firebase yet.'
     Write-Host '         Add it in the console, download google-services.json again, and'
     Write-Host '         place it at android/app/google-services.json (it covers both variants).'
 }
 
 if ($hasKeystore -and $hasReleaseFirebase) {
-    & (Join-Path $android 'gradlew.bat') -p $android assembleRelease --console=plain 2>&1 | Tee-Object -FilePath (Join-Path $outDir "build-release.log")
+    & (Join-Path $android 'gradlew.bat') -p $android assembleRelease @gradleFlags 2>&1 | Tee-Object -FilePath (Join-Path $outDir "build-release.log")
     if ($LASTEXITCODE -ne 0) { throw "gradle assembleRelease failed ($LASTEXITCODE)" }
 
     # ABI ごとに分かれている。配るのは arm64 版。
@@ -347,3 +365,12 @@ Write-Host "source : $zipOut  ($([math]::Round((Get-Item $zipOut).Length / 1KB, 
 Write-Host ''
 Write-Host "done -> $outDir"
 Get-ChildItem $outDir | Select-Object Name, @{n = 'Size'; e = { '{0:N0} KB' -f ($_.Length / 1KB) } }
+
+# ---- 配って、GitHub に出す ---------------------------------------------------
+if ($shipping) {
+    $bash = Join-Path (Split-Path -Parent (Split-Path -Parent $git)) 'bin/bash.exe'
+    if (-not (Test-Path $bash)) { throw "bash not found at $bash" }
+    & $bash ((Join-Path $PSScriptRoot 'publish.sh') -replace '\\', '/') $version
+    if ($LASTEXITCODE -ne 0) { throw "publish failed ($LASTEXITCODE)" }
+    & (Join-Path $PSScriptRoot 'save.ps1') -Message "release: Android $version"
+}

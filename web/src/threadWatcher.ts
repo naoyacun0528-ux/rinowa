@@ -15,7 +15,6 @@ import { displayError, type Chat, type Message } from "./appModel";
 import type { WebCrypto } from "./crypto";
 import { db } from "./firebase";
 import { loadArchive } from "./localArchive";
-import { bindOwnedMedia } from "./mediaBinding";
 import { parseEnvelope, type Envelope } from "./MessageBody";
 import { updateOutbox, type OutgoingMessage } from "./outbox";
 import { advanceReadReceipt, mergeReadPositions } from "./readReceipt";
@@ -214,6 +213,7 @@ export function watchThread({
               });
             }
             row.missingKey = !row.content && result.problem === "missing-key";
+            row.unreadable = !row.content && result.problem === "invalid-message";
             if (
               result.plaintext !== null &&
               (++openedCount === 1 || openedCount % 20 === 0) &&
@@ -226,6 +226,7 @@ export function watchThread({
               });
           }
         if (rows.some((row) => row.missingKey && !row.content)) {
+          cryptoEngine.requestMissingKeys();
           // 古い履歴の鍵を取りに行く前に、読める新しいメッセージを先に出す。
           if (alive && token === generation)
             setMessageView({
@@ -237,7 +238,6 @@ export function watchThread({
       }
       if (alive && token === generation) {
         setMessageView({ conversation: current.id, rows });
-        bindOwnedMedia(user.uid, current.id, rows);
         void saveThread(
           user.uid,
           current.id,
@@ -324,6 +324,7 @@ export function watchThread({
     receivedSnapshot = true;
     revision++;
     const incoming = result.docs
+      .filter((snapshot) => snapshot.data().kind === "enc")
       .map((snapshot) => {
         const d = snapshot.data();
         return {
@@ -378,17 +379,32 @@ export function watchThread({
       waking = false;
     });
   };
+  // 読めない行がある間、鍵が届いたかを見に行く。新着は購読で来るので、会話は読み直さない。
+  // ずっと読めない行もあるので、間隔は3秒から1分まで広げる。
+  let retryAt = 0,
+    retryWait = 3000;
   const retry = window.setInterval(() => {
-    if (
-      document.visibilityState === "visible" &&
-      latest.some(
-        (row) =>
-          row.kind === "enc" &&
-          !row.retracted &&
-          !decrypted.current.has(`${current.id}:${row.id}`),
-      )
-    )
-      wake();
+    if (document.visibilityState !== "visible" || !cryptoEngine) return;
+    const locked = latest.some(
+      (row) =>
+        row.kind === "enc" &&
+        !row.retracted &&
+        !decrypted.current.has(`${current.id}:${row.id}`),
+    );
+    if (!locked) {
+      retryAt = 0;
+      retryWait = 3000;
+      return;
+    }
+    if (Date.now() < retryAt) return;
+    retryAt = Date.now() + retryWait;
+    retryWait = Math.min(retryWait * 2, 60000);
+    void cryptoEngine
+      .receive()
+      .then(() => {
+        if (alive) void render();
+      })
+      .catch(() => {});
   }, 3000);
   for (const event of [
     "rinowa-archive-restored",

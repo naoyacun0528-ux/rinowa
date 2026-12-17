@@ -163,6 +163,7 @@ export async function createBackup(
     messages: ArchiveEntry[];
     checkpoints: Record<string, string>;
     roomKeys: string;
+    skipped?: Record<string, number>;
   } | null = null;
   try {
     const sealed = await readBackupSnapshot(uid);
@@ -183,11 +184,14 @@ export async function createBackup(
   }
   const messages: ArchiveEntry[] = [];
   const checkpoints: Record<string, string> = {};
+  // この端末で読めずに入れなかった件数（会話ごと）。
+  const skipped: Record<string, number> = {};
   for (const chat of liveChats.docs) {
     if (auth.currentUser?.uid !== uid)
       throw new Error("ログインし直してください");
     const before = await historyCheckpoint(chat.id);
-    if (previous?.checkpoints[chat.id] === before) {
+    // 前回読めなかった件がある会話は、鍵が届いているかもしれないので読み直す。
+    if (previous?.checkpoints[chat.id] === before && !previous.skipped?.[chat.id]) {
       messages.push(
         ...previous.messages.filter((entry) => entry.c === chat.id),
       );
@@ -213,20 +217,19 @@ export async function createBackup(
         const plain =
           (value.kind === "enc"
             ? await engine.decrypt(chat.id, value.senderId, value.ciphertext)
-            : legacyEnvelope(value)) ||
+            : null) ||
           recovered.get(`${chat.id}:${item.id}`)?.e;
-        if (!plain)
-          throw new Error(
-            "過去のメッセージをまだ読み込めていません。履歴が読める端末でもRinowaを開くか、保存済みのバックアップから復元してから、もう一度保存してください。",
-          );
-        if (plain)
-          messages.push({
-            c: chat.id,
-            m: item.id,
-            s: value.senderId,
-            t: value.sentAt?.toMillis?.() || 0,
-            e: plain,
-          });
+        if (!plain) {
+          skipped[chat.id] = (skipped[chat.id] || 0) + 1;
+          continue;
+        }
+        messages.push({
+          c: chat.id,
+          m: item.id,
+          s: value.senderId,
+          t: value.sentAt?.toMillis?.() || 0,
+          e: plain,
+        });
       }
       if (rows.size < 500) break;
       request = query(base, startAfter(rows.docs.at(-1)!), limit(500));
@@ -238,12 +241,18 @@ export async function createBackup(
       throw new Error("履歴が更新されたため、次の保存で再試行します");
     checkpoints[chat.id] = before;
   }
+  // 全部読めないのは、古いメッセージではなく鍵の準備の失敗。空の書庫を成功にしない。
+  if (!messages.length && Object.keys(skipped).length)
+    throw new Error(
+      "過去のメッセージをまだ読み込めていません。履歴が読める端末でもRinowaを開くか、保存済みのバックアップから復元してから、もう一度保存してください。",
+    );
   if (!validEntries(messages))
     throw new Error("バックアップの内容を確認できません");
   // 変更のない全量バックアップで良い世代を押し流さない。手動保存は必ず作成する。
   if (
     onlyChanged &&
     previous &&
+    previous.messages.length === messages.length &&
     Object.keys(previous.checkpoints).length ===
       Object.keys(checkpoints).length &&
     Object.entries(checkpoints).every(
@@ -260,6 +269,7 @@ export async function createBackup(
       messages,
       roomKeys,
       checkpoints,
+      skipped,
     }),
     password,
   );
@@ -268,21 +278,6 @@ export async function createBackup(
     throw new Error("ログインし直してください");
   await saveBackupSnapshot(uid, bytes);
   return bytes;
-}
-function legacyEnvelope(value: Record<string, unknown>) {
-  if (value.kind === "text" && typeof value.text === "string")
-    return JSON.stringify({ t: "text", b: value.text });
-  if (value.kind === "call")
-    return JSON.stringify({
-      t: "call",
-      v: value.callKind === "video",
-      o: value.callOutcome,
-      sec: value.callSeconds,
-    });
-  if (value.kind === "sticker" && typeof value.stickerId === "string")
-    return JSON.stringify({ t: "sticker", s: value.stickerId });
-  // 昔の画像には暗号化された鍵が無い。復元できるふりをしない。
-  return null;
 }
 export async function restoreBackup(
   uid: string,

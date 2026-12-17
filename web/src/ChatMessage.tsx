@@ -35,7 +35,7 @@ export function ChatMessage({ message, outgoing, time, read, senderName, groupCh
   if (!message.retracted && !message.content && !message.text) return <div className={`message-row pending-row ${outgoing ? 'own' : ''}`}><div className="bubble pending-message" role="status">{waitingLong ? <>準備に時間がかかっています<button onClick={() => window.dispatchEvent(new Event('rinowa-push-received'))}>再読み込み</button></> : '読み込み中…'}</div></div>;
   if (message.retracted) return <div className="retracted-notice">{outgoing ? 'メッセージの送信を取り消しました' : `${senderName || '相手'}がメッセージの送信を取り消しました`}</div>;
   const kind = message.content?.t || 'text', emojis = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
-  return <div onAnimationEnd={event => { if (event.target === event.currentTarget) setArriving(false); }} className={`message-row ${outgoing ? 'own' : ''} ${grouped ? 'grouped' : ''} ${arriving ? 'message-arrival' : ''}`}>
+  return <div data-message-id={message.id} onAnimationEnd={event => { if (event.target === event.currentTarget) setArriving(false); }} className={`message-row ${outgoing ? 'own' : ''} ${grouped ? 'grouped' : ''} ${arriving ? 'message-arrival' : ''}`}>
     {!outgoing && <span className="message-avatar-slot">{!grouped && <Avatar uid={message.senderId} name={senderName || '相手'} onOpen={onOpenProfile}/>}</span>}
     <div {...swipe.handlers} className={`message-stack reply-swipe ${kind === 'sticker' ? 'sticker-stack' : ''} ${kind === 'image' || kind === 'video' ? 'media-stack' : ''}`}>
       <span ref={swipe.affordance} className="reply-affordance" aria-hidden="true"><svg viewBox="0 0 30 30" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M22.2 21Q22.2 11.4 10.8 11.4 M15 7.2L9.6 11.4L15 15.6"/></svg></span>

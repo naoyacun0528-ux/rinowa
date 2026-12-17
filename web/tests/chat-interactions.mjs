@@ -7,8 +7,8 @@ try {
     const page = await browser.newPage({ viewport:{ width:mobile ? 390 : 1280, height:844 }, isMobile:mobile, hasTouch:mobile });
     await page.route('**/src/main.tsx', route => route.fulfill({ contentType:'application/javascript', body:'' }));
     await page.route(/https:\/\/.*(?:googleapis|firebase).*\//, route => route.abort());
-    await page.goto('http://127.0.0.1:5173/rinowa/app/');
-    await page.evaluate(() => import('/rinowa/app/tests/chat-interactions-fixture.tsx'));
+    await page.goto('http://127.0.0.1:5173/app/');
+    await page.evaluate(() => import('/app/tests/chat-interactions-fixture.tsx'));
     const click = async selector => { if (mobile) await page.locator(selector).tap(); else await page.locator(selector).click(); };
     await click('#open-chat');
     await click('#stickers');

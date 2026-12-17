@@ -1,9 +1,11 @@
 # Rinowaの全体像
 
-2026-10-11時点。この文書と現在地・ロードマップ・変更履歴・モジュール構成はAndroid・Web・iOSの専用ソースZIPにも共通で含める。
+<!-- docs-current: android=0.27.0 web=3.5.0 -->
+
+2026-12-17時点。この文書と現在地・ロードマップ・変更履歴・モジュール構成はAndroid・Web・iOSの専用ソースZIPにも共通で含める。
 1つのZIPから全体像を読めるようにし、実装コードは対象プラットフォームだけを含める。
 
-現行コードはAndroid 0.23.5 / Web 3.2.6。Android 0.23.5 / Web 3.2.6と共通PHP・Rulesを公開済み。既存の索引は維持。[今回の対応台帳](AUDIT_REMEDIATION_2026_10_09.md)と[配布状態](AUDIT_VALIDATION_2026_10_10.md)を読む。
+現行コードはAndroid 0.27.0 / Web 3.5.0。Web と共通PHPは公開済みで、Android 0.27.0 は配布前（配布中は 0.26.0）。版ごとの変更は[STATE](STATE.md)、監査の項目ごとの判断は[対応台帳](AUDIT_REMEDIATION_2026_10_09.md)を読む。
 
 ## 製品と各版
 
@@ -11,12 +13,12 @@ Rinowaはアカウントで会話を同期するメッセンジャー。通常�
 
 | 対象 | 現在の状態 |
 | --- | --- |
-| Android | 0.23.5。Kotlin/Jetpack Compose、`blog.nextlab.echo`。Android 8.0/API 26以上、配布APKはarm64。触覚と端末の着信表示を含む。 |
-| Web/PWA | 3.2.6。React/TypeScript。スマホ・タブレット・PCのブラウザ、ホーム画面から独立起動するPWAに対応。Androidと同じアカウント・バックエンド・暗号化方式を使う。触覚は移植対象外。 |
+| Android | 0.27.0。Kotlin/Jetpack Compose、`net.rinowa.app`。Android 8.0/API 26以上、配布APKはarm64。触覚と端末の着信表示を含む。 |
+| Web/PWA | 3.5.0。React/TypeScript。スマホ・タブレット・PCのブラウザ、ホーム画面から独立起動するPWAに対応。Androidと同じアカウント・バックエンド・暗号化方式を使う。触覚は移植対象外。 |
 | iOSネイティブ | SwiftUIとSwift共通コアの試作。画面・形式・バックアップ部品などはあるが、製品の認証・実通信・暗号SDK・通話・通知・Driveへは未接続。公開アプリやIPAはない。 |
 
 iPhone/iPadで現在利用するのはWeb/PWAであり、iOSネイティブ試作とは別。Webの機能にOSやブラウザの許可・制約が関わるため、Androidネイティブと着信・通知の挙動が完全に同じとは限らない。
-Webの公開先は `https://echo.nextlab.blog/rinowa/app/`。
+Webの公開先は `https://rinowa.net/app/`。
 
 ## 全体の構成
 
@@ -24,7 +26,7 @@ Webの公開先は `https://echo.nextlab.blog/rinowa/app/`。
 Android ─┐
 Web/PWA ─┼─ Firebase Authentication: アカウントと認証
          ├─ Firestore: 会話・暗号化メッセージ・鍵配送・通話シグナリング
-         └─ XServer/PHP: 暗号化メディア、Push配送、認証メール・Drive連携補助
+         └─ CORE-X/PHP: 暗号化メディア、Push配送、認証メール・Drive連携補助
 
 端末内: Matrix SDKによるOlm/Megolm、復号済み表示キャッシュ、プロフィール/設定
 通話:   WebRTC + 必要時TURN

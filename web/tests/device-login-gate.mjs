@@ -6,7 +6,7 @@ import { chromium } from 'playwright-core';
 // 新しい端末でログインするときは、メールの認証コードを入力するまでアプリに入れない。
 // 使っている端末（最初の端末）には何も出ない。ローカルのエミュレータ専用。
 
-const base = process.env.TEST_URL || 'http://127.0.0.1:5173/rinowa/app/';
+const base = process.env.TEST_URL || 'http://127.0.0.1:5173/app/';
 if (!new URL(base).hostname.match(/^(127\.0\.0\.1|localhost)$/)) {
   throw new Error('This test creates accounts and must only use local emulators.');
 }

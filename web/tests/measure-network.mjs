@@ -22,7 +22,7 @@ const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 if (!existsSync(join(dist, 'index.html'))) throw new Error('先に: npx vite build --mode test && node build-worker.mjs   （dist を作り直す。公開の前には通常のビルドをやり直すこと）');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const server = createServer(async (request, response) => {
-  const path = decodeURIComponent(new URL(request.url, 'http://x').pathname).replace(/^\/rinowa\/app\//, '');
+  const path = decodeURIComponent(new URL(request.url, 'http://x').pathname).replace(/^\/app\//, '');
   const file = normalize(join(dist, path === '' ? 'index.html' : path));
   if (!file.startsWith(dist)) { response.writeHead(403).end(); return; }
   try {
@@ -31,7 +31,7 @@ const server = createServer(async (request, response) => {
   } catch { response.writeHead(404).end(); }
 });
 await new Promise(resolve => server.listen(5173, '127.0.0.1', resolve));
-const base = 'http://127.0.0.1:5173/rinowa/app/';
+const base = 'http://127.0.0.1:5173/app/';
 // 回線の模擬。latency は往復の遅れ(ms)、kbps は帯域。
 const profiles = [
   { name: '速い回線（模擬なし）', latency: 0, kbps: -1 },
@@ -85,7 +85,7 @@ try {
     const row = { profile: profile.name };
     await a.goto(base); await a.locator('.chat-item').first().waitFor({ timeout: 60000 });
     // インストール済みのアプリを再現する: Service Worker を入れ、本体の保存が済んだら、それに制御された状態で起動し直す。
-    await a.evaluate(async () => { await navigator.serviceWorker.register('/rinowa/app/sw.js', { scope: '/rinowa/app/', updateViaCache: 'none' }); await navigator.serviceWorker.ready; });
+    await a.evaluate(async () => { await navigator.serviceWorker.register('/app/sw.js', { scope: '/app/', updateViaCache: 'none' }); await navigator.serviceWorker.ready; });
     await a.waitForFunction(async () => { const names = await caches.keys(); for (const name of names) if (name.startsWith('rinowa-shell-') && (await (await caches.open(name)).keys()).length > 5) return true; return false; }, null, { timeout: 120000 });
     await a.goto(base); await a.locator('.chat-item').first().waitFor({ timeout: 60000 });
     if (!(await a.evaluate(() => !!navigator.serviceWorker.controller))) console.log('  （Service Worker が制御していない: 数字はアプリの保存を使えていない）');

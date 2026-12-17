@@ -9,7 +9,7 @@ if (!process.env.TINK_JAR) throw new Error('Set TINK_JAR to the Android Tink dep
 const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
 const folder = await mkdtemp(join(tmpdir(), 'rinowa-media-'));
 try {
-  const page = await browser.newPage(); await page.goto('http://127.0.0.1:5173/rinowa/app/');
+  const page = await browser.newPage(); await page.goto('http://127.0.0.1:5173/app/');
   for (const length of [0, 1, 1048520, 1048521, 2097104, 2097105]) {
     const key = Buffer.from(Array.from({ length: 32 }, (_, i) => i));
     const plain = Buffer.from(Array.from({ length }, (_, i) => i % 251));
@@ -17,7 +17,7 @@ try {
     execFileSync('java', ['-cp', process.env.TINK_JAR, 'tests/MediaFixture.java', folder, 'seal']);
     const java = await readFile(join(folder, 'java.bin'));
     const result = await page.evaluate(async ({ ciphertext, length }) => {
-      const media = await import('/rinowa/app/src/media.ts');
+      const media = await import('/app/src/media.ts');
       const key = Uint8Array.from({ length: 32 }, (_, i) => i);
       const bytes = Uint8Array.from(atob(ciphertext), c => c.charCodeAt(0));
       const opened = await media.openMedia(bytes, key);

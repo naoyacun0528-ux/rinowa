@@ -90,6 +90,11 @@
     <string name="profile_name">名前</string>
     <string name="profile_status">ひとこと</string>
     <string name="profile_optional">（任意）</string>
+    <string name="device_checking">この端末を確認しています…</string>
+    <string name="device_checking_slow">確認に時間がかかっています。通信を確かめて、もう一度お試しください。</string>
+    <string name="device_checking_retry">もう一度試す</string>
+    <string name="device_checking_sign_out">ログアウト</string>
+    <string name="suspended_message">このアカウントは利用停止中です。\nメッセージや設定は消えていません。</string>
     <string name="device_verification_title">新しい端末の確認</string>
     <string name="device_verification_unreachable">端末の確認に接続できませんでした。</string>
     <string name="device_verification_intro">この端末では初めてのログインです。安全のため、登録メールアドレスに届く認証コードを確認します。</string>

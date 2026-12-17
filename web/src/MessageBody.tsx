@@ -6,13 +6,12 @@ import { db } from './firebase';
 import { base64, digest, fetchMedia, imageMime } from './media';
 import { Modal } from './Modal';
 import { CallNotice } from './CallNotice';
-import { normaliseCloudPayload } from './cloudPayloadCodec';
+import { MessageText } from './SearchMark';
 import { openVideoStream } from './videoStream';
 import { originalPhotoType } from './originalPhoto';
 
 export type Envelope = { r?: { id: string; name: string; excerpt: string }; t: string; b?: string; id?: string; k?: string; th?: string; w?: number; h?: number; n?: number; sn?: number; ms?: number; s?: string; v?: boolean; o?: string; sec?: number; oid?: string; ok?: string; om?: string; on?: number };
 export function parseEnvelope(value: string): Envelope {
-  try { value = normaliseCloudPayload(value); } catch { return { t: 'text', b: 'このメッセージを表示できません' }; }
   try { const parsed = JSON.parse(value); if (['text', 'image', 'video', 'sticker', 'call'].includes(parsed.t)) return parsed; } catch { /* Old text envelopes are plain strings. */ }
   return { t: 'text', b: value };
 }
@@ -101,7 +100,7 @@ export function MessageBody({ content }: { content: Envelope }) {
       if (file.current) download(file.current, filename);
     } catch { setError('保存できませんでした'); }
   }
-  if (content.t === 'text') return <span>{content.b}</span>;
+  if (content.t === 'text') return <MessageText text={content.b || ''}/>;
   if (content.t === 'call') return <CallNotice content={content} outgoing={false}/>;
   if (content.t === 'sticker') return <>{url ? <img className="message-media sticker" src={url} alt="スタンプ"/> : <span>{error || 'スタンプを開いています…'}</span>}</>;
   return <div ref={container} className="media-content" style={style}>

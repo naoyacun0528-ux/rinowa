@@ -1,6 +1,5 @@
 import { loadCryptoWasm } from './cryptoWasm';
 import { checkActiveOwner } from './accountStorage';
-import { normaliseCloudPayload } from './cloudPayloadCodec';
 import { initializeAuth, indexedDBLocalPersistence } from 'firebase/auth';
 import type { FirebaseApp } from 'firebase/app';
 import { OlmMachine, UserId, DeviceId, RoomId, DecryptionSettings, TrustRequirement, ShieldStateCode } from '@matrix-org/matrix-sdk-crypto-wasm';
@@ -8,14 +7,12 @@ import { openPushKeys, pushSettings } from './pushStorage';
 import config from './firebase-config.json';
 declare const __CRYPTO_WASM_URL__: string;
 
-export function previewText(value: string, expectedSender?: string): string {
-  let normalised: string;
-  try { normalised = normaliseCloudPayload(value, expectedSender); } catch { return '新しいメッセージ'; }
+export function previewText(value: string): string {
   try {
-    const content = JSON.parse(normalised);
+    const content = JSON.parse(value);
     if (content.t === 'text') return typeof content.b === 'string' ? content.b.slice(0, 240) : '新しいメッセージ';
     return ({ image: '写真', video: '動画', sticker: 'スタンプ', call: '通話の記録' } as Record<string, string>)[content.t] || '新しいメッセージ';
-  } catch { return normalised.slice(0, 240); }
+  } catch { return value.slice(0, 240); }
 }
 export function notificationPreview(app: FirebaseApp) {
   const auth = initializeAuth(app, { persistence: indexedDBLocalPersistence });
@@ -68,7 +65,7 @@ export function notificationPreview(app: FirebaseApp) {
       // 非同期の処理のあとで、ログアウトや設定をもう一度確かめる。
       const latest = await pushSettings(user.uid);
       if (auth.currentUser?.uid !== user.uid || latest?.enabled === false) return null;
-      return latest?.showBody && typeof value === 'string' ? previewText(value, data.senderId) : 'メッセージが届きました';
+      return latest?.showBody && typeof value === 'string' ? previewText(value) : 'メッセージが届きました';
     } finally { machine.close(); }
   };
 }

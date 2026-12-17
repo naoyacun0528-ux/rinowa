@@ -3,7 +3,7 @@ import { browserExecutable } from './browser.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
-const base = 'http://127.0.0.1:5173/rinowa/app/';
+const base = 'http://127.0.0.1:5173/app/';
 const firebase = await (await fetch(base + 'src/firebase.ts')).text();
 const authPath = firebase.match(/"([^"\n]*firebase_auth\.js[^"\n]*)"/)[1];
 const firestorePath = firebase.match(/"([^"\n]*firebase_firestore\.js[^"\n]*)"/)[1];
@@ -20,12 +20,12 @@ try {
     await page.route('**/src/main.tsx', route => route.fulfill({ contentType: 'text/javascript', body: '' }));
     await page.goto(base);
     const uid = await page.evaluate(async ({ authPath, firestorePath }) => {
-      const { auth, db } = await import('/rinowa/app/src/firebase.ts');
+      const { auth, db } = await import('/app/src/firebase.ts');
       if (!auth.emulatorConfig) throw Error('Local emulator required');
       const sdk = await import(authPath);
       window.uid = (await sdk.signInAnonymously(auth)).user.uid;
       window.fs = await import(firestorePath); window.db = db;
-      window.cancel = await import('/rinowa/app/src/retractMessage.ts');
+      window.cancel = await import('/app/src/retractMessage.ts');
       return window.uid;
     }, { authPath, firestorePath });
     pages.push({ page, uid });
@@ -64,7 +64,7 @@ try {
   console.log('PASS: an unread group member sees no mark, including after advancing their read position.');
   await reader.page.reload();
   const durable = await reader.page.evaluate(async ({ reader, conversation }) => {
-    const module = await import('/rinowa/app/src/retractMessage.ts'); return module.loadViewed(reader, conversation).has('original');
+    const module = await import('/app/src/retractMessage.ts'); return module.loadViewed(reader, conversation).has('original');
   }, { reader: reader.uid, conversation });
   assert.equal(durable, true);
   console.log('PASS: local viewing proof survives a fresh page load and remains scoped to the account and conversation.');

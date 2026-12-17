@@ -179,6 +179,13 @@ export async function eraseAccountStorage(uid: string) {
         return false;
       }
     }),
+    deleteRows("rinowa-search", "rows", (key) => {
+      try {
+        return typeof key === "string" && JSON.parse(key)[0] === uid;
+      } catch {
+        return false;
+      }
+    }),
     deleteRows("rinowa-threads", "previews", (key) => {
       try {
         return typeof key === "string" && JSON.parse(key)[0] === uid;

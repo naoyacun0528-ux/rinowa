@@ -8,7 +8,7 @@ requirePost();
 apiRate('account');
 $input = boundedJson();
 $kind = $input['kind'] ?? '';
-$directory = '/home/nextlab/echo-secrets/mail-state';
+$directory = '/home/rinowa/rinowa-secrets/mail-state';
 if (!is_dir($directory) && !mkdir($directory, 0700, true)) fail(503, 'mail_unavailable');
 if ($kind === 'confirm') {
     $rate = $directory . '/' . hash('sha256', $_SERVER['REMOTE_ADDR'] ?? '') . '.rate';

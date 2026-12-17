@@ -1,9 +1,9 @@
 {
   "host": "account@server.example.invalid",
-  "port": 10022,
+  "port": 22,
   "keyPath": "C:/path/to/private/ssh-identity",
   "publicRoot": "/home/account/site/public_html",
   "privateRoot": "/home/account/deployments",
   "php": "/opt/php-8.5/bin/php",
-  "publicUrl": "https://example.invalid/rinowa/app/"
+  "publicUrl": "https://example.invalid/app/"
 }

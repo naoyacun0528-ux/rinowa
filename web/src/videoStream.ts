@@ -198,7 +198,7 @@ export async function openVideoStream(
     const timer = setTimeout(() => timeout.abort(), 16000);
     const request = combinedAbort([signal, lifetime, timeout.signal]);
     try {
-      const response = await fetch(`/media_get.php?id=${id}&class=perm`, {
+      const response = await fetch(`/api/media_get.php?id=${id}&class=perm`, {
         headers,
         signal: request.signal,
         cache: "no-store",

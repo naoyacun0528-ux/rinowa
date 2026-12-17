@@ -1,7 +1,6 @@
 import { durableCryptoDevice, acquireCryptoStore } from "./cryptoDevice";
 import { cryptoStoreKey } from "./cryptoStoreProtection";
 import { checkActiveOwner, assertActiveOwner } from "./accountStorage";
-import { normaliseCloudPayload } from "./cloudPayloadCodec";
 import {
   CollectStrategy,
   DecryptionSettings,
@@ -25,15 +24,12 @@ import {
 import {
   collection,
   doc,
+  getCountFromServer,
   getDocs,
   getDocsFromCache,
   limit,
   query,
   runTransaction,
-  documentId,
-  orderBy,
-  startAfter,
-  type QueryDocumentSnapshot,
   serverTimestamp,
   setDoc,
   addDoc,
@@ -98,6 +94,40 @@ export class WebCrypto {
   private historyParts = new HistoryParts();
   private historyStops: (() => void)[] = [];
   private historySent = new Map<string, string>();
+  private historyAskedAt = 0;
+  private historyKey(name: string) {
+    return `rinowa-history-${name}:${this.uid}:${this.device}`;
+  }
+  /** どの端末のどの依頼に答えたか。読み込み直すたびに全部の鍵を送り直さないように残す。 */
+  private loadHistorySent() {
+    try {
+      this.historySent = new Map(
+        Object.entries(JSON.parse(localStorage.getItem(this.historyKey("sent")) || "{}")),
+      );
+    } catch {
+      this.historySent = new Map();
+    }
+  }
+  /** 読めないメッセージがあるときに呼ぶ。依頼は1分に1回まで。 */
+  requestMissingKeys() {
+    if (this.closed || Date.now() - this.historyAskedAt < 60000) return;
+    void this.requestHistorySync().catch(() => {
+      this.historyAskedAt = 0;
+    });
+  }
+  /** 同じアカウントのスマホに、アプリを開いていなくても鍵を渡してもらう。 */
+  private async wakePhones() {
+    if (import.meta.env.VITE_FIREBASE_EMULATOR === "1" || !auth.currentUser) return;
+    await fetch("/api/history-wake.php", {
+      method: "POST",
+      signal: AbortSignal.timeout(10000),
+      headers: {
+        Authorization: `Bearer ${await auth.currentUser.getIdToken()}`,
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+    });
+  }
   private historySyncQueue: Promise<unknown> = Promise.resolve();
   // この端末がメールのコードで確認済みか。確認済みの端末だけが暗号鍵を公開でき、履歴を同期できる。
   trustState: "checking" | "trusted" | "needed" | "failed" = "checking";
@@ -340,6 +370,27 @@ export class WebCrypto {
     return collection(db, "users", uid, "toDevice");
   }
 
+  private keyCount = -1;
+  private keyCountedAt = 0;
+
+  /**
+   * 公開してあるワンタイム鍵の数。件数だけをサーバーに聞く（文書を読んで数えると、鍵の数だけ読み取りを使う）。
+   * 受信のたびに聞くほどの値ではないので、公開した直後以外は1分おき。
+   */
+  private async oneTimeCount(fresh: boolean): Promise<number> {
+    if (!fresh && this.keyCount >= 0 && Date.now() - this.keyCountedAt < 60000)
+      return this.keyCount;
+    const keys = this.oneTime(this.uid, this.device);
+    try {
+      this.keyCount = (await getCountFromServer(keys)).data().count;
+      this.keyCountedAt = Date.now();
+    } catch (error) {
+      // 集計は通信が要る。つながらないときは、前に聞いた数か手元の控えで進める。
+      if (this.keyCount < 0) this.keyCount = (await getDocs(keys)).size;
+    }
+    return this.keyCount;
+  }
+
   private async upload(body: string): Promise<string> {
     const data = JSON.parse(body);
     const batch = writeBatch(db);
@@ -355,7 +406,7 @@ export class WebCrypto {
       });
     }
     await batch.commit();
-    const count = (await getDocs(this.oneTime(this.uid, this.device))).size;
+    const count = await this.oneTimeCount(true);
     return JSON.stringify({
       one_time_key_counts: { signed_curve25519: count },
     });
@@ -503,30 +554,13 @@ export class WebCrypto {
   }
 
   private async receiveLocked(): Promise<void> {
-    // 新しい宛先付きイベントは直接取得し、旧形式だけ巡回して読む。一度に全件を抱えない。
-    const own = await getDocs(
+    const snapshot = await getDocs(
       query(
         this.inbox(this.uid),
         where("recipientDeviceId", "==", this.device),
         limit(500),
       ),
     );
-    const legacy = query(this.inbox(this.uid), orderBy(documentId()));
-    const page = await getDocs(
-      query(
-        legacy,
-        ...(this.mailboxCursor ? [startAfter(this.mailboxCursor)] : []),
-        limit(500),
-      ),
-    );
-    this.mailboxCursor = page.size === 500 ? page.docs.at(-1) : undefined;
-    const snapshot = {
-      docs: [
-        ...new Map(
-          [...own.docs, ...page.docs].map((item) => [item.id, item]),
-        ).values(),
-      ],
-    };
     const ownKey = this.machine.identityKeys.curve25519.toBase64();
     const addressed = snapshot.docs.filter((item) => {
       const value = item.data();
@@ -553,7 +587,7 @@ export class WebCrypto {
         },
       ];
     });
-    const count = (await getDocs(this.oneTime(this.uid, this.device))).size;
+    const count = await this.oneTimeCount(false);
     const processed = await this.exclusive(() =>
       this.machine.receiveSyncChanges(
         JSON.stringify(events),
@@ -585,6 +619,7 @@ export class WebCrypto {
             await this.exclusive(() =>
               this.machine.importExportedRoomKeys(keys, () => {}),
             );
+            localStorage.setItem(this.historyKey("done"), "1");
             window.dispatchEvent(new Event("rinowa-history-synced"));
           } catch {
             window.dispatchEvent(new Event("rinowa-history-retry"));
@@ -614,7 +649,6 @@ export class WebCrypto {
     void this.cacheNotificationKeys().catch(() => {});
   }
 
-  private mailboxCursor: QueryDocumentSnapshot | undefined;
 
   encrypt(
     conversationId: string,
@@ -755,7 +789,7 @@ export class WebCrypto {
       }
       const plaintext = JSON.parse(result.event).content?.body;
       return typeof plaintext === "string"
-        ? { plaintext: normaliseCloudPayload(plaintext, sender) }
+        ? { plaintext }
         : { plaintext: null, problem: "invalid-message" };
     } catch (error) {
       const missing =
@@ -798,10 +832,14 @@ export class WebCrypto {
 
   // 同じアカウントの端末へ、過去の鍵を渡す。相手は、メールのコードで確認済みの端末だけ（Rules が見る）。
   async startHistorySync() {
+    this.loadHistorySent();
     this.historyStops.push(
-      onSnapshot(this.inbox(this.uid), () => {
-        void this.receive().catch(() => {});
-      }),
+      onSnapshot(
+        query(this.inbox(this.uid), where("recipientDeviceId", "==", this.device)),
+        () => {
+          void this.receive().catch(() => {});
+        },
+      ),
     );
     void this.receive().catch(() => {});
     let running = false,
@@ -844,7 +882,13 @@ export class WebCrypto {
     );
     const bootstrap = async () => {
       await this.transport(() => this.pump());
-      if (!this.closed && !this.historyRequest) await this.requestHistorySync();
+      // 頼むのは、まだ一度も受け取っていない端末だけ。あとは読めないメッセージが出たときに頼む。
+      if (
+        !this.closed &&
+        !this.historyRequest &&
+        !localStorage.getItem(this.historyKey("done"))
+      )
+        await this.requestHistorySync();
     };
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -860,6 +904,7 @@ export class WebCrypto {
   requestHistorySync() {
     return (async () => {
       const request = crypto.randomUUID();
+      this.historyAskedAt = Date.now();
       // Firestore の書き込み確認より先に返事が届くことがある。
       // 依頼を出す前から受け付けておく。
       this.historyRequest = request;
@@ -879,6 +924,9 @@ export class WebCrypto {
         if (this.historyRequest === request) this.historyRequest = "";
         throw error; // 立ち上げのやり直しで、新しい依頼を出すことがある。
       }
+      void this.wakePhones().catch(() => {
+        /* 起こせなくても、スマホでアプリを開けば渡る。 */
+      });
     })();
   }
 
@@ -1008,6 +1056,10 @@ export class WebCrypto {
         );
       }
       this.historySent.set(value.device, value.request);
+      localStorage.setItem(
+        this.historyKey("sent"),
+        JSON.stringify(Object.fromEntries(this.historySent)),
+      );
     }
   }
 

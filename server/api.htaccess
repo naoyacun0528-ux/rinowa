@@ -1,0 +1,3 @@
+# 配備すると /api/.htaccess になる。
+# このホスティングの PHP 8.5 には psr 拡張が入っていて、App Check の検証ライブラリと衝突して落ちる。8.4 には入っていない。
+AddHandler application/x-httpd-php84 .php

@@ -12,9 +12,9 @@ $uid = verifyIdToken(bearerToken()); apiAuthorized('drive', $uid); $user = accou
 if (!($user['emailVerified'] ?? false) && !empty($user['passwordHash'])) fail(403, 'email_unverified');
 $input = boundedJson();
 if (isset($input['accountId']) && (!is_string($input['accountId']) || strlen($input['accountId']) > 256)) fail(400, 'bad_request');
-$config = json_decode((string) file_get_contents('/home/nextlab/echo-secrets/drive-oauth.json'), true); if (!is_array($config)) fail(503, 'service_unavailable');
+$config = json_decode((string) file_get_contents('/home/rinowa/rinowa-secrets/drive-oauth.json'), true); if (!is_array($config)) fail(503, 'service_unavailable');
 try {
-    $store = new DriveSessionStore('/home/nextlab/echo-secrets/drive-sessions', '/home/nextlab/echo-secrets/drive-session.key');
+    $store = new DriveSessionStore('/home/rinowa/rinowa-secrets/drive-sessions', '/home/rinowa/rinowa-secrets/drive-session.key');
     $result = $store->withRecord($uid, function (array $record, callable $save) use ($input, $config): array {
     if (($input['kind'] ?? '') === 'disconnect') {
         // 控えを消すだけではGoogle側で使えるままになるため、先に失効を確認する。
@@ -35,7 +35,7 @@ try {
     if (!$exchange && empty($record['refreshToken'])) return ['connected' => false];
     if ($exchange && (!is_string($input['code'] ?? null) || strlen($input['code']) > 4096)) fail(400, 'bad_request');
     $fields = ['client_id' => $config['clientId'], 'client_secret' => $config['clientSecret']];
-    if ($exchange) $fields += ['grant_type' => 'authorization_code', 'code' => $input['code'], 'redirect_uri' => 'https://echo.nextlab.blog'];
+    if ($exchange) $fields += ['grant_type' => 'authorization_code', 'code' => $input['code'], 'redirect_uri' => 'https://rinowa.net'];
     else $fields += ['grant_type' => 'refresh_token', 'refresh_token' => $record['refreshToken']];
     $ch = curl_init('https://oauth2.googleapis.com/token');
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_POSTFIELDS => http_build_query($fields), CURLOPT_TIMEOUT => 15]);

@@ -28,9 +28,9 @@ try {
     plugin.onLoad({ filter:/.*/, namespace:'fixture' }, args => ({ contents: args.path==='sdk'?sdk:args.path==='firebase'?'export const auth={currentUser:{uid:"synthetic"}},db={};':args.path==='./drive'?'export const uploadDrive=async()=>{},downloadDrive=async()=>{},driveSession=()=>null;':args.path==='./appCache'?'export const holdUpdate=()=>()=>{};':'export const completeBackupSetup=async()=>{};',loader:'js' }));
   } }] });
   await writeFile(fixture,result.outputFiles[0].text);
-  const page=await browser.newPage();await page.route('**/src/main.tsx',route=>route.fulfill({contentType:'application/javascript',body:''}));await page.goto('http://127.0.0.1:5173/rinowa/app/');
+  const page=await browser.newPage();await page.route('**/src/main.tsx',route=>route.fulfill({contentType:'application/javascript',body:''}));await page.goto('http://127.0.0.1:5173/app/');
   const report=await page.evaluate(async()=>{
-    const {createBackup}=await import('/rinowa/app/test-backup-snapshot.js'); const {openBackup}=await import('/rinowa/app/src/backup.ts');
+    const {createBackup}=await import('/app/test-backup-snapshot.js'); const {openBackup}=await import('/app/src/backup.ts');
     window.fixture={rooms:{a:[{id:'a1',at:1},{id:'a2',at:2},{id:'a3',at:3}],b:[{id:'b1',at:1},{id:'b2',at:2}]},reads:0};
     const engine={decrypt:async(_c,_s,id)=>id==='bad'?null:JSON.stringify({t:'text',b:'synthetic'}),exportBackupKeys:async()=> 'fixture-keys'};
     async function save(password='abcdefgh1!'){window.fixture.reads=0;const bytes=await createBackup('synthetic',[],engine,password);return{reads:window.fixture.reads,archive:JSON.parse(await openBackup(bytes,password))}}

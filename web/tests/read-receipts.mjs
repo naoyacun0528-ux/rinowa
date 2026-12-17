@@ -2,7 +2,7 @@ import { browserExecutable } from './browser.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
-const base = 'http://127.0.0.1:5173/rinowa/app/';
+const base = 'http://127.0.0.1:5173/app/';
 const source = await (await fetch(`${base}src/firebase.ts`)).text();
 const deps = Object.fromEntries(['auth', 'firestore'].map(name => [name, source.match(new RegExp(`"([^"\\n]*firebase_${name}\\.js[^"\\n]*)"`))[1]]));
 const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
@@ -13,13 +13,13 @@ try {
   let listens = 0;
   page.on('request', request => { if (request.url().includes('/Listen/channel')) listens++; });
   await page.evaluate(async deps => {
-    const { auth, db } = await import('/rinowa/app/src/firebase.ts');
+    const { auth, db } = await import('/app/src/firebase.ts');
     const { signInAnonymously } = await import(deps.auth);
     const sdk = await import(deps.firestore);
     const user = (await signInAnonymously(auth)).user;
     const room = `receipt-fixture-${Date.now()}`;
     await sdk.setDoc(sdk.doc(db, 'conversations', room), { type: 'direct', title: 'Synthetic receipts', memberIds: [user.uid, 'synthetic-receipt-peer'], acceptedBy: [user.uid], lastMessageAt: sdk.Timestamp.now() });
-    window.receiptFixture = { user, sdk, db, room, reference: sdk.doc(db, 'conversations', room, 'reads', user.uid), helper: (await import('/rinowa/app/src/readReceipt.ts')).advanceReadReceipt };
+    window.receiptFixture = { user, sdk, db, room, reference: sdk.doc(db, 'conversations', room, 'reads', user.uid), helper: (await import('/app/src/readReceipt.ts')).advanceReadReceipt };
   }, deps);
   const before = listens;
   const elapsed = await page.evaluate(async () => {

@@ -42,7 +42,7 @@ try {
   const live = await load(false);
   let calls = respond(() => json({ verified: true }));
   assert.equal(await live.deviceStatus(user, 'DEV', curve), true);
-  assert.equal(calls[0].url, '/device-verify.php');
+  assert.equal(calls[0].url, '/api/device-verify.php');
   assert.equal(calls[0].init.headers.Authorization, 'Bearer id-token');
   assert.equal(calls[0].init.headers['X-Requested-With'], 'XmlHttpRequest');
   assert.equal(calls[0].init.headers['X-Firebase-AppCheck'], 'test');

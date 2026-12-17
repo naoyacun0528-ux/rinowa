@@ -2,7 +2,7 @@ import { browserExecutable } from './browser.mjs';
 import { verifyRegistration, dismissSetup } from './registration-helper.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
-const base = 'http://127.0.0.1:5173/rinowa/app/';
+const base = 'http://127.0.0.1:5173/app/';
 const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
 const password = 'LocalTest123!', email = `destination-${Date.now()}@example.test`;
 const errors = [];
@@ -32,7 +32,7 @@ async function backup(page) {
 }
 try {
   const first = await create(email, true); await backup(first);
-  const owner = await first.evaluate(async () => (await import('/rinowa/app/src/firebase.ts')).auth.currentUser.uid);
+  const owner = await first.evaluate(async () => (await import('/app/src/firebase.ts')).auth.currentUser.uid);
   await first.getByRole('button', { name: 'Googleドライブに接続', exact: true }).click();
   await first.getByText('このブラウザでも使用できます', { exact: true }).waitFor();
   await first.getByLabel('バックアップパスワード', { exact: true }).fill('BackupTest123!');
@@ -43,15 +43,15 @@ try {
   await first.waitForFunction(() => [...document.querySelectorAll('.backup-auto p')].some(p => p.textContent.startsWith('最終保存:')));
   assert.equal(uploads, 1);
   const throttled = await first.evaluate(async () => {
-    const { auth } = await import('/rinowa/app/src/firebase.ts'), { WebCrypto } = await import('/rinowa/app/src/crypto.ts'), { automaticBackup } = await import('/rinowa/app/src/automaticBackup.ts');
+    const { auth } = await import('/app/src/firebase.ts'), { WebCrypto } = await import('/app/src/crypto.ts'), { automaticBackup } = await import('/app/src/automaticBackup.ts');
     const engine = await WebCrypto.open(auth.currentUser.uid); await automaticBackup(auth.currentUser.uid, [], engine, 'synthetic-local-token'); engine.close(); return true;
   });
   assert.equal(throttled, true); assert.equal(uploads, 1);
   console.log('PASS: automatic encrypted Drive upload after setup and interval throttle; no recovery password in the upload. Google API is mocked.');
-  assert.equal(await first.evaluate(async () => (await import('/rinowa/app/src/firebase.ts')).auth.currentUser.uid), owner, 'Drive connection never changes the password-based Rinowa identity');
+  assert.equal(await first.evaluate(async () => (await import('/app/src/firebase.ts')).auth.currentUser.uid), owner, 'Drive connection never changes the password-based Rinowa identity');
   const fields = await first.evaluate(async owner => {
-    const { db } = await import('/rinowa/app/src/firebase.ts');
-    const { getDoc, doc } = await import((await (await fetch('/rinowa/app/src/firebase.ts')).text()).match(/from\s+"([^"]*firebase_firestore[^"]*)"/)[1]);
+    const { db } = await import('/app/src/firebase.ts');
+    const { getDoc, doc } = await import((await (await fetch('/app/src/firebase.ts')).text()).match(/from\s+"([^"]*firebase_firestore[^"]*)"/)[1]);
     return Object.keys((await getDoc(doc(db, 'users', owner, 'settings', 'backup'))).data()).sort();
   }, owner);
   assert.deepEqual(fields, ['accountId', 'email', 'provider', 'updatedAt'], 'No token or backup phrase is stored with the account');
@@ -71,8 +71,8 @@ try {
   console.log('PASS: destination syncs to a fresh browser; permission uses the saved account hint; mismatched accounts are rejected; Rinowa identity stays unchanged.');
   const outsider = await create(`outsider-${Date.now()}@example.test`, true);
   const denied = await outsider.evaluate(async owner => {
-    const { db } = await import('/rinowa/app/src/firebase.ts');
-    const { getDoc, doc } = await import((await (await fetch('/rinowa/app/src/firebase.ts')).text()).match(/from\s+"([^"]*firebase_firestore[^"]*)"/)[1]);
+    const { db } = await import('/app/src/firebase.ts');
+    const { getDoc, doc } = await import((await (await fetch('/app/src/firebase.ts')).text()).match(/from\s+"([^"]*firebase_firestore[^"]*)"/)[1]);
     try { await getDoc(doc(db, 'users', owner, 'settings', 'backup')); return false; } catch (error) { return error.code === 'permission-denied'; }
   }, owner);
   assert.equal(denied, true, 'Other Rinowa users cannot read the backup destination');

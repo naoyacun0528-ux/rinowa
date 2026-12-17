@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-const base = "https://echo.nextlab.blog/rinowa/app/";
+const base = "https://rinowa.net/app/";
 const release = JSON.parse(
   await readFile(
     new URL("../dist/update/release.json", import.meta.url),
@@ -71,7 +71,7 @@ try {
     });
   });
   const published = await (
-    await fetch("https://echo.nextlab.blog/rinowa/update/release.php", {
+    await fetch("https://rinowa.net/update/release.php", {
       cache: "no-store",
     })
   ).json();
@@ -94,7 +94,7 @@ try {
     "ice.php",
     "drive-session.php",
   ]) {
-    const result = await fetch("https://echo.nextlab.blog/" + path, {
+    const result = await fetch("https://rinowa.net/api/" + path, {
       method: path.startsWith("media_get") ? "GET" : "POST",
       headers: { "Content-Type": "application/json" },
       body: path.startsWith("media_get") ? undefined : "{}",

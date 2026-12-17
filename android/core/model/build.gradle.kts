@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "blog.nextlab.echo.core.model"
+    namespace = "net.rinowa.app.core.model"
     compileSdk = 37
 
     defaultConfig {

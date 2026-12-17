@@ -1,6 +1,6 @@
 """Pixel で、アプリを起動してから「一覧が出る」までの時間と、つないでいる接続の数を測る（数字だけを残す）。
 
-使い方:  python tools/measure-pixel-start.py blog.nextlab.echo jp.naver.line.android
+使い方:  python tools/measure-pixel-start.py net.rinowa.app jp.naver.line.android
 
 - 強制終了してから起動し、画面の部品の一覧（uiautomator dump）を繰り返し取って、
   「スクロールできる部品に、子が3つ以上できた」最初の時刻を「一覧が出た」とする。

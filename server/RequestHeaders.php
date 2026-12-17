@@ -31,6 +31,6 @@ function bearerToken(): string
 function requireSameSite(bool $allowNoOrigin): void
 {
     $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-    $originAllowed = $origin === 'https://echo.nextlab.blog' || ($allowNoOrigin && $origin === '');
+    $originAllowed = $origin === 'https://rinowa.net' || ($allowNoOrigin && $origin === '');
     if (!$originAllowed || ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') !== 'XmlHttpRequest') fail(403, 'origin');
 }

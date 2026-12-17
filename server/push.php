@@ -2,7 +2,7 @@
 /**
  * Rinowa — push 通知の送信。
  *
- * 配置先 https://echo.nextlab.blog/push.php
+ * 配置先 https://rinowa.net/api/push.php
  *
  * ================================================================================
  * このファイルが読んでよいもの
@@ -18,6 +18,7 @@
  *   - users/{uid}/devices         どこへ送るか知るため
  *   - users/{uid}/settings/app    受け取る側の通知設定のため
  *   - users/{senderUid}           本人確認済みの送信者の表示名のため
+ *   - suspended/{uid}             運営が止めたアカウントには鳴らさないため
  *
  *   - conversations/{id}/messages 絶対に読まない。理由を問わず1件も。
  *
@@ -119,11 +120,15 @@ foreach ($recipients as $uid) {
     $owner = rawurlencode($uid);
     $paths[] = "users/$owner/settings/app";
     $paths[] = "users/$owner/devices";
+    $paths[] = "suspended/$owner";
 }
 $metadata = firestoreGetMany($paths, $accessToken);
 $deliveries = []; $destinations = [];
 
 foreach ($recipients as $uid) {
+    // 止めているあいだは鳴らさない。登録は消さないので、解除すればまた届く。
+    if (($metadata["suspended/" . rawurlencode($uid)] ?? null) !== null) continue;
+
     // 自分の画面に何が出るかを決めるのは受け取る側で、送る側ではない。
     $settings = $metadata["users/" . rawurlencode($uid) . "/settings/app"] ?? null;
     $showBody = true;

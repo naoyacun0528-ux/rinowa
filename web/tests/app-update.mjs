@@ -4,11 +4,11 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 let latest = false;
-const oldWorker = `self.addEventListener('install', e => e.waitUntil(caches.open('rinowa-shell-old-fixture').then(c => c.add('/rinowa/app/')))); self.addEventListener('activate', e => e.waitUntil(self.clients.claim())); self.addEventListener('fetch', e => { if(e.request.mode==='navigate') e.respondWith(caches.match('/rinowa/app/')); });`;
+const oldWorker = `self.addEventListener('install', e => e.waitUntil(caches.open('rinowa-shell-old-fixture').then(c => c.add('/app/')))); self.addEventListener('activate', e => e.waitUntil(self.clients.claim())); self.addEventListener('fetch', e => { if(e.request.mode==='navigate') e.respondWith(caches.match('/app/')); });`;
 const server = createServer(async (request, response) => {
   const path = new URL(request.url, 'http://localhost').pathname;
-  const relative = path.slice('/rinowa/app/'.length) || 'index.html';
-  if (!path.startsWith('/rinowa/app/') || relative.includes('..')) { response.writeHead(404); response.end(); return; }
+  const relative = path.slice('/app/'.length) || 'index.html';
+  if (!path.startsWith('/app/') || relative.includes('..')) { response.writeHead(404); response.end(); return; }
   response.setHeader('Cache-Control', 'no-cache');
   const type = relative.endsWith('.js') ? 'application/javascript' : relative.endsWith('.css') ? 'text/css' : relative.endsWith('.html') ? 'text/html' : relative.endsWith('.wasm') ? 'application/wasm' : relative.endsWith('.webmanifest') ? 'application/manifest+json' : 'application/octet-stream';
   response.setHeader('Content-Type', type);
@@ -28,8 +28,8 @@ try {
   cdp.on("Target.attachedToTarget", event => { void cdp.send("Target.sendMessageToTarget", { sessionId: event.sessionId, message: JSON.stringify({ id: 1, method: "Runtime.enable" }) }); });
   cdp.on("Target.receivedMessageFromTarget", event => { const message = JSON.parse(event.message); if (message.method === "Runtime.exceptionThrown") console.log("WORKER", message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text); });
   await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: false });
-  await page.goto('http://127.0.0.1:8089/rinowa/app/');
-  await page.evaluate(async () => { await navigator.serviceWorker.register('/rinowa/app/sw.js'); await navigator.serviceWorker.ready; });
+  await page.goto('http://127.0.0.1:8089/app/');
+  await page.evaluate(async () => { await navigator.serviceWorker.register('/app/sw.js'); await navigator.serviceWorker.ready; });
   await page.reload(); await page.getByRole('heading', { name: 'Old fixture' }).waitFor();
   await page.evaluate(() => { window.oldController = navigator.serviceWorker.controller; });
   latest = true;
@@ -55,7 +55,7 @@ try {
   await page.context().setOffline(true); await page.reload();
   await page.getByRole('button', { name: 'Googleで続ける' }).waitFor();
   const manifest = JSON.parse(await readFile(new URL('../dist/manifest.webmanifest', import.meta.url), 'utf8'));
-  assert.equal(manifest.display, 'standalone'); assert.equal(manifest.scope, '/rinowa/app/');
+  assert.equal(manifest.display, 'standalone'); assert.equal(manifest.scope, '/app/');
   console.log('PASS old PWA stages without takeover; explicit update loads the new exact entry, offline shell and standalone manifest.');
 } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
 

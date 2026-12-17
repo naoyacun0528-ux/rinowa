@@ -11,7 +11,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(1);
 
-$root = getenv('RINOWA_SERVER_ROOT') ?: '/home/nextlab/nextlab.blog/public_html/echo.nextlab.blog';
+$root = getenv('RINOWA_SERVER_ROOT') ?: '/home/rinowa/domains/rinowa.net/public_html';
 require_once $root . '/push_auth.php';
 require_once $root . '/TrustedDevices.php';
 

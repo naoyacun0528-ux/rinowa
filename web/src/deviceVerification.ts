@@ -33,7 +33,7 @@ export class DeviceVerificationError extends Error {
 
 async function call<T>(user: User, body: Record<string, string>): Promise<T> {
   // 通信が悪くても、起動をいつまでも止めない。
-  const response = await fetch("/device-verify.php", {
+  const response = await fetch("/api/device-verify.php", {
     method: "POST",
     signal: AbortSignal.timeout(12000),
     headers: {

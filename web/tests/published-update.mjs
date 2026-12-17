@@ -12,7 +12,7 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto('https://echo.nextlab.blog/rinowa/update/');
+  await page.goto('https://rinowa.net/update/');
   await page.getByRole('link', { name:'Rinowaを開く' }).waitFor({ timeout:60000 });
   assert.equal(await page.locator('#status').textContent(), '更新しました。');
   assert.equal(await page.locator('#version').textContent(), `Web ${release.version}`);
@@ -40,7 +40,7 @@ try {
   await context.setOffline(false);
   // 変えるのはこの使い捨ての状態だけ。人のブラウザの設定には触れない。
   await page.evaluate(name => caches.delete(name), `rinowa-shell-${release.revision}`);
-  await page.goto(`https://echo.nextlab.blog/rinowa/update/?repair=${release.version}`);
+  await page.goto(`https://rinowa.net/update/?repair=${release.version}`);
   await page.getByRole('link', { name:'Rinowaを開く' }).waitFor({ timeout:60000 });
   assert.equal(await page.locator('#status').textContent(), '更新しました。');
   assert.equal(await page.locator('#version').textContent(), `Web ${release.version}`);
@@ -49,8 +49,8 @@ try {
   await page.getByRole('button', { name:'Googleで続ける' }).waitFor();
   assert.equal(await page.locator(`script[src$="${expected}"]`).count(), 1);
   assert.equal(await page.locator('meta[name="rinowa-version"]').getAttribute('content'), release.version);
-  await page.waitForURL(url => url.pathname === '/rinowa/app/', { timeout:10000 });
-  await page.goto('https://echo.nextlab.blog/rinowa/app/?settings=version');
+  await page.waitForURL(url => url.pathname === '/app/', { timeout:10000 });
+  await page.goto('https://rinowa.net/app/?settings=version');
   await page.getByText(`Web ${release.version}`, { exact:true }).waitFor();
   await page.getByRole('button', { name:'アップデートを確認' }).click();
   await page.getByRole('status').filter({ hasText:'最新のバージョンです' }).waitFor();

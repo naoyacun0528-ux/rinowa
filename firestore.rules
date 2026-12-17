@@ -21,8 +21,10 @@ rules_version = '2';
 // 開発者が困るというのは、この制約を緩める理由にならない。
 //
 // なお Firebase Admin SDK（サーバー側の資格情報）はこのルールを迂回できる。
-// サーバーの資格情報は認証メールと通知に必要なメタデータだけに使う。
-// 会話本文の取得・復号や、conversations 配下を読む管理機能を作ってはいけない。
+// サーバーの資格情報は、認証メール、通知、アカウントの停止と削除、管理者ページの集計に
+// 必要なメタデータだけに使う。集計が conversations 配下に触れてよいのは、件数だけを返す
+// COUNT と、通話の種類・時刻の4項目だけ（server/AdminStats.php）。
+// 会話本文の取得・復号や、本文を読む管理機能を作ってはいけない。
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -30,7 +32,14 @@ service cloud.firestore {
     function signedIn() {
       return request.auth != null
         && request.auth.token.firebase.sign_in_provider in ['password', 'google.com', 'apple.com', 'oidc.line']
-        && (request.auth.token.firebase.sign_in_provider != 'password' || request.auth.token.email_verified == true);
+        && (request.auth.token.firebase.sign_in_provider != 'password' || request.auth.token.email_verified == true)
+        && !suspended(request.auth.uid);
+    }
+
+    // 運営が止めたアカウントと、運営が消したアカウント（墓標）。載っていれば何も読み書きできない。
+    // トークンは止めたあとも最長1時間生きているので、ここで見る。
+    function suspended(owner) {
+      return exists(/databases/$(database)/documents/suspended/$(owner));
     }
 
     function uid() {
@@ -119,6 +128,12 @@ service cloud.firestore {
              get(trustedPath(owner, device)).data.curvePattern,
              get(trustedPath(owner, device)).data.get('ed25519Pattern', '(?:[A-Za-z0-9+=]|\\\\?/)+'),
              json);
+    }
+
+    // 書けるのはサーバーだけ。本人は、自分が止まっているかだけ読める（停止画面を出すため）。
+    match /suspended/{userId} {
+      allow get: if request.auth != null && request.auth.uid == userId;
+      allow list, write: if false;
     }
 
     // Public build metadata only. Clients cannot announce or replace a release.
@@ -478,7 +493,7 @@ service cloud.firestore {
         // 状態だけ。誰が誰にかけたかは後から書き換えられない。
         allow update: if callMember()
           && incoming().diff(resource.data).affectedKeys()
-               .hasOnly(['state', 'endedAt', 'endReason', 'answeredBy'])
+               .hasOnly(['state', 'endedAt', 'endReason', 'answeredBy', 'answeredAt'])
           && incoming().state in ['ringing', 'connecting', 'active', 'ended']
           && (!('endReason' in incoming()) || (incoming().endReason is string && incoming().endReason.size() <= 120))
           && (!('endedAt' in incoming()) || incoming().endedAt is timestamp)
@@ -488,7 +503,12 @@ service cloud.firestore {
               || (resource.data.state == 'active' && incoming().state == 'ended'))
           && (!incoming().diff(resource.data).affectedKeys().hasAny(['answeredBy'])
               || (incoming().answeredBy == uid() && resource.data.callerId != uid()
-                  && !('answeredBy' in resource.data)));
+                  && !('answeredBy' in resource.data)))
+          // 応答した時刻。応答と同時に1度だけ、サーバーの時刻で書く。通話時間の集計に使う。
+          && (!incoming().diff(resource.data).affectedKeys().hasAny(['answeredAt'])
+              || (incoming().answeredAt == request.time
+                  && !('answeredAt' in resource.data)
+                  && incoming().diff(resource.data).affectedKeys().hasAny(['answeredBy'])));
 
         // 通話が終わったら SDP と ICE は消す。残す理由が無い。
         allow delete: if callMember();
@@ -533,78 +553,26 @@ service cloud.firestore {
 
         allow read: if memberOfParent();
 
+        // 新しく書けるのは、暗号化したメッセージだけ。写真も通話の記録も、Android と Web は封をしてから書く。
+        // 平文の text / sticker / image / call は、昔の文書として読めるだけで、もう作れない。
         allow create: if memberOfParent()
           && incoming().senderId == uid()
           && incoming().sentAt == request.time
+          && incoming().kind == 'enc'
           && incoming().keys().hasOnly([
-               'senderId', 'kind', 'sentAt', 'reactions', 'replyToId', 'replyToName', 'replyToExcerpt',
-               'text', 'stickerId', 'mediaId', 'mediaW', 'mediaH', 'mediaBytes', 'mediaThumb',
-               'callKind', 'callOutcome', 'callSeconds', 'ciphertext'
+               'senderId', 'kind', 'sentAt', 'reactions', 'ciphertext',
+               'replyToId', 'replyToName', 'replyToExcerpt'
              ])
-          // 暗号化したメッセージは、封（ciphertext）と返信の目印しか持てない。
-          // 以前は text や media* も書けて、暗号化したと言いながら平文を最大1MB 置けた。
-          && (incoming().kind != 'enc'
-              || incoming().keys().hasOnly([
-                   'senderId', 'kind', 'sentAt', 'reactions', 'ciphertext',
-                   'replyToId', 'replyToName', 'replyToExcerpt'
-                 ]))
-          // 逆に、暗号化以外の種類へ ciphertext 等を混ぜて上限検査をすり抜ける手口も塞ぐ。
-          && (incoming().kind == 'enc' || !('ciphertext' in incoming()))
-          && (incoming().kind == 'text' || !('text' in incoming()))
-          && (incoming().kind == 'sticker' || !('stickerId' in incoming()))
-          && (incoming().kind == 'image'
-              || !incoming().keys().hasAny(['mediaId', 'mediaW', 'mediaH', 'mediaBytes', 'mediaThumb']))
-          && (incoming().kind == 'call'
-              || !incoming().keys().hasAny(['callKind', 'callOutcome', 'callSeconds']))
-          // どの種類でも、文字列の項目には上限を置く（種類で検査していない項目は、無制限だった）。
-          && optionalString(incoming(), 'text', 4000)
-          && optionalString(incoming(), 'stickerId', 128)
-          && optionalString(incoming(), 'mediaId', 64)
-          && (!('mediaThumb' in incoming()) || (incoming().mediaThumb is bytes && incoming().mediaThumb.size() <= 8192))
           && (!('replyToId' in incoming()) || (incoming().replyToId is string && incoming().replyToId.size() <= 128))
           && (!('replyToName' in incoming()) || (incoming().replyToName is string && incoming().replyToName.size() <= 80))
-          && (!('replyToExcerpt' in incoming()) || (incoming().replyToExcerpt is string && incoming().replyToExcerpt.size() <= 200))
-          && incoming().kind in ['text', 'sticker', 'image', 'call', 'enc']
-          // 本文は 4000 字まで。上限が無いとストレージ濫用の入口になる。
-          && (incoming().kind != 'text'
-              || (incoming().text is string && incoming().text.size() <= 4000))
-          && (incoming().kind != 'sticker' || incoming().stickerId is string)
-          // 写真。文書が運ぶのは ID と形と極小サムネイルだけで、画像本体は入らない。
-          //
-          // mediaThumb に 8KB の上限を置くのが要。ここは「画像の一部を文書に入れる」
-          // 唯一の例外なので、上限が無ければこの穴から画像を丸ごと押し込める。
-          // mediaId は SHA-256 の16進なので長さは必ず 64。
-          && (incoming().kind != 'image'
-              || (incoming().mediaId is string
-                  && incoming().mediaId.size() == 64
-                  && incoming().mediaW is int && incoming().mediaW > 0
-                  && incoming().mediaH is int && incoming().mediaH > 0
-                  && incoming().mediaBytes is int && incoming().mediaBytes >= 0
-                  && incoming().mediaThumb is bytes
-                  && incoming().mediaThumb.size() <= 8192))
-          // 暗号化されたメッセージ。
-          //
-          // **規則はここで本文を検査できません。できないことが正しい状態です。**
-          // 中身は Megolm の暗号文で、鍵は会話の参加者の端末にしかありません。
-          // サーバも管理者も、この文書から本文を取り出せません。
-          //
-          // だからここで守れるのは形と大きさだけです。長さの上限は残します——
-          // 検査できないことと、いくらでも書けることは別だからです。
-          // 447 B が 24 B の本文の実測値なので、4000 字ぶんに相当する余裕を見て 64 KB。
-          && (incoming().kind != 'enc'
-              || (incoming().ciphertext is string
-                  && incoming().ciphertext.size() > 0
-                  && incoming().ciphertext.size() <= 65536))
-          // 通話の記録。本文を持たないので中身は列挙値と秒数だけ。
-          //
-          // callSeconds に上限を置くのは、無制限だと「1兆秒の通話」を書けてしまい、
-          // 記録が主張になるから。24時間を超える通話は無い。
-          && (incoming().kind != 'call'
-              || (incoming().callKind in ['audio', 'video']
-                  && incoming().callOutcome in ['completed', 'missed', 'declined', 'failed']
-                  && incoming().callSeconds is int
-                  && incoming().callSeconds >= 0
-                  && incoming().callSeconds <= 86400))
+          // 引用の抜粋はサーバーから読める項目なので、伏せ字しか書かせない。本当の抜粋は封の中にある。
+          // アプリはこの項目を付けて送る。項目ごと禁止すると、返信が送れなくなる。
+          && (!('replyToExcerpt' in incoming()) || incoming().replyToExcerpt == '🔒 メッセージ')
+          // 規則は本文を検査できない。中身は Megolm の暗号文で、鍵は参加者の端末にしかない。
+          // ここで守れるのは形と大きさだけ。447 B が 24 B の本文の実測値なので、4000 字ぶんに余裕を見て 64 KB。
+          && incoming().ciphertext is string
+          && incoming().ciphertext.size() > 0
+          && incoming().ciphertext.size() <= 65536
           && incoming().reactions is map && incoming().reactions.size() == 0;
 
         // 送信済みメッセージの本文は書き換えられない。変えられるのは
@@ -670,8 +638,10 @@ service cloud.firestore {
         allow read: if memberOfParent();
         function ownReceipt() { return signedIn() && userId == uid() && memberOfParent(); }
         function validReceipt() {
+          // 未来の時刻を書かれると、その後に届くものまで読んだことになる。1時間は端末の時計のずれの分。
           return request.resource.data.keys().hasOnly(['lastReadAt']) &&
-            request.resource.data.lastReadAt is timestamp;
+            request.resource.data.lastReadAt is timestamp &&
+            request.resource.data.lastReadAt <= request.time + duration.value(1, 'h');
         }
         allow create: if ownReceipt() && validReceipt();
         // A stale write from another device must never undo a newer read position.

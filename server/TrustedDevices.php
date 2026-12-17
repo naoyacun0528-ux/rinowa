@@ -200,17 +200,20 @@ final class TrustedDevices
     {
         return $this->withAccountLock($uid, function () use ($uid, $device, $now): bool {
             $stored = $this->record($uid, $device);
-            if ($stored === null || ($stored['revoked']['booleanValue'] ?? false) === true) return false;
-            $this->patch($uid, $device, [
+            if ($stored === null) return false;
+            $already = ($stored['revoked']['booleanValue'] ?? false) === true;
+            if (!$already) $this->patch($uid, $device, [
                 'revoked' => ['booleanValue' => true],
                 'revokedAt' => ['timestampValue' => gmdate('Y-m-d\TH:i:s\Z', $now)],
             ]);
+            // 失効済みでもここは通す。前回が途中で落ちていれば、やり直しで消し切る。
+            // 公開鍵が先。これが消えれば、ほかの端末はもう会話の鍵を渡さない。
+            // ワンタイム鍵は親を消しても残るので別に消す。数が多く、時間がかかるのはこちら。
             $keys = $this->base . '/users/' . rawurlencode($uid) . '/cryptoDevices/' . rawurlencode($device);
-            // ワンタイム鍵は親を消しても残るので、先に消す。数が多くても止まらないよう、回数に上限を置く。
-            $this->deleteCollection($keys . '/oneTimeKeys');
             [$status] = ($this->http)('DELETE', $keys, null);
             if ($status !== 200 && $status !== 404) throw new RuntimeException('trusted_devices_unavailable');
-            return true;
+            $this->deleteCollection($keys . '/oneTimeKeys');
+            return !$already;
         });
     }
 
@@ -324,7 +327,7 @@ final class TrustedDevices
     {
         $dir = $this->lockDir;
         if ($dir === '' && defined('FIRESTORE') && $this->base === FIRESTORE) {
-            $dir = '/home/nextlab/echo-secrets/trusted-locks';
+            $dir = '/home/rinowa/rinowa-secrets/trusted-locks';
         }
         if ($dir === '') return $operation();
         if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {

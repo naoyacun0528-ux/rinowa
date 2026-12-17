@@ -4,7 +4,7 @@ import { browserExecutable } from "./browser.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright-core";
-const base = "http://127.0.0.1:5173/rinowa/app/";
+const base = "http://127.0.0.1:5173/app/";
 const source = await (await fetch(`${base}src/firebase.ts`)).text();
 const dependency = (name) =>
   source.match(new RegExp(`"([^"\\n]*${name}\\.js[^"\\n]*)"`))[1];
@@ -42,7 +42,7 @@ async function account(destination) {
   await page.goto(base);
   const uid = await page.evaluate(
     async ({ deps, destination }) => {
-      const { auth, db } = await import("/rinowa/app/src/firebase.ts");
+      const { auth, db } = await import("/app/src/firebase.ts");
       const { signInAnonymously } = await import(deps.auth);
       const { doc, setDoc } = await import(deps.firestore);
       const user = (await signInAnonymously(auth)).user;
@@ -86,7 +86,7 @@ try {
     await existing.page.evaluate(
       async (uid) =>
         !!(await (
-          await import("/rinowa/app/src/automaticBackup.ts")
+          await import("/app/src/automaticBackup.ts")
         ).backupSettings(uid)),
       existing.uid,
     ),
@@ -138,7 +138,7 @@ try {
     await fresh.page.evaluate(
       async (uid) =>
         !!(await (
-          await import("/rinowa/app/src/automaticBackup.ts")
+          await import("/app/src/automaticBackup.ts")
         ).backupSettings(uid)),
       fresh.uid,
     ),
@@ -148,7 +148,7 @@ try {
     "PASS connect-first compact UI, password second, explicit skip persists without inventing recovery proof.",
   );
   await fresh.page.evaluate(async (deps) => {
-    const { auth } = await import("/rinowa/app/src/firebase.ts");
+    const { auth } = await import("/app/src/firebase.ts");
     const { signOut, signInAnonymously } = await import(deps.auth);
     await signOut(auth);
     await signInAnonymously(auth);

@@ -6,7 +6,7 @@ $root = sys_get_temp_dir().'/rinowa-ice-'.bin2hex(random_bytes(8)); mkdir($root,
 function iceCheck(bool $ok, string $label): void { if (!$ok) throw new RuntimeException($label); }
 try {
     $code = str_replace(
-        ["'/home/nextlab/echo-secrets/.turn_cloudflare'", "'/home/nextlab/echo-secrets'"],
+        ["'/home/rinowa/rinowa-secrets/.turn_cloudflare'", "'/home/rinowa/rinowa-secrets'"],
         [var_export($root.'/cache',true), var_export($root.'/secrets',true)],
         (string)file_get_contents(dirname(__DIR__).'/ice.php')
     );

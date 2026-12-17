@@ -2,15 +2,15 @@ import { browserExecutable } from './browser.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
-const base = 'http://127.0.0.1:5173/rinowa/app/';
+const base = 'http://127.0.0.1:5173/app/';
 const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
 const email = `key-sync-${Date.now()}@example.test`, password = 'LocalTest123!';
 async function device(register, address = email) {
   const context = await browser.newContext(), page = await context.newPage();
   await page.goto(base + 'icon.svg');
   await page.evaluate(async ({register,address,password}) => {
-    const source = await (await fetch('/rinowa/app/src/firebase.ts')).text();
-    const f = await import('/rinowa/app/src/firebase.ts');
+    const source = await (await fetch('/app/src/firebase.ts')).text();
+    const f = await import('/app/src/firebase.ts');
     const a = await import(source.match(/from\s+"([^"]*firebase_auth[^"]*)"/)[1]);
     window.fs = await import(source.match(/from\s+"([^"]*firebase_firestore[^"]*)"/)[1]);
     await (register ? a.createUserWithEmailAndPassword : a.signInWithEmailAndPassword)(f.auth,address,password);
@@ -23,7 +23,7 @@ async function device(register, address = email) {
     }
     await f.auth.currentUser.reload(); await f.auth.currentUser.getIdToken(true);
     window.owner = f.auth.currentUser.uid; window.db = f.db;
-    const {WebCrypto} = await import('/rinowa/app/src/crypto.ts');
+    const {WebCrypto} = await import('/app/src/crypto.ts');
     window.engine = await WebCrypto.open(window.owner);
     await window.engine.ensureTrusted();
   }, {register,address,password});

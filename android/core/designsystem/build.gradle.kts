@@ -4,7 +4,7 @@
 }
 
 android {
-    namespace = "blog.nextlab.echo.core.designsystem"
+    namespace = "net.rinowa.app.core.designsystem"
     compileSdk = 37
 
     defaultConfig {

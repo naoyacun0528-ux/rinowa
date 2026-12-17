@@ -37,7 +37,7 @@ require_once __DIR__ . '/media_guard.php';
 require_once __DIR__ . '/RequestHeaders.php';
 
 /** どのウェブルートよりも外。ここへはこれらの窓口を通す以外に届かない。 */
-const MEDIA_ROOT = '/home/nextlab/echo-media';
+const MEDIA_ROOT = '/home/rinowa/rinowa-media';
 
 /** 30日。過ぎるとオリジナルは掃除され、圧縮版だけが残る。 */
 const ORIG_TTL_DAYS = 30;
