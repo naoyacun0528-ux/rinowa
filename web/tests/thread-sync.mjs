@@ -47,7 +47,14 @@ try {
   // いま送った1通を探して、鍵IDだけを存在しないものに替える。「鍵がまだ来ていない」と同じ状態になる。
   const get = async url => (await fetch(url, { headers: admin })).json();
   let target = null;
-  for (const room of (await get(`${store}/conversations?pageSize=300`)).documents || []) {
+  // 前の試験が作った会話も並ぶので、最後のページまで見る。
+  const rooms = [];
+  let page = { nextPageToken: '' };
+  do {
+    page = await get(`${store}/conversations?pageSize=300&pageToken=${encodeURIComponent(page.nextPageToken)}`);
+    rooms.push(...(page.documents || []));
+  } while (page.nextPageToken);
+  for (const room of rooms) {
     const id = room.name.split('/').pop();
     for (const row of (await get(`${store}/conversations/${id}/messages`)).documents || [])
       if (row.fields.kind?.stringValue === 'enc' && (!target || row.createTime > target.createTime)) target = row;
@@ -62,6 +69,11 @@ try {
     assert.equal(response.status, 200);
   };
   await write(locked);
+  // 「鍵の受け渡しが終わった」の5秒後には、表示が「読めない」に変わる。遅い機械ではそちらが先に出て
+  // 同期中の表示を捕まえられないので、この試験では終わったことにしない。
+  await contexts[1].addInitScript(() => {
+    window.addEventListener('rinowa-history-synced', event => event.stopImmediatePropagation(), true);
+  });
   await b.reload();
   await b.locator('.chat-item').first().click();
   const alone = b.locator('.thread-sync.alone');
