@@ -1,11 +1,11 @@
 # Rinowaの全体像
 
-<!-- docs-current: android=0.29.2 web=3.7.2 -->
+<!-- docs-current: android=0.29.3 web=3.7.2 -->
 
 2026-12-17時点。この文書と現在地・ロードマップ・変更履歴・モジュール構成はAndroid・Web・iOSの専用ソースZIPにも共通で含める。
 1つのZIPから全体像を読めるようにし、実装コードは対象プラットフォームだけを含める。
 
-現行版はAndroid 0.29.2 / Web 3.7.2で、どちらも配布済み。版ごとの変更は[STATE](STATE.md)、監査の項目ごとの判断は[対応台帳](AUDIT_REMEDIATION_2026_10_09.md)を読む。
+現行版はAndroid 0.29.3 / Web 3.7.2で、どちらも配布済み。版ごとの変更は[STATE](STATE.md)、監査の項目ごとの判断は[対応台帳](AUDIT_REMEDIATION_2026_10_09.md)を読む。
 
 ## 製品と各版
 
@@ -13,7 +13,7 @@ Rinowaはアカウントで会話を同期するメッセンジャー。通常�
 
 | 対象 | 現在の状態 |
 | --- | --- |
-| Android | 0.29.2。Kotlin/Jetpack Compose、`net.rinowa.app`。Android 8.0/API 26以上、配布APKはarm64。触覚と端末の着信表示を含む。 |
+| Android | 0.29.3。Kotlin/Jetpack Compose、`net.rinowa.app`。Android 8.0/API 26以上、配布APKはarm64。触覚と端末の着信表示を含む。 |
 | Web/PWA | 3.7.2。React/TypeScript。スマホ・タブレット・PCのブラウザ、ホーム画面から独立起動するPWAに対応。Androidと同じアカウント・バックエンド・暗号化方式を使う。触覚は移植対象外。 |
 | iOSネイティブ | SwiftUIとSwift共通コアの試作。画面・形式・バックアップ部品などはあるが、製品の認証・実通信・暗号SDK・通話・通知・Driveへは未接続。公開アプリやIPAはない。 |
 

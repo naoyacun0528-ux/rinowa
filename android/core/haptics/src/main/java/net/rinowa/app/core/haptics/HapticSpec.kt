@@ -84,6 +84,40 @@ data class WaveformSpec(
     }
 }
 
+/**
+ * 入と切しかないモーター（振幅制御が無い端末）が、回り切る前に終わらない長さ。
+ *
+ * 安いモーターは回り始めるのに20〜30msかかる。振幅制御のある端末向けに書いた8〜14msの
+ * 波形は、ここでは一瞬も振れず、振動が「来ない」ことになる。Galaxy A23 5G で実際にそうなった。
+ * 他の触覚アプリの低位向けも、最短は30ms。
+ */
+internal const val MIN_ON_OFF_PULSE_MS = 30L
+
+/**
+ * 振っている区間（振幅が0より大きい連続した区間）が [minMs] に満たなければ、その区間の最後を延ばす。
+ * 切の区間と、区間のあいだの間隔は変えない。
+ */
+internal fun WaveformSpec.withMinimumPulse(minMs: Long): WaveformSpec {
+    val stretched = timings.toMutableList()
+    var runStart = -1
+    var runLength = 0L
+    fun close(end: Int) {
+        if (runStart >= 0 && runLength < minMs) stretched[end] += minMs - runLength
+        runStart = -1
+        runLength = 0L
+    }
+    amplitudes.forEachIndexed { index, amplitude ->
+        if (amplitude > 0) {
+            if (runStart < 0) runStart = index
+            runLength += timings[index]
+        } else {
+            close(index - 1)
+        }
+    }
+    close(amplitudes.lastIndex)
+    return copy(timings = stretched)
+}
+
 /** 段階-1（API 24+）: 時間だけ。振幅は指定できない。 */
 data class LegacySpec(val timings: List<Long>)
 

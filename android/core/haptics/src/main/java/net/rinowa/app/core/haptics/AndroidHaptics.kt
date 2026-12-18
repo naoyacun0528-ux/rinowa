@@ -254,11 +254,12 @@ class AndroidHaptics(context: Context) : RinowaHaptics {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
                 // モーターに中間が無ければ入切のパターン、あれば振幅の形のほう。
                 // どちらも波形で、違うのは数字だけ。
+                // 入切のパターンが無い触覚は、振幅の形のままだと短すぎて、弱いモーターでは何も振れない。
                 val shape =
                     if (capabilities.hasAmplitudeControl) {
                         spec.waveform
                     } else {
-                        spec.onOff ?: spec.waveform
+                        spec.onOff ?: spec.waveform.withMinimumPulse(MIN_ON_OFF_PULSE_MS)
                     }
                 val effect = buildWaveform(shape, scale) ?: return false
                 dispatch(v, effect)
