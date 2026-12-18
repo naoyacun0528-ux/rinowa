@@ -2454,10 +2454,11 @@ svg.welcome-mark {
   white-space: pre-wrap;
 }
 
+/* 広い画面でも、トークは中央の細い列に寄せず、背景いっぱいに使う。相手は左端、自分は右端。 */
 @media (min-width:701px) {
   .messages {
-    padding-left: max(24px,calc((100% - 800px)/2));
-    padding-right: max(24px,calc((100% - 800px)/2));
+    padding-left: 24px;
+    padding-right: 24px;
   }
 }
 
