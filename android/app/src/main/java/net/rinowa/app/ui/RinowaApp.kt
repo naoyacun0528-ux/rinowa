@@ -200,8 +200,6 @@ fun RinowaApp(
         ) {
             val colors = RinowaTheme.colors
 
-            RequestNotificationPermission()
-
             Box(Modifier.fillMaxSize().background(colors.background)) {
                 if (services == null) {
                     // このビルドには Firebase が無い。RinowaApplication.services を参照。
@@ -229,10 +227,10 @@ fun RinowaApp(
 }
 
 /**
- * 起動時に1回だけ通知の許可を求める。
+ * 通知の許可を求める。初回の案内を終えた端末で、許可が無いまま起動したときに出す。
  *
- * 理由の画面を先に出さずに求める唯一の権限。通知できないメッセンジャーは仕事をして いないので、アプリ自体が理由になる。Rinowa Direct に要るものは、理由を説明できる
- * 画面で求める。docs/DIRECT_ARCHITECTURE.md §16。
+ * 初めての利用者には案内の1ページ（[net.rinowa.app.ui.setup.SetupFlow]）が理由を添えて尋ねるので、ここは出さない。
+ * Rinowa Direct に要るものは、理由を説明できる画面で求める。docs/DIRECT_ARCHITECTURE.md §16。
  *
  * 断っても他に影響は無い。メッセージは届き、開けば見える。
  */
@@ -405,7 +403,16 @@ private fun MainNavigation(
     var setupIndex by
         androidx.compose.runtime.saveable.rememberSaveable(user?.uid) { mutableStateOf(0) }
     var setupAtBackup by remember { mutableStateOf(false) }
-    val setupSteps = remember { net.rinowa.app.ui.setup.setupSteps(net.rinowa.app.BuildConfig.IN_APP_UPDATE) }
+    val setupSteps =
+        remember {
+            net.rinowa.app.ui.setup.setupSteps(
+                inAppUpdate = net.rinowa.app.BuildConfig.IN_APP_UPDATE,
+                asksNotification = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+            )
+        }
+    // 初回の案内が通知の許可を尋ねるので、案内を出す回はここでは尋ねない。
+    // 案内を終えた端末だけ、起動のたびに（許可が無ければ）尋ねる。ログイン画面では尋ねない。
+    if (!remember(user?.uid) { showSetup }) RequestNotificationPermission()
     LaunchedEffect(screen) {
         if (setupAtBackup && screen !is Screen.Backup) {
             // 設定しても、戻って来ただけでも、次のページへ進む。

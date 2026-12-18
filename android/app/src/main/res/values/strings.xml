@@ -112,6 +112,11 @@
     <string name="backup_prompt_set_up">保存を設定する</string>
     <string name="backup_prompt_later">あとで設定する</string>
     <string name="setup_next">次へ</string>
+    <string name="setup_notify_title">メッセージを、すぐ知らせます</string>
+    <string name="setup_notify_body">メッセージや着信が届いたことを、通知でお知らせします。次に出る画面で「許可」を押してください。</string>
+    <string name="setup_notify_allow">通知をオンにする</string>
+    <string name="setup_notify_on">通知は、オンになっています。</string>
+    <string name="setup_notify_note">許可しなくても使えますが、開くまでメッセージに気づけません。あとから端末の設定でも変えられます。</string>
     <string name="setup_later">あとで</string>
     <string name="setup_update_title">アプリを、いつも新しく</string>
     <string name="setup_update_body">新しい版が出たら、使っていないときに自動で入れます。そのために、この端末で許可が1つ必要です。</string>

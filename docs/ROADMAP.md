@@ -1,12 +1,12 @@
 # ROADMAP
 
-<!-- docs-current: android=0.29.0 web=3.7.0 -->
+<!-- docs-current: android=0.29.1 web=3.7.0 -->
 
 2026-12-16更新。全体の現在地と資料の入口は [CURRENT_STATUS.md](CURRENT_STATUS.md)、版ごとの確認は [STATE.md](STATE.md)。[整理前の記録](archive/ROADMAP_BEFORE_2026_10_08.md)は履歴として保管し、現行の作業指示には使わない。
 
 ## 現在地
 
-Android 0.29.0 / Web 3.7.0 配布済み。0.26.0 / 3.4.0 で管理者ページ（使用量・利用停止・削除）、3.4.1 でサーバーの堅牢化と Rules の締め直し。公式アカウントは[構想のみ](OFFICIAL_ACCOUNT.md)。2026-12-16 に CORE-X / `rinowa.net` / `net.rinowa.app` へ移行した（機能は 0.24.1 / 3.2.16 と同じ）。監査A〜G全167項目の判断は[AUDIT_REMEDIATION](AUDIT_REMEDIATION_2026_10_09.md)を参照。通常チャット・グループ・E2EE・写真/動画・スタンプ・通話・通知・登録・バックアップを実装。
+Android 0.29.1 / Web 3.7.0 配布済み。0.26.0 / 3.4.0 で管理者ページ（使用量・利用停止・削除）、3.4.1 でサーバーの堅牢化と Rules の締め直し。公式アカウントは[構想のみ](OFFICIAL_ACCOUNT.md)。2026-12-16 に CORE-X / `rinowa.net` / `net.rinowa.app` へ移行した（機能は 0.24.1 / 3.2.16 と同じ）。監査A〜G全167項目の判断は[AUDIT_REMEDIATION](AUDIT_REMEDIATION_2026_10_09.md)を参照。通常チャット・グループ・E2EE・写真/動画・スタンプ・通話・通知・登録・バックアップを実装。
 
 We2の履歴キャッシュ保存→再起動後再表示は0.22.7で実機確認済み。既読キャッシュとWeb送信・通知保留の修正を実装し合成試験で確認。iOSの長時間中断や実通知での解消は未確認。続く依頼で画面共有・音声/ビデオ切り替え・Web着信音も実装。
 
@@ -78,6 +78,7 @@ LabのtrustForTestingを製品の本人確認に使わない。Directを無効�
 - 共有パック・保持と削除・moderation。スタンプ正本は現行Firestore Blobで、Cloud Storageではない。
 - Presence。本文を扱わないDeveloper Console は、集計とアカウント管理だけ `rinowa.net/admin/` に作った。
 - 公式アカウント（運営からのお知らせ・個別送信）。[構想](OFFICIAL_ACCOUNT.md)。
+- 初回のチュートリアル。画面の大刷新のあとに作る。[構想](ONBOARDING_TUTORIAL.md)。
 - ネイティブiOSへ実認証・鍵・通信・通話・通知・Driveを接続。macOS CI定義はあるが、最新結果・署名/実機配布は確認が必要。8月の画面配色一致を0.22.xの刷新完了と扱わない。
 - Apple/LINEログインは外部登録未準備で未公開。
 - Shirube/Meshは研究のみ。通常E2EEはあるがRelay固有の同意・認可・TTL・電池・悪用対策・実測が必要。

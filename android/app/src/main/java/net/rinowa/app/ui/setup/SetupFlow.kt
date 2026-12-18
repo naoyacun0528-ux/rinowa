@@ -61,18 +61,25 @@ import net.rinowa.app.update.UpdateStore
 
 /** 初回ログインの案内に並べる1枚ずつ。 */
 internal enum class SetupStep {
+    Notification,
     Backup,
     Update,
     Done,
 }
 
 /**
- * 並べる順。アプリ内更新の無い版（ストア配布）では、更新の1枚を出さない。
- * 更新の許可を案内しても、その版には効く仕組みが無いため。
+ * 並べる順。
+ *
+ * - アプリ内更新の無い版（ストア配布）では、更新の1枚を出さない。許可を案内しても、その版には効く仕組みが無いため。
+ * - 通知の許可を尋ねる仕組みが無い古い Android（13 未満）では、通知の1枚を出さない。
  */
-internal fun setupSteps(inAppUpdate: Boolean): List<SetupStep> =
-    if (inAppUpdate) listOf(SetupStep.Backup, SetupStep.Update, SetupStep.Done)
-    else listOf(SetupStep.Backup, SetupStep.Done)
+internal fun setupSteps(inAppUpdate: Boolean, asksNotification: Boolean): List<SetupStep> =
+    buildList {
+        if (asksNotification) add(SetupStep.Notification)
+        add(SetupStep.Backup)
+        if (inAppUpdate) add(SetupStep.Update)
+        add(SetupStep.Done)
+    }
 
 /**
  * 初回ログインの案内。全画面で、1枚ずつ設定して横に進む。
@@ -125,6 +132,7 @@ internal fun SetupFlow(
                 label = "setupStep",
             ) { page ->
                 when (steps[page.coerceIn(0, steps.lastIndex)]) {
+                    SetupStep.Notification -> NotificationPage(onNext = next)
                     SetupStep.Backup -> BackupPage(onOpenBackup = onOpenBackup, onLater = next)
                     SetupStep.Update -> UpdatePage(onNext = next)
                     SetupStep.Done -> DonePage(onStart = onFinish)
@@ -236,6 +244,50 @@ private fun SetupButton(label: String, onClick: () -> Unit) {
         Text(text = label, style = type.label.copy(fontWeight = FontWeight.SemiBold), color = colors.onAccent)
     }
 }
+
+@Composable
+private fun NotificationPage(onNext: () -> Unit) {
+    val colors = RinowaTheme.colors
+    val type = RinowaTheme.type
+    val context = LocalContext.current
+    var granted by remember { mutableStateOf(notificationsGranted(context)) }
+    // 許可の画面は、許可でも拒否でも閉じる。どちらの答えでも、次のページへ進む。
+    val launcher =
+        androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+        ) { answer ->
+            granted = answer
+            onNext()
+        }
+
+    Page(
+        title = stringResource(R.string.setup_notify_title),
+        body = stringResource(R.string.setup_notify_body),
+        primary =
+            if (granted) stringResource(R.string.setup_next) else stringResource(R.string.setup_notify_allow),
+        onPrimary = {
+            if (granted) onNext()
+            else launcher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        },
+        secondary = if (granted) null else stringResource(R.string.setup_later),
+        onSecondary = onNext,
+    ) {
+        Text(
+            text =
+                if (granted) stringResource(R.string.setup_notify_on)
+                else stringResource(R.string.setup_notify_note),
+            style = type.labelSmall,
+            color = if (granted) colors.success else colors.textTertiary,
+        )
+    }
+}
+
+private fun notificationsGranted(context: android.content.Context): Boolean =
+    android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
+        androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.POST_NOTIFICATIONS,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
 @Composable
 private fun BackupPage(onOpenBackup: () -> Unit, onLater: () -> Unit) {
