@@ -194,7 +194,13 @@ export class WebCrypto {
   watchRevocation(onRevoked: () => void) {
     return onSnapshot(
       doc(db, "users", this.uid, "trustedDevices", this.device),
+      // 保存分から届いた状態が、サーバーの確かな状態に変わった知らせも受ける。
+      { includeMetadataChanges: true },
       (snapshot) => {
+        // ブラウザに残っていた古い「取り消し済み」は、いまの状態とは限らない。確認し直したあとでも
+        // 最初にそれが届き、再読み込み → また古い保存分、を止まらなく繰り返していた。
+        // 判断するのは、サーバーが確かめた状態だけ。
+        if (snapshot.metadata.fromCache) return;
         if (snapshot.data()?.revoked !== true) return;
         this.trustState = "needed";
         try {

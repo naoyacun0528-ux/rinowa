@@ -139,7 +139,7 @@ class UserRepository(private val db: FirebaseFirestore) {
 
     suspend fun profile(id: UserId): Result<UserProfile> = cancellableResult {
         val ticket = warm.ticket(currentOwner())
-        userDocument(id).toProfile(id, fallbackName = "退会したユーザー").also {
+        userDocument(id).toProfile(id, fallbackName = WITHDRAWN_USER_NAME).also {
             remember(ticket, mapOf(id to it))
         }
     }
@@ -198,7 +198,7 @@ class UserRepository(private val db: FirebaseFirestore) {
         // 退会した人として必ず1件返す作りで、読めなかったことを言う口を持たない。
         val user = userDocument(UserId(uid))
         if (user.unverifiedAbsence()) error("profile lookup only saw the cache")
-        user.toProfile(UserId(uid), fallbackName = "退会したユーザー")
+        user.toProfile(UserId(uid), fallbackName = WITHDRAWN_USER_NAME)
     }
 
     suspend fun updateDisplayName(id: UserId, name: String): Result<Unit> = cancellableResult {

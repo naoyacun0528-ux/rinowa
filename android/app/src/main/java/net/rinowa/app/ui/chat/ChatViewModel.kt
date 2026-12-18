@@ -131,13 +131,7 @@ class ChatViewModel(
                                 services.messageCache?.remove(conversation.id, it)
                             }
                         }
-                    _messages.value = list.map { message ->
-                        message.copy(
-                            senderName =
-                                if (message.isOutgoing) "自分"
-                                else profiles[message.senderId]?.displayName ?: message.senderName
-                        )
-                    }
+                    _messages.value = list.map { message -> message.copy(senderName = senderLabel(message)) }
                     // 保存するのは画面に出している既読の状態。重ねる前の「送信済み」の行ではない。
                     services.messages.cacheDisplayed(conversation.id, me, _messages.value)
                     loading = false
@@ -172,6 +166,15 @@ class ChatViewModel(
         services.messages.keysChanged()
     }
 
+    /** 行に出す送り主の名前。退会した人（メンバーに居ない）は、「…」のままにせず退会として出す。 */
+    private fun senderLabel(message: Message): String =
+        net.rinowa.app.data.resolveSenderName(
+            isOutgoing = message.isOutgoing,
+            profileName = profiles[message.senderId]?.displayName,
+            isMember = message.senderId in conversation.memberIds,
+            loadingName = message.senderName,
+        )
+
     private var profileJob: kotlinx.coroutines.Job? = null
 
     fun refreshProfiles() {
@@ -190,15 +193,7 @@ class ChatViewModel(
                     profiles = profiles + resolved
                     senderProfiles = profiles
                     _messages.value =
-                        _messages.value.map { message ->
-                            message.copy(
-                                senderName =
-                                    if (message.isOutgoing) "自分"
-                                    else
-                                        profiles[message.senderId]?.displayName
-                                            ?: message.senderName
-                            )
-                        }
+                        _messages.value.map { message -> message.copy(senderName = senderLabel(message)) }
                     resolved.values.forEach { profile ->
                         if (requestedPhotos.add(profile.id to profile.photoHash))
                             launch {

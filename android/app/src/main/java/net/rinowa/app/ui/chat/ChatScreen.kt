@@ -854,7 +854,13 @@ fun ChatScreen(
             photos?.revision
             net.rinowa.app.ui.profile.PeerProfile(
                 profile = profile,
-                fallbackName = if (id == callPeer) conversation.title else "読み込み中…",
+                fallbackName =
+                    when {
+                        id == callPeer -> conversation.title
+                        // 退会した人は会話から外れていて、プロフィールは届かない。待たせ続けない。
+                        id !in conversation.memberIds -> net.rinowa.app.data.WITHDRAWN_USER_NAME
+                        else -> "読み込み中…"
+                    },
                 photo = profile?.let { photos?.photo(it.id, it.photoHash) },
                 onBack = { viewingProfile = null },
                 onSafety =

@@ -307,7 +307,7 @@ private fun DocumentSnapshot.toConversation(
             isGroup -> getString(RinowaDb.Conversations.TITLE)?.takeIf { it.isNotBlank() } ?: "グループ"
             // 1対1の会話は相手の名前で呼ぶ。相手が誰もいなくなったら（アカウントを消した）、
             // そうなったものの名前で呼ぶ。
-            others.isEmpty() -> "退会したユーザー"
+            others.isEmpty() -> WITHDRAWN_USER_NAME
             else -> profiles[others.first()]?.displayName ?: "…"
         }
 

@@ -286,7 +286,7 @@ fun SearchScreen(
                     header("${expanded.conversation.title}・${expanded.hits.size}件")
                     items(expanded.hits, key = { it.id }) { hit ->
                         val sender = UserId(hit.sender)
-                        val name = profiles[sender]?.displayName ?: "退会したユーザー"
+                        val name = profiles[sender]?.displayName ?: net.rinowa.app.data.WITHDRAWN_USER_NAME
                         ResultRow(
                             title = name,
                             seed = sender.value.hashCode(),
