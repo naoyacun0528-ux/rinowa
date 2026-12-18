@@ -22,5 +22,6 @@ export async function dismissSetup(page) {
     const noPush = page.getByRole('button', { name: '通知を使わずに続ける', exact: true });
     if (await noPush.count()) await noPush.click();
     await page.getByRole('button', { name: '今はバックアップしない', exact: true }).click();
+    await page.getByRole('button', { name: 'はじめる', exact: true }).click();
   }
 }

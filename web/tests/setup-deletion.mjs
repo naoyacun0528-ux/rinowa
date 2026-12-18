@@ -16,7 +16,7 @@ async function setup(page,{standalone=false,saved=null,permission='default',prom
   const FakeNotification=function(){};FakeNotification.permission=permission;FakeNotification.requestPermission=()=>{window.fixture.calls++;window.fixture.active=navigator.userActivation.isActive;return Promise.resolve('denied');};Object.defineProperty(window,'Notification',{configurable:true,value:FakeNotification});
   if(saved!==null)localStorage.setItem('rinowa-setup-step:synthetic',saved);
   await import('/app/src/browserSupport.ts');if(prompt){const ev=new Event('beforeinstallprompt');ev.prompt=async()=>{window.fixture.calls++;window.fixture.active=navigator.userActivation.isActive;};ev.userChoice=Promise.resolve({outcome:prompt});window.dispatchEvent(ev);}
-  const react=await import(deps.react),root=await import(deps['react-dom_client']);const h=react.createElement||react.default.createElement;const {GettingStarted}=await import('/app/src/GettingStarted.tsx');(root.createRoot||root.default.createRoot)(document.getElementById('root')).render(h(GettingStarted,{uid:'synthetic',backup:h('p',{id:'synthetic-backup'},'Synthetic backup step'),backupReady:false,onCompleted:()=>{},onSignOut:()=>{}}));
+  const react=await import(deps.react),root=await import(deps['react-dom_client']);const h=react.createElement||react.default.createElement;const {GettingStarted}=await import('/app/src/GettingStarted.tsx');(root.createRoot||root.default.createRoot)(document.getElementById('root')).render(h(GettingStarted,{uid:'synthetic',backup:()=>h('p',{id:'synthetic-backup'},'Synthetic backup step'),backupReady:false,onCompleted:()=>{window.fixture.completed=true},onSignOut:()=>{}}));
  },{deps,standalone,saved,permission,prompt});
 }
 try{
@@ -31,6 +31,12 @@ try{
  const permitted=await blank({userAgent:ios});await setup(permitted,{standalone:true,permission:'granted'});await permitted.getByRole('button',{name:'通知をオンにする',exact:true}).waitFor();assert.equal(await permitted.locator('#synthetic-backup').count(),0);await permitted.close();
  const a=await blank({userAgent:'Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36'});await setup(a,{prompt:'accepted'});await a.getByRole('button',{name:'ホーム画面に追加',exact:true}).click();await a.getByRole('button',{name:'通知をオンにする',exact:true}).waitFor();assert.deepEqual(await a.evaluate(()=>window.fixture),{calls:1,active:true});assert.equal(await a.evaluate(async()=>!!(await import('/app/src/browserSupport.ts')).availableInstallPrompt()),false);await a.close();
  console.log('PASS installed app registers even with OS permission granted; permission/install dialog called inside tap; install prompt consumed.');
+ const done=await blank();await setup(done,{saved:'3'});await done.getByRole('heading',{name:'準備ができました'}).waitFor();
+ // 全画面（ポップアップの小さな箱ではない）で、進み具合の点が4つ、最後の1枚から「はじめる」で終わる。
+ await done.addStyleTag({url:base+'src/style.css?direct'});await done.waitForTimeout(500);const box=await done.locator('.setup-card').boundingBox();assert.ok(box.height>=844-1&&box.width>=390-1);assert.equal(await done.locator('.setup-dots span').count(),4);assert.equal(await done.locator('.setup-dots span.on').count(),1);
+ await done.screenshot({path:new URL('setup-done.png',out).pathname.replace(/^\/([A-Za-z]:)/,'$1')});
+ await done.getByRole('button',{name:'はじめる'}).click();assert.equal(await done.evaluate(()=>window.fixture.completed),true);await done.close();
+ console.log('PASS full-screen setup: progress dots, last welcome slide, start button completes.');
  async function deletion(kind){
   const p=await blank(),seed=`synthetic-delete-${Date.now()}-${Math.random()}`;
   await p.route('**/src/googleLogin.ts',r=>r.fulfill({contentType:'text/javascript',body:`import { GoogleAuthProvider } from '${deps.auth}';export const prepareGoogleLogin=async()=>{};export function googleCredential(){window.proofActive=navigator.userActivation.isActive;if(window.proofMode==='cancel')return Promise.reject(new Error('本人確認を中止しました'));const id=window.proofMode==='wrong'?'unrelated-synthetic':window.googleSubject;const token=JSON.stringify({sub:id,email:id+'@example.test',email_verified:true,iss:'https://accounts.google.com',aud:'synthetic'});return Promise.resolve(GoogleAuthProvider.credential(token));}` }));

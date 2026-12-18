@@ -1811,20 +1811,91 @@ svg.welcome-mark {
   position: fixed;
   inset: 0;
   z-index: 1000;
-  background: #0008;
-  display: grid;
-  place-items: center;
-  padding: 20px;
+  background: var(--page-bg,#fff);
+  overflow-y: auto;
 }
 
+/* 全画面。内容は読みやすい幅で、縦は真ん中に寄せる。 */
 .setup-card {
   background: var(--page-bg,#fff);
   color: var(--text-primary,#222);
-  border-radius: 24px;
-  padding: 28px;
-  width: min(440px,100%);
-  max-height: 90dvh;
-  overflow-y: auto;
+  min-height: 100dvh;
+  width: min(520px,100%);
+  margin: 0 auto;
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+}
+
+.setup-dots {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 0 4px;
+}
+
+.setup-dots span {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #8884;
+  transition: width .3s ease, background-color .3s ease;
+}
+
+.setup-dots span.on {
+  width: 22px;
+  background: #278354;
+}
+
+/* 進むたびに、右から入ってくる。 */
+.setup-slide {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  animation: setup-slide-in .32s ease both;
+}
+
+@keyframes setup-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(36px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setup-slide {
+    animation: none;
+  }
+}
+
+.setup-done {
+  text-align: center;
+}
+
+.setup-done-mark {
+  width: 112px;
+  height: 112px;
+  margin: 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #27835422;
+  color: #278354;
+  font-size: 52px;
+}
+
+.setup-done p {
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+
+.setup-done .setup-primary {
+  margin-top: 28px;
 }
 
 .setup-card p {
@@ -1836,6 +1907,7 @@ svg.welcome-mark {
   margin: 24px 0 16px;
 }
 
+[data-theme="dark"] .setup-overlay,
 [data-theme="dark"] .setup-card {
   background: #25352c;
   color: #f3f7f4;
@@ -2094,7 +2166,7 @@ svg.welcome-mark {
 }
 
 .setup-backup {
-  width: min(440px,100%);
+  width: min(520px,100%);
 }
 
 .messages {

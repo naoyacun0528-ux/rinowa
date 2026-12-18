@@ -1060,8 +1060,7 @@ function App() {
   }
   const setupFinished =
     finishedSetupOwner === user.uid ||
-    setupProgress === "done" ||
-    (setupProgress === "2" && recoveryReady);
+    setupProgress === "done";
   if (!setupFinished)
     return (
       <GettingStarted
@@ -1073,13 +1072,9 @@ function App() {
           setError("");
           void signOut(auth);
         }}
-        backup={
-          <BackupSetup
-            user={user}
-            engine={cryptoEngine}
-            onSkip={completeSetup}
-          />
-        }
+        backup={(onSkip) => (
+          <BackupSetup user={user} engine={cryptoEngine} onSkip={onSkip} />
+        )}
       />
     );
   if (chatOwnerReady !== user.uid) return <StartupSplash error={error} />;

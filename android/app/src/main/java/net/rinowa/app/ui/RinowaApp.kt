@@ -401,24 +401,34 @@ private fun MainNavigation(
         remember(user?.uid) {
             mutableStateOf(user != null && !setupPrefs.getBoolean(user.uid, false))
         }
-    if (showSetup && user != null) {
-        fun finishSetup() {
-            net.rinowa.app.data.AccountRetirement(setupContext).writeIfActive(UserId(user.uid)) {
-                setupPrefs.edit().putBoolean(user.uid, true).apply()
-            }
-            showSetup = false
+    // 案内の何ページ目か。バックアップの設定で別の画面へ出て戻ってきても、続きから出す。
+    var setupIndex by
+        androidx.compose.runtime.saveable.rememberSaveable(user?.uid) { mutableStateOf(0) }
+    var setupAtBackup by remember { mutableStateOf(false) }
+    val setupSteps = remember { net.rinowa.app.ui.setup.setupSteps(net.rinowa.app.BuildConfig.IN_APP_UPDATE) }
+    LaunchedEffect(screen) {
+        if (setupAtBackup && screen !is Screen.Backup) {
+            // 設定しても、戻って来ただけでも、次のページへ進む。
+            setupAtBackup = false
+            setupIndex += 1
+            screen = Screen.ChatList
         }
-        net.rinowa.app.core.designsystem.RinowaConfirmDialog(
-            title = stringResource(R.string.backup_prompt_title),
-            message = stringResource(R.string.backup_prompt_body),
-            confirmLabel = stringResource(R.string.backup_prompt_set_up),
-            cancelLabel = stringResource(R.string.backup_prompt_later),
-            onConfirm = {
-                finishSetup()
+    }
+    if (showSetup && user != null && !setupAtBackup) {
+        net.rinowa.app.ui.setup.SetupFlow(
+            steps = setupSteps,
+            index = setupIndex,
+            onIndex = { setupIndex = it },
+            onOpenBackup = {
+                setupAtBackup = true
                 screen = Screen.Backup
             },
-            onCancel = { finishSetup() },
-            onDismiss = { showSetup = false },
+            onFinish = {
+                net.rinowa.app.data.AccountRetirement(setupContext).writeIfActive(UserId(user.uid)) {
+                    setupPrefs.edit().putBoolean(user.uid, true).apply()
+                }
+                showSetup = false
+            },
         )
     }
 
@@ -643,6 +653,10 @@ private fun MainNavigation(
                         onOpenBackup = { screen = Screen.Backup },
                         onOpenDevices = { screen = Screen.Devices },
                         onOpenUpdate = { screen = Screen.Update },
+                        onOpenSetup = {
+                            setupIndex = 0
+                            showSetup = true
+                        },
                         onOpenDirectLab = { screen = Screen.DirectLab },
                         hapticIntensity = hapticPrefs.intensity,
                         onHapticIntensity = { intensity -> applyHaptics(intensity) },

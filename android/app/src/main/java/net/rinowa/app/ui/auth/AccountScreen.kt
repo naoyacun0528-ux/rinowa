@@ -67,6 +67,7 @@ fun AccountScreen(
     onOpenBackup: () -> Unit,
     onOpenDevices: () -> Unit,
     onOpenUpdate: () -> Unit,
+    onOpenSetup: () -> Unit,
     onOpenDirectLab: () -> Unit,
     /** いまの触覚の強さ。実験室と同じ値を見る。 */
     hapticIntensity: HapticIntensity,
@@ -241,6 +242,10 @@ fun AccountScreen(
                     haptics.perform(HapticToken.Navigation)
                     onOpenUpdate()
                 }
+            LinkRow(stringResource(R.string.setup_replay)) {
+                haptics.perform(HapticToken.Navigation)
+                onOpenSetup()
+            }
             // Direct-1 の開発用。Rinowa Direct が自分で経路を選ぶようになり、誰も押さなく
             // なった時点でここから外す。
             if (net.rinowa.app.BuildConfig.DEBUG)

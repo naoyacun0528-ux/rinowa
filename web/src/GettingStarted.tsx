@@ -6,12 +6,14 @@ import { BrandMark } from './BrandMark';
 import { StartupSplash } from './StartupSplash';
 import { homeScreen, iphoneBrowser, availableInstallPrompt, clearInstallPrompt, type InstallPrompt } from './browserSupport';
 import { InstallGuide, installTitle, useHomeScreen } from './InstallGuide';
-export function GettingStarted({ uid, backup, backupReady, onCompleted, onSignOut }: { uid: string; backup: ReactNode; backupReady: boolean; onCompleted: () => void; onSignOut: () => void }) {
+// 初回ログインの案内は全画面で、1枚ずつ設定して横に進む。0 ホーム画面 → 1 通知 → 2 バックアップ → 3 おわり。
+const setupPages = 4;
+export function GettingStarted({ uid, backup, backupReady, onCompleted, onSignOut }: { uid: string; backup: (onSkip: () => void) => ReactNode; backupReady: boolean; onCompleted: () => void; onSignOut: () => void }) {
   const progressKey = `rinowa-setup-step:${uid}`;
   const [step, setStep] = useState(() => {
     try {
       const saved = Number(localStorage.getItem(progressKey));
-      if (saved === 2) return saved;
+      if (saved === 2 || saved === 3) return saved;
       if (saved === 1 && !(iphoneBrowser() && !homeScreen())) return saved;
     } catch { /* Show the guide if optional progress storage is unavailable. */ }
     // OSの許可だけでは、通知の宛先が登録できたとは言えない。
@@ -22,7 +24,8 @@ export function GettingStarted({ uid, backup, backupReady, onCompleted, onSignOu
   const needsHomeScreen = iphoneBrowser() && !installed;
   useUpdateBlocker(busy);
   function next(value: number) { setStep(value); setMessage(''); try { localStorage.setItem(progressKey, String(value)); } catch { /* Progress is optional. */ } }
-  useEffect(() => { if (step === 2 && backupReady) onCompleted(); }, [step, backupReady, onCompleted]);
+  // バックアップが済んだら（済んでいる端末も）最後の1枚へ。ここで閉じず、「はじめる」を押してもらう。
+  useEffect(() => { if (step === 2 && backupReady) next(3); }, [step, backupReady]);
   useEffect(() => { if (installed && step === 0) next(1); }, [installed, step]);
   useEffect(() => {
     const capture = () => setPrompt(availableInstallPrompt());
@@ -32,6 +35,14 @@ export function GettingStarted({ uid, backup, backupReady, onCompleted, onSignOu
   }, []);
   if (step === 2 && backupReady) return <StartupSplash/>;
   return <div className="setup-overlay"><section className={`setup-card ${step === 2 ? 'setup-backup' : ''}`} role="dialog" aria-modal="true" aria-label="Rinowaの初期設定">
+    <div className="setup-dots" aria-hidden="true">{Array.from({ length: setupPages }, (_, i) => <span key={i} className={i === step ? 'on' : ''}/>)}</div>
+    <div className="setup-slide" key={step}>
+    {step === 3 ? <div className="setup-done">
+      <div className="setup-done-mark" aria-hidden="true">✓</div>
+      <h1>準備ができました</h1>
+      <p>Rinowa へようこそ。<br/>これから、大切な人とのやり取りを、ゆっくり楽しんでください。</p>
+      <button className="primary wide setup-primary" onClick={onCompleted}>はじめる</button>
+    </div> : <>
     <div className="auth-brand"><BrandMark/><span>Rinowa</span></div>
     {step < 2 ? <><h1>{step === 0 || needsHomeScreen ? installTitle() : '通知をオンにする'}</h1>
       {step === 0 || needsHomeScreen ? <><InstallGuide/>{prompt && !iphoneBrowser() && <button className="primary wide setup-primary" disabled={busy} onClick={async () => {
@@ -50,8 +61,10 @@ export function GettingStarted({ uid, backup, backupReady, onCompleted, onSignOu
         }}>{busy ? '通知を設定しています…' : '通知をオンにする'}</button>
         <button className="text-button setup-secondary" disabled={busy} onClick={() => next(2)}>通知を使わずに続ける</button>
       </>}
-    </> : <>{backup}</>}
+    </> : <>{backup(() => next(3))}</>}
     {message && <p role="status">{message}</p>}
     <button className="text-button setup-secondary" disabled={busy} onClick={onSignOut}>別のアカウントでログイン</button>
+    </>}
+    </div>
   </section></div>;
 }

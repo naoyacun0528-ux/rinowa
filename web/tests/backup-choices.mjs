@@ -62,6 +62,10 @@ async function account(destination) {
   await page.getByRole("dialog", { name: "Rinowaの初期設定" }).waitFor();
   await page.getByRole("button", { name: "追加せずにブラウザで使う" }).click();
   await page.getByRole("button", { name: "通知を使わずに続ける" }).click();
+  // バックアップが済んでいる端末も、最後の「準備ができました」を見てから始まる。
+  // バックアップの無いアカウント（destination が null）は、バックアップのページで止まる。
+  if (destination)
+    await page.getByRole("button", { name: "はじめる", exact: true }).click();
   return { context, page, uid };
 }
 try {
@@ -131,6 +135,7 @@ try {
   await fresh.page
     .getByRole("button", { name: "今はバックアップしない" })
     .click();
+  await fresh.page.getByRole("button", { name: "はじめる", exact: true }).click();
   await fresh.page.locator(".app-shell").waitFor();
   await fresh.page.reload();
   await fresh.page.locator(".app-shell").waitFor();

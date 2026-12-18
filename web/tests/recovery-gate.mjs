@@ -47,7 +47,7 @@ try {
   assert.equal(await page.locator('.app-shell').count(), 0, 'Upload error cannot bypass setup');
   mode = 'mismatch'; await save.click(); await page.getByRole('alert').filter({ hasText: '保存したバックアップを確認できません' }).waitFor();
   assert.equal(await page.locator('.app-shell').count(), 0, 'Corrupt saved bytes cannot pass verification');
-  mode = 'success'; await save.click(); await page.locator('.app-shell').waitFor({ timeout: 30000 });
+  mode = 'success'; await save.click(); await page.getByRole('button', { name: 'はじめる', exact: true }).click(); await page.locator('.app-shell').waitFor({ timeout: 30000 });
   assert.equal(uploads, 3); console.log('PASS verification mail status, install → notification → backup, upload failure, verification failure and verified recovery gate. Google APIs mocked.');
   await page.reload(); await page.locator('.app-shell').waitFor();
   await page.getByRole('button', { name: 'アカウント', exact: true }).click(); await page.getByRole('button', { name: /^通知/ }).click();

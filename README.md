@@ -6,7 +6,7 @@ AndroidアプリとWeb/PWAで使うメッセンジャー。触覚と操作感を
 - 現在: クラウド通信・E2EE・通話を実装した検証版。Public Betaの公開条件は未達。
 - 対象: Androidアプリ、Web/PWA（iPhone・iPad・PCを含む）。iOSネイティブは別途開発中。
 - Web版は `https://rinowa.net/app/`。触覚を除いてAndroid版から移植。公開先・確認状況は [docs/WEB.md](docs/WEB.md)
-- 2026-12-17の現行版: Android 0.28.1 / Web 3.6.0。現在地は [CURRENT_STATUS](docs/CURRENT_STATUS.md)。
+- 2026-12-18の現行版: Android 0.29.0 / Web 3.7.0。現在地は [CURRENT_STATUS](docs/CURRENT_STATUS.md)。
 
 ## 正本と優先順位
 
