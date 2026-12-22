@@ -156,6 +156,12 @@ fun InlineVideo(
                         failure = "再生できませんでした。タップしてもう一度試す"
                     }
 
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        // ホームへ出たり電話が来たりして止まったときも、再生ボタンを見せる。
+                        // 出さないと、戻ってきたときに固まったように見える。
+                        if (!playWhenReady) controlsShown = true
+                    }
+
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         playing = isPlaying
                     }

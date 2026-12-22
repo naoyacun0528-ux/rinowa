@@ -112,21 +112,6 @@ adb logcat -c && adb shell input swipe 150 1083 560 1083 1200 && adb logcat -d |
 Compare `time_to_threshold_ms` against what the geometry predicts. Guessing at gesture bugs
 from a screenshot does not work; the timings say plainly whether it is right.
 
-## Sharing the Pixel with four other agents
-
-One device, five agents. Read
-`C:\Users\yukii\Documents\Codex\2026-07-22\new-chat\shared-context\DEVICE-LOCK.md`
-before any adb command — `gradlew installDebug` counts, it runs adb underneath.
-
-The lock is `shared-context\device-lock.txt`. Absent means free. **Claim it as
-`OWNER=echo`**, not `claude`: several of the five run on Claude, so a lock reading
-`claude` tells nobody whose it is. Release it the moment you stop, and verify the
-delete before saying it is released.
-
-Before injecting taps, screenshot first and confirm Rinowa is actually on screen. Reusing
-coordinates from an earlier run once landed a tap in the owner's private Instagram
-conversation, because they had picked the phone up in the meantime.
-
 ## Every change ends in outputs/
 
 **Installing to a phone is not shipping.** Bump `versionName` and run
