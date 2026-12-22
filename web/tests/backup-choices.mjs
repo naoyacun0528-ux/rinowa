@@ -154,7 +154,7 @@ try {
   );
   await fresh.page.evaluate(async (deps) => {
     const { auth } = await import("/app/src/firebase.ts");
-    const { signOut, signInAnonymously } = await import(deps.auth);
+    const { signOut, signInWithCredential, GoogleAuthProvider } = await import(deps.auth);
     await signOut(auth);
     await signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true })));
   }, deps);

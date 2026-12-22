@@ -1,5 +1,6 @@
 import { testOutputURL } from './testFiles.mjs';
 import { browserExecutable } from './browser.mjs';
+import { seedMessage, seedRoom } from './accounts.mjs';
 import assert from 'node:assert/strict';
 import { readFile, mkdir, copyFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -42,14 +43,8 @@ try {
     }, { index, deps }));
   }
   const [sender, page] = pages, room = `responsive-${Date.now()}`, group = `${room}-group`;
-  await sender.evaluate(async ({ ids, room, group }) => {
-    const { db } = await import('/app/src/firebase.ts'), { doc, setDoc, Timestamp } = await import(window.deps.firestore);
-    for (const id of [room, group]) await setDoc(doc(db, 'conversations', id), { type: id === room ? 'direct' : 'group', title: id === room ? '' : 'Sample group', memberIds: ids, acceptedBy: [ids[0]], lastMessageAt: Timestamp.now() });
-  }, { ids, room, group });
-  await page.evaluate(async ({ uid, room, group }) => {
-    const { db } = await import('/app/src/firebase.ts'), { doc, updateDoc, arrayUnion } = await import(window.deps.firestore);
-    for (const id of [room, group]) await updateDoc(doc(db, 'conversations', id), { acceptedBy: arrayUnion(uid) });
-  }, { uid: ids[1], room, group });
+  await seedRoom(room, { members: ids });
+  await seedRoom(group, { members: ids, type: 'group', title: 'Sample group' });
   const attachments = await sender.evaluate(async ({ video, room }) => {
     const { uploadMedia, base64 } = await import('/app/src/media.ts');
     const canvas = document.createElement('canvas'); canvas.width = 480; canvas.height = 640;
@@ -62,11 +57,8 @@ try {
   }, { video: (await readFile(clip)).toString('base64'), room });
   const start = Date.now() - 60000;
   async function message(from, id, content, at) {
-    await from.evaluate(async ({ room, ids, id, content, at }) => {
-      const { auth, db } = await import('/app/src/firebase.ts'), { doc, setDoc, Timestamp } = await import(window.deps.firestore);
-      const ciphertext = await window.engine.encrypt(room, ids, JSON.stringify(content));
-      await setDoc(doc(db, 'conversations', room, 'messages', id), { senderId: auth.currentUser.uid, kind: 'enc', ciphertext, sentAt: Timestamp.fromMillis(at), reactions: {} });
-    }, { room, ids, id, content, at });
+    const ciphertext = await from.evaluate(({ room, ids, content }) => window.engine.encrypt(room, ids, JSON.stringify(content)), { room, ids, content });
+    await seedMessage(room, id, { sender: from === sender ? ids[0] : ids[1], ciphertext, at });
   }
   await message(sender, 'text-0', { t: 'text', b: 'Sample incoming' }, start);
   await message(sender, 'text-1', { t: 'text', b: 'Sample consecutive' }, start + 100);
@@ -79,9 +71,9 @@ try {
   await page.evaluate(async () => { await window.engine.receive(); window.engine.close(); });
   await page.unroute('**/src/main.tsx'); await page.evaluate(async () => { await import(`/app/src/main.tsx?fixture=${Date.now()}`); });
   await page.locator('.chat-item').filter({ hasText: 'Sample sender' }).waitFor();
-  await page.getByRole('button', { name: '会話を検索', exact: true }).click(); await page.getByPlaceholder('会話を検索').fill('group');
-  await page.locator('.chat-item').filter({ hasText: 'Sample group' }).waitFor(); assert.equal(await page.locator('.chat-item').count(), 1);
-  await page.getByRole('button', { name: '会話を検索', exact: true }).click(); assert.equal(await page.getByPlaceholder('会話を検索').isVisible(), false);
+  await page.getByRole('button', { name: '検索', exact: true }).click(); await page.getByLabel('検索する語').fill('group');
+  await page.locator('.search-result').filter({ hasText: 'Sample group' }).first().waitFor();
+  await page.getByRole('button', { name: '検索を閉じる', exact: true }).click(); assert.equal(await page.getByLabel('検索する語').count(), 0);
   await page.locator('.chat-item').filter({ hasText: 'Sample sender' }).waitFor();
   await page.screenshot({ path: new URL('mobile-home.png', output).pathname.replace(/^\/([A-Za-z]:)/, '$1') });
   await page.locator('.chat-item').filter({ hasText: 'Sample sender' }).click();

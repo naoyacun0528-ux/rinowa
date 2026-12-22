@@ -20,8 +20,20 @@ async function download(url: string): Promise<ArrayBuffer> {
  * SDK の initAsync は、種類が application/wasm の返事しか受け付けない。ところが前段のサーバーは、その種類を
  * 圧縮せずに配る（text/javascript などは圧縮する）。そこで、wasm は text/javascript として配り（圧縮されて約1/4）、
  * ここでバイト列として受け取ってから、SDK には application/wasm の返事として渡す。種類はどちらで保存されていても動く。
+ *
+ * 1つの画面で読み込むのは1回だけ。開き直すたびに取りに行くと、圏外でログインし直せない。
  */
-export async function loadCryptoWasm(url: URL | string) {
+export function loadCryptoWasm(url: URL | string): Promise<void> {
+  loaded ??= load(url).catch((error) => {
+    loaded = null;
+    throw error;
+  });
+  return loaded;
+}
+
+let loaded: Promise<void> | null = null;
+
+async function load(url: URL | string) {
   const reference = String(url);
   const bytes = await download(reference);
   const real = globalThis.fetch;

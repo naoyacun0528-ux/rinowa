@@ -33,7 +33,7 @@ try {
   await page.getByRole('status').filter({ hasText: '確認メールを送信しました' }).waitFor();
   const codes = await (await fetch('http://127.0.0.1:9099/emulator/v1/projects/echo-cfe37/oobCodes')).json();
   const code = codes.oobCodes.findLast(item => item.email === email).oobCode;
-  await page.goto(`${base}?mode=verifyEmail&oobCode=${code}`); await page.getByRole('button', { name: 'Rinowaを開く', exact: true }).click();
+  await page.goto(`${base}?mode=verifyEmail&oobCode=${code}`); 
   await page.getByRole('dialog', { name: 'Rinowaの初期設定' }).waitFor();
   await page.getByRole('button', { name: '追加せずにブラウザで使う' }).click();
   await page.getByRole('button', { name: '通知をオンにする' }).waitFor();

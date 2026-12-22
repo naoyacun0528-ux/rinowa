@@ -13,7 +13,30 @@ export async function put(path, fields) {
   if (!response.ok) throw Error(`seed failed: ${response.status} ${await response.text()}`);
 }
 export const str = value => ({ stringValue: value });
+const time = at => ({ timestampValue: new Date(at).toISOString() });
 export const list = values => ({ arrayValue: { values: values.map(str) } });
+
+/**
+ * 過去の日時の会話とメッセージ。ルールはサーバーの時刻でしか書かせないので、管理者の権限で置く。
+ * 本文は、本物の端末が封をしたものを渡す。
+ */
+export const seedRoom = (id, { members, type = 'direct', title = '', at = Date.now(), last }) => put(`conversations/${id}`, {
+  type: str(type), title: str(title), memberIds: list(members), acceptedBy: list(members),
+  createdAt: time(at), updatedAt: time(at), lastMessageAt: time(at),
+  lastMessage: last ? { mapValue: { fields: { preview: str('🔒 メッセージ'), kind: str('enc'), senderId: str(last), sentAt: time(at) } } } : { nullValue: null },
+});
+export const seedMessage = (room, id, { sender, ciphertext, at }) => put(`conversations/${room}/messages/${id}`, {
+  senderId: str(sender), kind: str('enc'), ciphertext: str(ciphertext), sentAt: time(at), reactions: { mapValue: {} },
+});
+
+/**
+ * アプリが実際に読み込んでいる部品の場所。開発サーバーは、編集したファイルの URL に時刻印を付ける。
+ * 印なしで読むと別の実体になり、差し替えてもアプリには効かない。
+ */
+export async function appModule(name) {
+  const main = await (await fetch(`${base}src/main.tsx`)).text();
+  return main.match(new RegExp(`from\\s+"([^"]*/src/${name}\\.ts[^"]*)"`))[1];
+}
 
 /** 登録して確認済みにし、暗号エンジンを開いた端末。 */
 export async function engineDevice(browser, label) {

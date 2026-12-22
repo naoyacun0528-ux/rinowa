@@ -1,6 +1,8 @@
 import { browserExecutable } from './browser.mjs';
+import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
+const version = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
 const base = 'http://127.0.0.1:5173/app/';
 const moduleSource = await (await fetch(`${base}src/firebase.ts`)).text();
 const mainSource = await (await fetch(`${base}src/main.tsx`)).text();
@@ -57,7 +59,7 @@ try {
     const { saveThread, loadThread } = await import('/app/src/threadCache.ts');
     await saveThread(uid, room, [{ id: 'fixture', senderId: sender, kind: 'enc', ciphertext, sentAt: 1, content: { t: 'text', b: 'Synthetic delivery fixture' } }]);
     const rows = await loadThread(uid, room), other = await loadThread('different-owner', room);
-    const record = await new Promise((resolve, reject) => { const req = indexedDB.open('rinowa-threads', 1); req.onsuccess = () => { const db = req.result; const r = db.transaction('threads').objectStore('threads').get(JSON.stringify([uid, room])); r.onsuccess = () => { resolve(r.result); db.close(); }; }; req.onerror = () => reject(req.error); });
+    const record = await new Promise((resolve, reject) => { const req = indexedDB.open('rinowa-threads'); req.onsuccess = () => { const db = req.result; const r = db.transaction('threads').objectStore('threads').get(JSON.stringify([uid, room])); r.onsuccess = () => { resolve(r.result); db.close(); }; }; req.onerror = () => reject(req.error); });
     window.engine.close();
     return { readable: rows[0].content.b === 'Synthetic delivery fixture', isolated: other.length === 0, nonExportable: !record.key.extractable, sealed: !new TextDecoder().decode(record.sealed).includes('Synthetic delivery fixture') };
   }, { uid: ids[1], sender: ids[0], room, ciphertext });
@@ -100,7 +102,9 @@ try {
     const { saveBackupSettings } = await import('/app/src/automaticBackup.ts');
     // 作り物の復旧の証拠は、この隔離したエミュレーターの試験でだけ使う。
     await saveBackupSettings(uid, { password: 'SyntheticBackup123!', enabled: true, lastSaved: Date.now(), verifiedAt: Date.now(), deviceKey: engine.fingerprint().key });
-    engine.close();
+    await engine.close();
+    // 初期設定の案内は済んだことにする。
+    localStorage.setItem(`rinowa-setup-step:${uid}`, 'done');
   }, { uid: ids[1], room });
   await pages[1].unroute('**/src/main.tsx');
   const started = Date.now();
@@ -110,8 +114,8 @@ try {
   await pages[1].locator('.chat-preview').filter({ hasText: 'Synthetic delivery fixture' }).waitFor();
   assert.equal(await pages[1].getByText(/🔒 メッセージ|メッセージを開けません/).count(), 0);
   await pages[1].getByRole('button', { name: 'アカウント', exact: true }).click();
-  await pages[1].getByText('Web 3.0.3', { exact: true }).waitFor();
+  await pages[1].getByText(`Web ${version}`, { exact: true }).waitFor();
   await pages[1].getByRole('button', { name: /^通知/ }).click();
   assert.equal(await pages[1].getByRole('switch').count(), 2);
-  console.log('PASS notification-URL cold entry, decrypted conversation preview and Web 3.0.3 notification switches.');
+  console.log('PASS notification-URL cold entry, decrypted conversation preview and notification switches.');
 } finally { await browser.close(); }

@@ -1,5 +1,7 @@
 import { testOutputURL } from './testFiles.mjs';
 import { browserExecutable } from './browser.mjs';
+import { seedMessage, seedRoom } from './accounts.mjs';
+import { passDeviceCheck } from './registration-helper.mjs';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright-core';
@@ -32,20 +34,16 @@ async function device(subject,tablet=false,delay=false){
 try{
  const source=await device(prefix+'-owner'),sender=await device(prefix+'-peer');
  const ids=await Promise.all([source,sender].map(p=>p.evaluate(()=>window.uid)));
- await source.evaluate(()=>window.engine.pump());await sender.evaluate(()=>window.engine.pump());
+ for(const p of [source,sender])await p.evaluate(async()=>{await window.engine.ensureTrusted();await window.engine.pump();await window.engine.receive();await window.engine.pump();});
  const rooms=[0,1,2].map(n=>prefix+'-room-'+n);
- await sender.evaluate(async({ids,rooms})=>{
-  const {doc,setDoc,Timestamp}=window.fs;
-  for(const [index,room]of rooms.entries()){
-   await setDoc(doc(window.db,'conversations',room),{type:'direct',memberIds:ids,acceptedBy:[ids[1]],lastMessageAt:Timestamp.now(),lastMessage:null});
-   for(let n=0;n<4;n++){
-    const ciphertext=await window.engine.encrypt(room,ids,JSON.stringify({t:'text',b:`Synthetic room ${index} message ${n}`}));
-    await setDoc(doc(window.db,'conversations',room,'messages','m'+n),{senderId:ids[1],kind:'enc',ciphertext,sentAt:Timestamp.fromMillis(Date.now()+n),reactions:{}});
-   }
-   await setDoc(doc(window.db,'conversations',room),{lastMessageAt:Timestamp.now(),lastMessage:{kind:'enc',preview:'🔒 メッセージ',senderId:ids[1]}},{merge:true});
+ for(const [index,room]of rooms.entries()){
+  for(let n=0;n<4;n++){
+   const ciphertext=await sender.evaluate(({ids,room,body})=>window.engine.encrypt(room,ids,JSON.stringify({t:'text',b:body})),{ids,room,body:`Synthetic room ${index} message ${n}`});
+   await seedMessage(room,'m'+n,{sender:ids[1],ciphertext,at:Date.now()+n});
   }
- },{ids,rooms});
- await source.evaluate(async rooms=>{await window.engine.receive();for(const room of rooms){await window.fs.updateDoc(window.fs.doc(window.db,'conversations',room),{acceptedBy:window.fs.arrayUnion(window.uid)});const snapshot=await window.fs.getDocs(window.fs.collection(window.db,'conversations',room,'messages'));for(const row of snapshot.docs){const data=row.data();if(!(await window.engine.decryptStatus(room,data.senderId,data.ciphertext)).plaintext)throw Error('Source fixture must be readable');}}await window.engine.startHistorySync();},rooms);
+  await seedRoom(room,{members:ids,last:ids[1],at:Date.now()+10});
+ }
+ await source.evaluate(async rooms=>{await window.engine.receive();for(const room of rooms){const snapshot=await window.fs.getDocs(window.fs.collection(window.db,'conversations',room,'messages'));for(const row of snapshot.docs){const data=row.data();if(!(await window.engine.decryptStatus(room,data.senderId,data.ciphertext)).plaintext)throw Error('Source fixture must be readable');}}await window.engine.startHistorySync();},rooms);
  const tablet=await device(prefix+'-owner',true,true);
  await tablet.evaluate(async()=>{
   const {WebCrypto}=await import(window.deps.crypto),open=WebCrypto.open;
@@ -54,6 +52,7 @@ try{
   new MutationObserver(()=>{const messages=document.querySelector('.messages');if(!messages)return;const readable=messages.querySelectorAll('.text-bubble').length;if(readable)window.hadReadable=true;if(window.hadReadable&&!readable&&messages.querySelector('.pending-message'))window.loadingRegressions++;}).observe(document.getElementById('root'),{childList:true,subtree:true});
  });
  await tablet.unroute('**/src/main.tsx');await tablet.evaluate(()=>import('/app/src/main.tsx?fixture='+Date.now()));
+ await passDeviceCheck(tablet);
  try{await tablet.waitForFunction(()=>window.heldRequest===true);}catch(e){console.log('FIXTURE STATE',await tablet.evaluate(()=>({text:document.body.innerText,started:!!window.engine,held:window.heldRequest,primed:window.requestPrimed,steps:window.steps})));throw e;}
  try{await tablet.waitForFunction(()=>[...document.querySelectorAll('.chat-preview')].filter(n=>n.textContent.includes('Synthetic room')).length===3,{},{timeout:20000});}catch(e){console.log('SYNTHETIC DIAGNOSTIC',await tablet.evaluate(async()=>({text:document.body.innerText,primed:window.requestPrimed,held:window.heldRequest,processed:window.processed,receiveError:window.receiveError,roomKeys:JSON.parse(await window.engine.exclusive(()=>window.engine.machine.exportRoomKeys(()=>true))).length,inbox:(await window.fs.getDocs(window.fs.collection(window.db,'users',window.uid,'toDevice'))).docs.map(doc=>{const d=doc.data(),body=JSON.parse(d.body);return {targetMatch:d.recipientDeviceId===window.engine.device,senderSelf:d.senderId===window.uid,bodyFields:Object.keys(body),ownCipher:!!body.ciphertext?.[window.engine.machine.identityKeys.curve25519.toBase64()]};})})));console.log('SYNTHETIC SOURCE',await source.evaluate(()=>({answered:window.engine.historySent.size,closed:window.engine.closed,keys:window.engine.machine.roomKeyCounts})));throw e;}
  assert.equal(await tablet.evaluate(()=>window.requestPrimed),true);
@@ -66,7 +65,8 @@ try{
   await tablet.locator('.messages .text-bubble').filter({hasText:`Synthetic room ${index} message 3`}).waitFor();
   await tablet.waitForFunction(()=>document.querySelectorAll('.pending-message').length===0&&document.querySelectorAll('.messages .text-bubble').length===4);
   // 新しい更新の SDK 処理が遅くても、もう読める行はすべて残す。
-  await sender.evaluate(async({room,index,peer})=>{const {doc,setDoc,Timestamp}=window.fs;const ciphertext=await window.engine.encrypt(room,[peer,window.uid],JSON.stringify({t:'text',b:`Synthetic new ${index}`}));await setDoc(doc(window.db,'conversations',room,'messages','new'),{senderId:window.uid,kind:'enc',ciphertext,sentAt:Timestamp.now(),reactions:{}});},{room,index,peer:ids[0]});
+  const fresh=await sender.evaluate(({ids,room,body})=>window.engine.encrypt(room,ids,JSON.stringify({t:'text',b:body})),{ids,room,body:`Synthetic new ${index}`});
+  await seedMessage(room,'new',{sender:ids[1],ciphertext:fresh,at:Date.now()});
   await tablet.locator('.messages .text-bubble').filter({hasText:`Synthetic new ${index}`}).waitFor();
   assert.equal(await tablet.locator('.messages .text-bubble').count(),5);
  }

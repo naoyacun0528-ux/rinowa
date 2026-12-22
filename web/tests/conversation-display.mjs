@@ -1,5 +1,6 @@
 import { testOutput, testOutputURL } from './testFiles.mjs';
 import { browserExecutable } from './browser.mjs';
+import { appModule, seedMessage, seedRoom } from './accounts.mjs';
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
@@ -31,37 +32,29 @@ try {
     }, { index, deps }));
   }
   const rooms = [`display-normal-${Date.now()}`, `display-split-${Date.now()}`];
-  await pages[0].evaluate(async ({ ids, rooms }) => {
-    const { db } = await import('/app/src/firebase.ts');
-    const { doc, setDoc, Timestamp } = await import(window.deps.firestore);
-    const start = Date.now() - 60000;
-    for (const [index, room] of rooms.entries()) {
-      await setDoc(doc(db, 'conversations', room), { type: 'group', title: `Synthetic room ${index}`, memberIds: ids, acceptedBy: [ids[0]], lastMessageAt: Timestamp.fromMillis(start), lastMessage: null });
-      const count = index ? 28 : 1;
-      for (let n = 0; n < count; n++) {
-        const body = n === count - 1 ? `Synthetic latest ${index}` : 'Synthetic wrapping fixture '.repeat(15);
-        const ciphertext = await window.engine.encrypt(room, ids, JSON.stringify({ t: 'text', b: body }));
-        await setDoc(doc(db, 'conversations', room, 'messages', `fixture-${n}`), { senderId: ids[0], kind: 'enc', ciphertext, sentAt: Timestamp.fromMillis(start + n * 100), reactions: {} });
-      }
-      // Android はメッセージのあとに要約を書く。要約の時刻のほうが後になる。
-      await setDoc(doc(db, 'conversations', room), { lastMessageAt: Timestamp.fromMillis(start + (count - 1) * 100 + (index ? 500 : 0)), lastMessage: { preview: '🔒 メッセージ', kind: 'enc', senderId: ids[0] } }, { merge: true });
-    }
-  }, { ids, rooms });
+  const start = Date.now() - 60000;
+  for (const [index, room] of rooms.entries()) {
+    const count = index ? 28 : 1;
+    const sealed = await pages[0].evaluate(async ({ ids, room, index, count }) => {
+      const rows = [];
+      for (let n = 0; n < count; n++)
+        rows.push(await window.engine.encrypt(room, ids, JSON.stringify({ t: 'text', b: n === count - 1 ? `Synthetic latest ${index}` : 'Synthetic wrapping fixture '.repeat(15) })));
+      return rows;
+    }, { ids, room, index, count });
+    await Promise.all(sealed.map((ciphertext, n) => seedMessage(room, `fixture-${n}`, { sender: ids[0], ciphertext, at: start + n * 100 })));
+    // Android はメッセージのあとに要約を書く。要約の時刻のほうが後になる。
+    await seedRoom(room, { type: 'group', title: `Synthetic room ${index}`, members: ids, at: start + (count - 1) * 100 + (index ? 500 : 0), last: ids[0] });
+  }
   const page = pages[1];
-  await page.evaluate(async ({ uid, rooms }) => {
-    const { db } = await import('/app/src/firebase.ts');
-    const { doc, updateDoc, arrayUnion } = await import(window.deps.firestore);
-    for (const room of rooms) await updateDoc(doc(db, 'conversations', room), { acceptedBy: arrayUnion(uid) });
-    await window.engine.receive(); window.engine.close();
-  }, { uid: ids[1], rooms });
+  await page.evaluate(async () => { await window.engine.receive(); await window.engine.close(); });
   await page.unroute('**/src/main.tsx');
-  await page.evaluate(async () => {
-    const { WebCrypto } = await import('/app/src/crypto.ts');
+  await page.evaluate(async source => {
+    const { WebCrypto } = await import(source);
     const decrypt = WebCrypto.prototype.decryptStatus;
     // 暗号化は変えずに、少しずつ読める状態にする順番を毎回同じにする。
     WebCrypto.prototype.decryptStatus = async function(...args) { await new Promise(resolve => setTimeout(resolve, 30)); return decrypt.apply(this, args); };
     await import(`/app/src/main.tsx?fixture=${Date.now()}`);
-  });
+  }, await appModule('crypto'));
   for (let i = 0; i < 2; i++) await page.locator('.chat-preview').filter({ hasText: `Synthetic latest ${i}` }).waitFor();
   assert.equal(await page.locator('.chat-preview').filter({ hasText: '読み込み中' }).count(), 0);
   console.log('PASS equal and later summary timestamps both display the actual latest decrypted preview.');
@@ -118,11 +111,14 @@ try {
   await page.getByRole('button', { name: 'バージョン', exact: false }).click();
   await page.getByRole('heading', { name: 'バージョン', exact: true }).waitFor();
   await page.getByText(`Web ${currentVersion}`, { exact: true }).waitFor();
+  // 開発サーバーに release.php は無い。本番の返事の形だけをまねる。
+  await page.route('**/release.php*', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ version: currentVersion, revision: '0123456789abcdef0123', publishedAt: Date.now() }) }));
   await page.getByRole('button', { name: 'アップデートを確認' }).click();
   await page.getByRole('status').filter({ hasText: '最新のバージョンです' }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'アップデートする', exact: true }).count(), 0);
   await mkdir(testOutputURL(import.meta.url), { recursive: true });
   await page.screenshot({ path: testOutput(import.meta.url, 'version-current.png') });
+  await page.unroute('**/release.php*');
   await page.context().setOffline(true);
   await page.getByRole('button', { name: 'アップデートを確認' }).click();
   await page.getByRole('alert').filter({ hasText: '確認できませんでした' }).waitFor();

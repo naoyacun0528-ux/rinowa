@@ -1,5 +1,6 @@
 import { testOutputURL } from './testFiles.mjs';
 import { browserExecutable } from './browser.mjs';
+import { appModule, seedMessage, seedRoom } from './accounts.mjs';
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
@@ -34,20 +35,10 @@ try {
     }, { index, deps }));
   }
   const room = `navigation-${Date.now()}`, start = Date.now() - 120000;
-  await sender.evaluate(async ({ room, ids }) => {
-    const { db } = await import('/app/src/firebase.ts'), { doc, setDoc, Timestamp } = await import(window.deps.firestore);
-    await setDoc(doc(db, 'conversations', room), { type: 'direct', title: '', memberIds: ids, acceptedBy: [ids[0]], lastMessageAt: Timestamp.now() });
-  }, { room, ids });
-  await receiver.evaluate(async ({ room, uid }) => {
-    const { db } = await import('/app/src/firebase.ts'), { doc, updateDoc, arrayUnion } = await import(window.deps.firestore);
-    await updateDoc(doc(db, 'conversations', room), { acceptedBy: arrayUnion(uid) });
-  }, { room, uid: ids[1] });
+  await seedRoom(room, { members: ids, last: ids[0] });
   async function send(id, at, body = `Navigation message ${id}`) {
-    await sender.evaluate(async ({ room, ids, id, at, body }) => {
-      const { auth, db } = await import('/app/src/firebase.ts'), { doc, setDoc, Timestamp } = await import(window.deps.firestore);
-      const ciphertext = await window.engine.encrypt(room, ids, JSON.stringify({ t: 'text', b: body }));
-      await setDoc(doc(db, 'conversations', room, 'messages', id), { senderId: auth.currentUser.uid, kind: 'enc', ciphertext, sentAt: Timestamp.fromMillis(at), reactions: {} });
-    }, { room, ids, id, at, body });
+    const ciphertext = await sender.evaluate(({ room, ids, body }) => window.engine.encrypt(room, ids, JSON.stringify({ t: 'text', b: body })), { room, ids, body });
+    await seedMessage(room, id, { sender: ids[0], ciphertext, at });
   }
   for (let i = 0; i < 45; i++) await send(String(i).padStart(2, '0'), start + i * 1000);
   await receiver.evaluate(async ({ room, through }) => {
@@ -57,8 +48,8 @@ try {
   }, { room, through: start + 30 * 1000 });
   // JavaScript の前も、鍵の保存先を開くのが遅れている間も、同じアイコンが見える。
   assert.equal(await receiver.locator('.startup-splash img').getAttribute('src'), '/app/rinowa-icon-192-v2.png');
-  await receiver.evaluate(async () => {
-    const { WebCrypto } = await import('/app/src/crypto.ts');
+  await receiver.evaluate(async source => {
+    const { WebCrypto } = await import(source);
     const original = WebCrypto.open;
     WebCrypto.open = async function (...args) {
       await new Promise(resolve => setTimeout(resolve, 1200));
@@ -68,7 +59,7 @@ try {
     const root = document.getElementById('root');
     window.startupObserver = new MutationObserver(() => window.startupTexts.push(root.textContent));
     window.startupObserver.observe(root, { subtree: true, childList: true, characterData: true });
-  });
+  }, await appModule('crypto'));
   await receiver.unroute('**/src/main.tsx');
   await receiver.evaluate(async () => { await import(`/app/src/main.tsx?fixture=${Date.now()}`); });
   await receiver.locator('.startup-splash').waitFor();
@@ -79,7 +70,7 @@ try {
   await receiver.evaluate(() => window.startupObserver.disconnect());
   console.log('PASS startup retains the original icon through delayed key preparation and transitions directly to the populated chat list.');
   await receiver.locator('.chat-item').filter({ hasText: 'Navigation sender' }).click();
-  await receiver.getByText('Navigation message 44', { exact: true }).waitFor();
+  await receiver.getByRole('main').getByText('Navigation message 44', { exact: true }).waitFor();
   await receiver.locator('.unread-divider').waitFor();
   assert.equal(await receiver.locator('.unread-divider').count(), 1);
   await receiver.waitForFunction(() => document.querySelector('.unread-divider')?.nextElementSibling?.textContent.includes('Navigation message 31'));
@@ -93,7 +84,7 @@ try {
   await receiver.getByRole('button', { name: '最新のメッセージへ' }).waitFor();
   const oldTop = await receiver.locator('.messages').evaluate(el => el.scrollTop);
   await send('45', Date.now());
-  await receiver.getByText('Navigation message 45', { exact: true }).waitFor();
+  await receiver.getByRole('main').getByText('Navigation message 45', { exact: true }).waitFor();
   assert.ok(Math.abs(await receiver.locator('.messages').evaluate(el => el.scrollTop) - oldTop) < 2, 'Incoming messages preserve the history position');
   assert.equal(await receiver.locator('.unread-divider').count(), 1, 'Marking read does not move or remove the entry boundary');
   await receiver.getByRole('button', { name: '最新のメッセージへ' }).click();
@@ -103,7 +94,7 @@ try {
   for (let i = 46; i < 51; i++) await send(String(i), Date.now());
   const longBody = 'A long synthetic incoming bubble. '.repeat(100);
   await send('51', Date.now(), longBody);
-  await receiver.getByText(longBody, { exact: true }).waitFor();
+  await receiver.getByRole('main').getByText(longBody, { exact: true }).waitFor();
   await receiver.waitForFunction(() => { const el = document.querySelector('.messages'); return el.scrollHeight - el.scrollTop - el.clientHeight < 3; });
   assert.equal(await receiver.getByRole('button', { name: '最新のメッセージへ' }).count(), 0);
   await receiver.waitForFunction(async ({ room, uid }) => {
@@ -117,7 +108,7 @@ try {
   assert.equal(await receiver.locator('.unread-divider').count(), 1);
   await receiver.getByRole('button', { name: '戻る', exact: true }).click();
   await receiver.locator('.chat-item').filter({ hasText: 'Navigation sender' }).click();
-  await receiver.getByText('Navigation message 45', { exact: true }).waitFor();
+  await receiver.getByRole('main').getByText('Navigation message 45', { exact: true }).waitFor();
   await receiver.locator('.unread-divider').waitFor({ state: 'hidden' });
   await receiver.waitForFunction(() => !document.querySelector('.unread-divider'));
   assert.equal(await receiver.locator('.unread-divider').count(), 0, 'A later visit with no unread messages has no divider');
@@ -156,7 +147,7 @@ try {
   await receiver.getByRole('heading', { name: 'アカウント', exact: true }).waitFor();
   await receiver.getByRole('button', { name: '戻る', exact: true }).click();
   await receiver.locator('.chat-item').filter({ hasText: 'Navigation sender' }).click();
-  await receiver.getByText(longBody, { exact: true }).waitFor();
+  await receiver.getByRole('main').getByText(longBody, { exact: true }).waitFor();
   for (const theme of ['light', 'dark']) {
     await receiver.evaluate(async theme => { const { setTheme } = await import('/app/src/theme.ts'); setTheme(theme); }, theme);
     for (const width of [320, 390, 820, 1440, 2560]) {
@@ -184,7 +175,7 @@ try {
   await receiver.evaluate(async () => { await import(`/app/src/main.tsx?offlineFixture=${Date.now()}`); });
   await receiver.locator('.chat-item').filter({ hasText: 'Navigation sender' }).waitFor({ state: 'attached' });
   await receiver.locator('.conversation-head .profile-photo').waitFor();
-  await receiver.getByText(longBody, { exact: true }).waitFor();
+  await receiver.getByRole('main').getByText(longBody, { exact: true }).waitFor();
   assert.equal(await receiver.locator('.pending-message').count(), 0);
   assert.deepEqual(errors, []);
   console.log('PASS cold start with Firestore network disabled renders saved peer names, avatar and readable chat history without loading placeholders.');
