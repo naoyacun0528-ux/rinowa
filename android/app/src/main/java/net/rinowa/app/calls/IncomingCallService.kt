@@ -191,13 +191,13 @@ class IncomingCallService : Service() {
                 } ?: return give("peer profile not in cache")
 
             val hash =
-                profile.getString(RinowaDb.Users.PHOTO_HASH)?.takeIf { it.isNotEmpty() }
+                profile.getString(RinowaDb.Users.PHOTO_HASH)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
                     ?: return give("peer has no photo")
 
             val file = java.io.File(java.io.File(filesDir, AVATAR_DIR), hash + ".webp")
             if (!file.exists()) return give("photo " + hash.take(8) + " not downloaded")
 
-            android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+            net.rinowa.app.data.SafeBitmap.decode(file, net.rinowa.app.data.SafeBitmap.AVATAR)
                 ?: return give("photo will not decode")
         }
             // swallow-ok: どの枝も行き着く先は「写真なし」で、通知はすでにそう描ける。

@@ -55,6 +55,16 @@ export function sameGroup(previous: Message | undefined, next: Message | undefin
   );
 }
 
+/**
+ * 利用者の id として使えるもの。会話の参加者の一覧は、会話を作った人が好きに書ける。
+ * 文書の名前にできない値が1つ混ざるだけで、一覧の全体が出なくなっていた。
+ */
+export const userIds = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter(
+        (id): id is string => typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id),
+      )
+    : [];
 export const people = (id: string) => doc(db, "users", id);
 export const displayError = (error: unknown) => {
   if ((error as { code?: string })?.code === "permission-denied")

@@ -28,14 +28,13 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
-  where,
 } from "firebase/firestore";
 import { auth, db, stopLocalFirestore } from "./firebase";
 import {
@@ -60,6 +59,7 @@ import {
   completeBackupSetup,
   type BackupDestination,
 } from "./backupDestination";
+import { ensureErasable, eraseAccountData } from "./accountRemoval";
 import { disableNotifications } from "./notifications";
 import { ProfilePhoto } from "./ProfilePhoto";
 import { PhotoEditor } from "./PhotoEditor";
@@ -250,13 +250,13 @@ export function Account({
             notificationShowsBody:
               snapshot.data().notificationShowsBody !== false,
           });
-      }),
+      }, (error) => onError(friendlyMessage(error))),
     [user.uid],
   );
   useEffect(() => {
     if (page !== "feedback") return;
     return onSnapshot(
-      query(collection(db, "feedback"), orderBy("createdAt", "desc")),
+      query(collection(db, "feedback"), orderBy("createdAt", "desc"), limit(200)),
       (result) =>
         setFeedback(
           result.docs.map((item) => ({
@@ -378,43 +378,22 @@ export function Account({
         );
       }
     }
-    // 一覧は分けて読み込んでいる。まだ表示していない会話からも抜ける必要がある。
-    const allChats = await getDocs(
-      query(
-        collection(db, "conversations"),
-        where("memberIds", "array-contains", user.uid),
-      ),
-    );
-    for (const chat of allChats.docs)
-      await updateDoc(chat.ref, {
-        memberIds: chat
-          .data()
-          .memberIds.filter((id: string) => id !== user.uid),
-        updatedAt: serverTimestamp(),
-      });
-    if (profile?.inviteCode)
-      await deleteDoc(doc(db, "inviteCodes", profile.inviteCode));
-    // 端末鍵・信頼記録・通知登録はサーバー経由で一括削除する（未確認端末からの直接削除は Rules で禁止）。
-    if (engine) await engine.eraseAccountDevices();
-    for (const path of [
-      "settings",
-      "stickerLibrary",
-      "toDevice",
-    ]) {
-      const rows = await getDocs(collection(db, "users", user.uid, path));
-      for (const row of rows.docs) await deleteDoc(row.ref);
-    }
-    await deleteDoc(doc(db, "users", user.uid, "public", "photo"));
+    // 失敗しうる外部との手続きは、データに触る前に済ませる。
+    if (engine) await ensureErasable(engine);
     await disconnectDrive(user);
-    await saveBackupSettings(user.uid, null);
     await disableNotifications(user.uid);
-    prepareAccountErasure(user.uid);
+    await saveBackupSettings(user.uid, null);
     try {
-      await deleteDoc(doc(db, "users", user.uid));
+      await eraseAccountData(user, engine, profile?.inviteCode);
+      prepareAccountErasure(user.uid);
       await deleteUser(user);
     } catch (error) {
       cancelAccountErasure(user.uid);
-      throw error;
+      // 端末の記録だけ先に消えていると、このあと誰からも届かない。登録し直しておく。
+      void engine?.restorePublished().catch(() => {});
+      throw new Error(
+        `アカウントの削除が途中で止まりました。もう一度お試しください。${friendlyMessage(error, "")}`,
+      );
     }
     await retireAccount(user.uid);
     forgetDriveSession(user.uid);
@@ -471,8 +450,15 @@ export function Account({
             </strong>
             <button
               onClick={() =>
-                profile?.inviteCode &&
-                navigator.clipboard.writeText(profile.inviteCode)
+                action(async () => {
+                  if (!profile?.inviteCode) return;
+                  try {
+                    await navigator.clipboard.writeText(profile.inviteCode);
+                  } catch {
+                    throw new Error("コピーできませんでした。コードを長押しして選んでください");
+                  }
+                  onError("招待コードをコピーしました");
+                })
               }
             >
               コピー
@@ -504,11 +490,12 @@ export function Account({
             className="row-button danger"
             onClick={() =>
               action(async () => {
+                // 通知の解除や保存の失敗で、サインアウトを止めない。
                 await disableNotifications(
                   user.uid,
                   engine ? (id) => engine.unregisterPush(id) : undefined,
-                );
-                await saveBackupSettings(user.uid, null);
+                ).catch(() => {});
+                await saveBackupSettings(user.uid, null).catch(() => {});
                 forgetDriveSession(user.uid);
                 await signOut(auth);
               })
@@ -834,6 +821,8 @@ export function Account({
               disabled={busy || !secret}
               onChange={(e) => {
                 const file = e.target.files?.[0];
+                // 空に戻しておかないと、同じファイルを選び直しても何も起きない。
+                e.target.value = "";
                 if (file) action(() => restore(file));
               }}
             />

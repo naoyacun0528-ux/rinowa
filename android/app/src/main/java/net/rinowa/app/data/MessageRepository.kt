@@ -22,7 +22,11 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import java.util.Date
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +59,14 @@ class MessageRepository(
     private val threadCache: ThreadCache? = null,
     private val messageCache: MessageCache? = null,
     private val refreshKeys: (suspend (UserId) -> Unit)? = null,
+    /** 参加者の端末を見張り始める。新しい端末に気づかずに封をしないため。 */
+    private val watchMembers: (suspend (UserId, List<UserId>) -> Unit)? = null,
+    outboxStore: SendQueue.Store? = null,
+    private val sendScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val notifyPeers: suspend (OutgoingMessage) -> Unit = {},
+    private val signedIn: (UserId) -> Boolean = { true },
+    /** 送信待ちが増えた。アプリが閉じられても続きができるように、外で手配する。 */
+    private val onQueued: (UserId) -> Unit = {},
 ) {
     private data class Opened(
         val sender: UserId,
@@ -668,135 +680,135 @@ class MessageRepository(
         return newest
     }
 
+    /** 送信の列。会話の画面より長く生きる。 */
+    val outbox: SendQueue? =
+        outboxStore?.let { SendQueue(sendScope, it, OutboxPort(), ::showOutgoing) }
+
     /**
-     * メッセージを書き、会話一覧のプレビューを更新する。
+     * メッセージを送信の列に預ける。画面にはすぐ「送信中」で出る。
      *
-     * 待つのはメッセージの書き込みだけ。プレビューが失敗してもメッセージは届く。
+     * 封をする・サーバーに書く・相手に知らせるのは [SendQueue] が最後まで受け持つ。
      */
-    suspend fun send(
+    fun send(
         conversationId: ConversationId,
         sender: UserId,
         content: MessageContent,
         replyTo: ReplyPreview?,
         /** 読めるべき全員。画面がすでに持っているので、ここで読み直さない。 */
-        members: List<UserId> = listOf(sender),
-        messageId: MessageId = MessageId(messages(conversationId).document().id),
-    ): Result<MessageId> = cancellableResult {
-        val retry =
-            pending.value.any {
-                it.owner == sender &&
-                    it.conversation == conversationId &&
-                    it.message.id == messageId &&
-                    it.message.status == MessageStatus.Failed
-            }
-        val local =
-            Message(
-                messageId,
-                sender,
-                content.trimmed(),
-                System.currentTimeMillis(),
-                true,
-                "自分",
-                MessageStatus.Sending,
-                replyTo,
+        members: List<UserId>,
+        silent: Boolean = false,
+    ) {
+        if (threadCache?.isRetired(sender) == true) return
+        outbox?.send(
+            OutgoingMessage(
+                id = newMessageId(conversationId),
+                conversation = conversationId,
+                owner = sender,
+                members = members,
+                envelope = MessageEnvelope.seal(content.trimmed(), replyTo),
+                writtenAt = System.currentTimeMillis(),
+                silent = silent,
+            )
+        ) ?: return
+        onQueued(sender)
+    }
+
+    fun retry(id: MessageId, owner: UserId) {
+        outbox?.retry(id, owner)
+        onQueued(owner)
+    }
+
+    suspend fun watchMembers(me: UserId, members: List<UserId>) {
+        watchMembers?.invoke(me, members)
+    }
+
+    /** 送信の列で変わった1件を、画面の行にする。 */
+    private fun showOutgoing(item: OutgoingMessage) {
+        val opened = MessageEnvelope.openWithReply(item.envelope) ?: return
+        val row =
+            Pending(
+                item.conversation,
+                item.owner,
+                Message(
+                    item.id,
+                    item.owner,
+                    opened.content,
+                    item.writtenAt,
+                    true,
+                    "自分",
+                    when (item.state) {
+                        OutgoingMessage.State.Waiting -> MessageStatus.Sending
+                        OutgoingMessage.State.Sent -> MessageStatus.Sent
+                        OutgoingMessage.State.Failed -> MessageStatus.Failed
+                    },
+                    opened.reply,
+                ),
             )
         synchronized(cacheGate) {
-            check(threadCache?.isRetired(sender) != true)
-            pending.update {
-                it.filterNot { item ->
-                    item.owner == sender &&
-                        item.conversation == conversationId &&
-                        item.message.id == messageId
-                } + Pending(conversationId, sender, local)
+            if (threadCache?.isRetired(item.owner) == true) return
+            pending.update { rows ->
+                val known = rows.any { it.owner == item.owner && it.message.id == item.id }
+                when {
+                    known -> rows.map { if (it.owner == item.owner && it.message.id == item.id) row else it }
+                    // サーバーから同じ1件がもう届いていて、画面の行は片付いている。
+                    item.state == OutgoingMessage.State.Sent -> rows
+                    else -> rows + row
+                }
             }
         }
-        if (retry) {
-            val existing =
-                messages(conversationId)
-                    .document(messageId.value)
+    }
+
+    private inner class OutboxPort : SendQueue.Port {
+        override suspend fun seal(item: OutgoingMessage): String =
+            EntryTiming.measure(EntryTiming.Stage.SEND_ENCRYPT) {
+                // 暗号化できなければ送らない。平文には落とさない。
+                encrypt?.invoke(item.conversation, item.owner, item.members, item.envelope)
+                    ?: error("not_ready_to_seal")
+            }
+
+        override fun write(item: OutgoingMessage): Deferred<Unit> {
+            val opened = checkNotNull(MessageEnvelope.openWithReply(item.envelope))
+            // Firestore が送信待ちの書き込みを流す前に、手元の復号済みの写しを置いておく。
+            remember(
+                item.owner,
+                cacheKey(item.conversation, item.owner, item.id),
+                Opened(item.owner, opened.content, opened.reply),
+            )
+            // メッセージと一覧の1行を、1回の書き込みにまとめる。別々だと、間で切れたときに
+            // 「届いているのに一覧だけ古い」になる。
+            val task =
+                db.batch()
+                    .set(
+                        messages(item.conversation).document(item.id.value),
+                        messagePayload(item.owner, opened.content, item.sealed, opened.reply),
+                    )
+                    .set(
+                        db.collection(RinowaDb.Conversations.COLLECTION).document(item.conversation.value),
+                        lastMessageSummary(item.owner, opened.content, item.sealed),
+                        SetOptions.merge(),
+                    )
+                    .commit()
+            return sendScope.async {
+                EntryTiming.measure(EntryTiming.Stage.SEND_WRITE) { task.await() }
+                Unit
+            }
+        }
+
+        override suspend fun arrived(item: OutgoingMessage): Boolean {
+            val found =
+                messages(item.conversation)
+                    .document(item.id.value)
                     .get(com.google.firebase.firestore.Source.SERVER)
                     .await()
-            if (existing.exists()) {
-                check(existing.getString(RinowaDb.Messages.SENDER_ID) == sender.value)
-                pending.update { list ->
-                    list.filterNot {
-                        it.owner == sender &&
-                            it.conversation == conversationId &&
-                            it.message.id == messageId
-                    }
-                }
-                return@cancellableResult messageId
-            }
-        }
-        // 先に封をする。会話一覧のプレビューがこの結果を見るため。
-        //
-        // 一覧の行は会話ドキュメントにあり、サーバーから読める。ここに本文を書くと
-        // 全会話の最後の1行が漏れる。
-        val sealed =
-            content
-                .takeIf { it.sealable() }
-                ?.let { sealable ->
-                    val cipher =
-                        EntryTiming.measure(EntryTiming.Stage.SEND_ENCRYPT) {
-                        encrypt?.invoke(
-                            conversationId,
-                            sender,
-                            members,
-                            MessageEnvelope.seal(sealable.trimmed(), replyTo),
-                        )
-                        }
-                    // 暗号化する仕組みがあるのに失敗した場合。平文には落とさない。
-                    if (cipher == null && encrypt != null) error("暗号化できませんでした")
-                    cipher
-                }
-
-        val payload = messagePayload(sender, content, sealed, replyTo)
-
-        // id は add() 任せにせずここで作る。書き込み回数は同じで、送る前に識別子が決まる。
-        // Direct と併用したとき、同じメッセージが2件にならない。docs/DIRECT_ARCHITECTURE.md §8.3。
-        val created = messages(conversationId).document(messageId.value)
-        // Firestore が送信待ちの書き込みを流す前に、手元の復号済みの写しを置いておく。
-        remember(
-            sender,
-            cacheKey(conversationId, sender, messageId),
-            Opened(sender, content.trimmed(), replyTo),
-        )
-        EntryTiming.measure(EntryTiming.Stage.SEND_WRITE) { created.set(payload).await() }
-        pending.update {
-            it.map { item ->
-                if (item.owner == sender && item.message.id == messageId)
-                    item.copy(message = item.message.copy(status = MessageStatus.Sent))
-                else item
-            }
+            return found.getString(RinowaDb.Messages.SENDER_ID) == item.owner.value
         }
 
-        db.collection(RinowaDb.Conversations.COLLECTION)
-            .document(conversationId.value)
-            .set(
-                lastMessageSummary(sender, content, sealed),
-                SetOptions.merge(),
-            )
-            // **待たないが、捨てもしない。**
-            //
-            // 一覧の1行はメッセージ本体とは別の書き込みで、送信の完了条件ではない。
-            // だから await しない。ただし結果を見ないままだと、規則に弾かれても
-            // 「送れたのに一覧だけ古い」という形で静かに壊れる。実際 0.20.2 で
-            // lastMessage に検査を足したとき、それを確かめる手段がここに無かった。
-            .addOnFailureListener {
-                android.util.Log.w("Rinowa/messages", "last-message update failed", it)
-            }
+        override suspend fun notify(item: OutgoingMessage) = notifyPeers(item)
 
-        MessageId(created.id)
+        override fun signedIn(owner: UserId) = this@MessageRepository.signedIn(owner)
+
+        override fun report(where: String, failure: Throwable) = CryptoProblems.record(where, failure)
     }
-        .onFailure {
-            pending.update {
-                it.map { item ->
-                    if (item.owner == sender && item.message.id == messageId)
-                        item.copy(message = item.message.copy(status = MessageStatus.Failed))
-                    else item
-                }
-            }
-        }
 
     /** リアクションを付ける・変える・外す。uid をキーにするので一人1つ。null で取り消し。 */
     suspend fun react(

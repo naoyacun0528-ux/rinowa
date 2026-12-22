@@ -176,11 +176,9 @@ class MediaRepository(
             return it
         }
         val file = fileFor(id).takeIf(File::exists) ?: return null
-        // swallow-ok: 手元の複製がデコードできなければ「無い」として取り直す。
-        // 伝えたところで呼び出し側にできることは変わらない。
+        // 手元の複製がデコードできなければ「無い」として取り直す。
         val bitmap =
-            cancellableResult { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
-                ?: return null
+            SafeBitmap.decode(file, SafeBitmap.PHOTO) ?: return null
         touch(file)
         return bitmap.asImageBitmap().also { decoded.put(id.value, it) }
     }
@@ -361,6 +359,21 @@ class MediaRepository(
     }
 
     /**
+     * 途切れたら、届いた所から続ける。サーバーが断った（容量の上限など）ときは続けない。
+     *
+     * 数百MBの動画は、一度も途切れずには送り終わらない。以前は1回の途切れで失敗にしていた。
+     */
+    private suspend fun uploadPersistently(upload: suspend () -> Result<Unit>) {
+        repeat(UPLOAD_ATTEMPTS - 1) { attempt ->
+            val failure = upload().exceptionOrNull() ?: return
+            if (failure is kotlinx.coroutines.CancellationException || failure is net.rinowa.app.media.MediaRefused)
+                throw failure
+            delay(1_000L shl attempt)
+        }
+        upload().getOrThrow()
+    }
+
+    /**
      * 写真を暗号化して送り、メッセージが運ぶべきものを返す。
      *
      * 送信はメッセージより先。逆だと、まだ無いバイト列を指すメッセージが画面に出る。
@@ -386,7 +399,7 @@ class MediaRepository(
                     decoded.remove(id)
                     absent.remove(id)
 
-                    client.upload(id, sealed, conversation = conversation).getOrThrow()
+                    uploadPersistently { client.upload(id, sealed, conversation = conversation) }
                     trimDiskCache()
                     id
                 } finally {
@@ -422,9 +435,9 @@ class MediaRepository(
             // 取り直さずに再生できるように。
             withContext(Dispatchers.IO) { source.copyTo(fileFor(MediaId(id)), overwrite = true) }
 
-            client
-                .upload(id, sealed, conversation = conversation, onProgress = onProgress)
-                .getOrThrow()
+            uploadPersistently {
+                client.upload(id, sealed, conversation = conversation, onProgress = onProgress)
+            }
             trimDiskCache()
             Stored(MediaId(id), key, source.length().toInt(), sealed.length())
         } finally {
@@ -456,7 +469,9 @@ class MediaRepository(
 
             try {
                 val id = withContext(Dispatchers.IO) { MediaCipher.seal(plain, sealed, key) }
-                client.upload(id, sealed, original = true, conversation = conversation).getOrThrow()
+                uploadPersistently {
+                    client.upload(id, sealed, original = true, conversation = conversation)
+                }
                 Stored(MediaId(id), key, plain.length().toInt(), sealed.length())
             } finally {
                 plain.delete()
@@ -537,6 +552,7 @@ class MediaRepository(
 
     internal companion object {
         private const val TAG = "Rinowa/media"
+        private const val UPLOAD_ATTEMPTS = 6
         const val DIR = "media"
 
         /**

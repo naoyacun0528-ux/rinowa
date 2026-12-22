@@ -171,20 +171,17 @@ fun RinowaApp(
                                     it.decrypt(conversationId, sender, ciphertext)
                                 }
                         },
-                        // スレッドに残す1行。待たずにアプリのスコープへ投げる。終わった通話が
+                        // スレッドに残す1行。送信の列に預けるだけで、待たない。終わった通話が
                         // 書き込みの完了を待ってマイクを握り続けてはいけない。
                         recordCall = { conversationId, members, call ->
-                            callScope.launch {
-                                services.messages.send(
-                                    conversationId = conversationId,
-                                    sender = UserId(callerId),
-                                    content = call,
-                                    replyTo = null,
-                                    // 渡さないと既定の「送信者だけ」になり、相手の端末では
-                                    // 復号できない記録がスレッドに1行増えるだけになる。
-                                    members = members,
-                                )
-                            }
+                            services.messages.send(
+                                conversationId = conversationId,
+                                sender = UserId(callerId),
+                                content = call,
+                                replyTo = null,
+                                members = members,
+                                silent = true,
+                            )
                         },
                     )
                 } else {
@@ -284,7 +281,8 @@ private fun AuthGate(
                             // 削除画面でドライブのバックアップを消すか選べるようにする。
                             { services.driveBackups?.connectedEmail() },
                             { services.driveBackups?.eraseAll() ?: Result.success(0) },
-                            { services.eraseAccountDevices(it) },
+                            services::eraseAccountData,
+                            services::restoreAccess,
                         )
                     }
                 }
@@ -503,8 +501,18 @@ private fun MainNavigation(
     }
     LaunchedEffect(openConversationId, conversations) {
         val target = openConversationId ?: return@LaunchedEffect
+        // 一覧にまだ無い会話（読み足していない古い会話など）は、直接読んで開く。
         val conversation =
-            conversations.firstOrNull { it.id.value == target } ?: return@LaunchedEffect
+            conversations.firstOrNull { it.id.value == target }
+                ?: run {
+                    kotlinx.coroutines.delay(3_000)
+                    if (services == null || me == null) return@LaunchedEffect
+                    services.conversations
+                        .conversation(me, ConversationId(target))
+                        .getOrNull()
+                        ?.takeIf { me in it.memberIds }
+                }
+                ?: return@LaunchedEffect
         net.rinowa.app.data.EntryTiming.begin()
         screen = Screen.Chat(conversation)
         onConversationOpened()
@@ -623,7 +631,7 @@ private fun MainNavigation(
                 if (chatList != null) {
                     NewConversationScreen(
                         viewModel = chatList,
-                        onOpened = { id -> screen = openConversation(chatList, id) },
+                        onOpened = { id -> scope.launch { screen = openConversation(chatList, services, me, id) } },
                         onBack = { screen = Screen.ChatList },
                     )
                 }
@@ -632,7 +640,7 @@ private fun MainNavigation(
                 if (chatList != null) {
                     NewGroupScreen(
                         viewModel = chatList,
-                        onCreated = { id -> screen = openConversation(chatList, id) },
+                        onCreated = { id -> scope.launch { screen = openConversation(chatList, services, me, id) } },
                         onBack = { screen = Screen.ChatList },
                     )
                 }
@@ -675,6 +683,7 @@ private fun MainNavigation(
                 BackupRoute(
                     backup = services?.backup,
                     me = me,
+                    background = services?.background,
                     onBack = { screen = Screen.Account },
                 )
 
@@ -763,11 +772,19 @@ private fun MainNavigation(
 /**
  * 作ったばかりの会話へそのまま入る。
  *
- * 一覧がまだサーバーから受け取っていないことがあり、行が一瞬無い。 会話の無い画面を開くより、一覧に落とすほうがまし。
+ * 一覧がまだ受け取っていないことがあり、行が一瞬無い。そのときは直接読む。それも駄目なら一覧に落とす。
  */
-private fun openConversation(viewModel: ChatListViewModel, id: ConversationId): Screen =
-    viewModel.conversations.value.firstOrNull { it.id == id }?.let { Screen.Chat(it) }
-        ?: Screen.ChatList
+private suspend fun openConversation(
+    viewModel: ChatListViewModel,
+    services: RinowaServices?,
+    me: UserId?,
+    id: ConversationId,
+): Screen {
+    val row =
+        viewModel.conversations.value.firstOrNull { it.id == id }
+            ?: me?.let { services?.conversations?.conversation(it, id)?.getOrNull() }
+    return row?.let { Screen.Chat(it) } ?: Screen.ChatList
+}
 
 @Composable
 private fun ChatDestination(

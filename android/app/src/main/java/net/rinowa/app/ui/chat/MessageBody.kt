@@ -1,6 +1,5 @@
 package net.rinowa.app.ui.chat
 
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.text.ClickableText
@@ -80,7 +79,7 @@ fun MessageBody(
                     // 扱えるものが入っていないか、アドレスが壊れている。
                     // どちらも会話を落とすほどのことではない。
                     runCatching { context.startActivity(intent) }
-                        .onFailure { if (it !is ActivityNotFoundException) throw it }
+                        .onFailure { net.rinowa.app.crypto.CryptoProblems.record("link/open", it) }
                 }
         },
     )

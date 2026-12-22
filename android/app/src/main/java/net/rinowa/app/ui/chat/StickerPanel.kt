@@ -141,7 +141,8 @@ fun StickerImage(
     modifier: Modifier = Modifier,
 ) {
     val colors = RinowaTheme.colors
-    val bitmap = remember(id) { store.image(id) }
+    // 取得が届いたら描き直す。revision を鍵にしないと、開き直すまで「読み込み中」のまま。
+    val bitmap = remember(id, store.revision) { store.image(id) }
     // 読み上げには「画像」ではなくスタンプの言葉を渡す。
     val label = remember(id) { BuiltInStickers.entries.firstOrNull { it.id == id }?.label }
 

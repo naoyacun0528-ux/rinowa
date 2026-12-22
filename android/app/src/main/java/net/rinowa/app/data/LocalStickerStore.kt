@@ -86,9 +86,12 @@ class LocalStickerStore(
             val file = File(directory, entry.fileName)
             if (!file.exists()) {
                 runCatching {
+                    // 途中で終わった写しを残すと、次からは「ある」とみなして直らない。
+                    val staged = File(directory, entry.fileName + ".part")
                     context.assets.open("$STICKER_DIR/${entry.fileName}").use { source ->
-                        file.outputStream().use { source.copyTo(it) }
+                        staged.outputStream().use { source.copyTo(it) }
                     }
+                    check(staged.renameTo(file)) { "sticker_install_failed" }
                 }
                     .onFailure {
                         net.rinowa.app.crypto.CryptoProblems.record("sticker/install", it)
@@ -127,6 +130,7 @@ class LocalStickerStore(
             val id = StickerId(file.nameWithoutExtension)
             if (index.containsKey(id)) return@forEach
             if (BuiltInStickers.entries.any { it.fileName == file.name }) return@forEach
+            if (file.extension == "part") return@forEach
 
             // swallow-ok: これはアプリが書いたキャッシュ。読めない＝持っていないと
             // 同じ扱いで、また取りに行く。
@@ -165,10 +169,8 @@ class LocalStickerStore(
         val asset = index[id] ?: return null
         val file = fileFor(asset) ?: return null
 
-        // swallow-ok: デコードできないスタンプは「無い」として取り直す。報告しても
-        // 取り直しがすでにやること以上のことは言えない。
-        val bitmap =
-            runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() ?: return null
+        // デコードできないスタンプは「無い」として取り直す。
+        val bitmap = SafeBitmap.decode(file, SafeBitmap.STICKER) ?: return null
         return bitmap.asImageBitmap().also { decoded[id] = it }
     }
 

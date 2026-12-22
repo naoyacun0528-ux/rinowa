@@ -23,7 +23,7 @@ try {
       const { auth, db } = await import('/app/src/firebase.ts');
       if (!auth.emulatorConfig) throw Error('Local emulator required');
       const sdk = await import(authPath);
-      window.uid = (await sdk.signInAnonymously(auth)).user.uid;
+      window.uid = (await sdk.signInWithCredential(auth, sdk.GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true })))).user.uid;
       window.fs = await import(firestorePath); window.db = db;
       window.cancel = await import('/app/src/retractMessage.ts');
       return window.uid;

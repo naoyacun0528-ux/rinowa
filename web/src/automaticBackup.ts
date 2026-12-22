@@ -164,7 +164,10 @@ export async function createBackup(
     checkpoints: Record<string, string>;
     roomKeys: string;
     skipped?: Record<string, number>;
+    keyCount?: number;
   } | null = null;
+  // 鍵が増えていなければ、前回読めなかったものは今回も読めない。5分ごとに全履歴を読み直さない。
+  const keyCount = await engine.roomKeyCount();
   try {
     const sealed = await readBackupSnapshot(uid);
     if (sealed) {
@@ -191,7 +194,11 @@ export async function createBackup(
       throw new Error("ログインし直してください");
     const before = await historyCheckpoint(chat.id);
     // 前回読めなかった件がある会話は、鍵が届いているかもしれないので読み直す。
-    if (previous?.checkpoints[chat.id] === before && !previous.skipped?.[chat.id]) {
+    if (
+      previous?.checkpoints[chat.id] === before &&
+      (!previous.skipped?.[chat.id] || previous.keyCount === keyCount)
+    ) {
+      if (previous.skipped?.[chat.id]) skipped[chat.id] = previous.skipped[chat.id];
       messages.push(
         ...previous.messages.filter((entry) => entry.c === chat.id),
       );
@@ -270,6 +277,7 @@ export async function createBackup(
       roomKeys,
       checkpoints,
       skipped,
+      keyCount,
     }),
     password,
   );
@@ -343,8 +351,11 @@ export function automaticBackup(
       if (bytes) await uploadDrive(token, bytes, verificationRequired);
       if (auth.currentUser?.uid !== uid)
         throw new Error("ログインし直してください");
+      // 保存している間に、止めたり、パスワードを変えたりしたかもしれない。始める前の設定で上書きしない。
+      const latest = await backupSettings(uid);
+      if (!latest?.enabled || latest.password !== settings.password) return;
       await saveBackupSettings(uid, {
-        ...settings,
+        ...latest,
         lastSaved: Date.now(),
         ...(verificationRequired
           ? { verifiedAt: Date.now(), deviceKey: engine.fingerprint().key }

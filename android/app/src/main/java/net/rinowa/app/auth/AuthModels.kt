@@ -77,6 +77,12 @@ sealed interface AuthFailure {
     /** ドライブのバックアップを消せなかった。アカウントは削除していない。 */
     data object BackupNotErased : AuthFailure
 
+    /** サーバーのデータを消しきれなかった。もう一度やれば続きから終わる。 */
+    data object DataNotErased : AuthFailure
+
+    /** この端末の確認情報が古く、端末の記録を消せない。何も消していない。 */
+    data object DeviceNotVerified : AuthFailure
+
     data object Unknown : AuthFailure
 }
 

@@ -1,6 +1,5 @@
 package net.rinowa.app.ui.chat
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -205,11 +204,7 @@ private fun bubbleSize(aspectRatio: Float): Pair<Dp, Dp> {
 @Composable
 internal fun rememberThumbnail(bytes: ByteArray, key: Any?): ImageBitmap? =
     remember(key, bytes.size) {
+        // 壊れたサムネイルは「無い」として扱う。本体の取得は別経路で報告される。
         if (bytes.isEmpty()) null
-        // swallow-ok: 壊れたサムネイルは「無い」として扱う。本体の取得は別経路で報告される。
-        else
-            runCatching {
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }
-                .getOrNull()
+        else net.rinowa.app.data.SafeBitmap.decode(bytes, net.rinowa.app.data.SafeBitmap.POSTER)?.asImageBitmap()
     }

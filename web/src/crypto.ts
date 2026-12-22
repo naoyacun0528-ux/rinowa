@@ -24,8 +24,10 @@ import {
 import {
   collection,
   doc,
+  documentId,
   getCountFromServer,
   getDoc,
+  getDocFromServer,
   getDocs,
   getDocsFromCache,
   limit,
@@ -33,10 +35,13 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
-  addDoc,
   onSnapshot,
+  orderBy,
+  startAfter,
   where,
   writeBatch,
+  type DocumentData,
+  type QueryDocumentSnapshot,
 } from "firebase/firestore";
 import { auth, db } from "./firebase";
 import { loadCryptoWasm } from "./cryptoWasm";
@@ -48,6 +53,7 @@ import {
   HistoryParts,
 } from "./historySync";
 import { pushSettings, savePushKeys } from "./pushStorage";
+import { keepListening, within } from "./resilience";
 import {
   checkDeviceStatus,
   eraseAccountDevices,
@@ -76,6 +82,13 @@ type Outgoing = {
   body: string;
   event_type?: string;
 };
+/** 相手の端末が、まだ鍵を公開していない。相手が Rinowa を開けば送れるようになる。 */
+export class PeerNotReadyError extends Error {
+  constructor() {
+    super("相手の暗号鍵がまだ登録されていません。相手が Rinowa を開くと送れるようになります");
+    this.name = "PeerNotReadyError";
+  }
+}
 export type Decrypted = {
   plaintext: string | null;
   problem?: "missing-key" | "invalid-message";
@@ -132,11 +145,12 @@ export class WebCrypto {
   private historySyncQueue: Promise<unknown> = Promise.resolve();
   // この端末がメールのコードで確認済みか。確認済みの端末だけが暗号鍵を公開でき、履歴を同期できる。
   trustState: "checking" | "trusted" | "needed" | "failed" = "checking";
+  // 閉じたあとにも聞かれるので、開いたときに控えておく。
   private identityCurve() {
-    return this.machine.identityKeys.curve25519.toBase64();
+    return this.identity.curve;
   }
   private identityEd25519() {
-    return this.machine.identityKeys.ed25519.toBase64();
+    return this.identity.ed25519;
   }
   private signedInUser() {
     const user = auth.currentUser;
@@ -163,8 +177,8 @@ export class WebCrypto {
     try {
       if (localStorage.getItem(this.trustCacheKey()) === "1") {
         this.trustState = "trusted";
-        // 起動を待たせずに、一覧に出す名前だけをサーバーへ伝える。取り消しは watchRevocation が見る。
-        void checkDeviceStatus(this.signedInUser(), this.device, this.identityCurve(), this.identityEd25519()).catch(() => {});
+        // 起動は待たせずに、サーバーの記録と見比べる。食い違いは watchRevocation が受け取る。
+        this.recheck = this.recheckTrust().catch(() => true);
         return;
       }
     } catch {
@@ -187,32 +201,59 @@ export class WebCrypto {
     }
     if (this.trustState === "trusted") this.rememberTrust();
   }
+  private recheck: Promise<boolean> | null = null;
+  /**
+   * サーバーでも確認済みか。サーバーに記録が無ければ、鍵を公開できず、誰からも届かない端末になる。
+   * 記録が1台も無いアカウントでは、ここで合言葉が新しく発行されるので、必ず保存する。
+   */
+  async recheckTrust(): Promise<boolean> {
+    const result = await checkDeviceStatus(this.signedInUser(), this.device, this.identityCurve(), this.identityEd25519());
+    if (result.verified && result.secret)
+      await saveDeviceSecret(this.uid, this.device, this.identityCurve(), result.secret);
+    return result.verified;
+  }
+  private forgetTrust() {
+    this.trustState = "needed";
+    try {
+      localStorage.removeItem(this.trustCacheKey());
+    } catch {
+      /* 消せなくても、サーバーが断るので鍵は公開できない。 */
+    }
+    void deleteDeviceSecret(this.uid, this.device, this.identityCurve()).catch(() => {});
+  }
   /**
    * 別の端末からこの端末が取り消されたら知らせる。確認済みの記録を忘れ、次の起動でメールの確認に戻す。
    * 記録はサーバーしか書けないので、失効の印が付いたことは信用してよい。
    */
   watchRevocation(onRevoked: () => void) {
-    return onSnapshot(
+    let stopped = false;
+    const lost = () => {
+      if (stopped) return;
+      stopped = true;
+      this.forgetTrust();
+      onRevoked();
+    };
+    void this.recheck?.then((verified) => {
+      if (!verified && !this.closed) lost();
+    });
+    const stop = keepListening((alive, failed) => onSnapshot(
       doc(db, "users", this.uid, "trustedDevices", this.device),
       // 保存分から届いた状態が、サーバーの確かな状態に変わった知らせも受ける。
       { includeMetadataChanges: true },
       (snapshot) => {
+        alive();
         // ブラウザに残っていた古い「取り消し済み」は、いまの状態とは限らない。確認し直したあとでも
         // 最初にそれが届き、再読み込み → また古い保存分、を止まらなく繰り返していた。
         // 判断するのは、サーバーが確かめた状態だけ。
         if (snapshot.metadata.fromCache) return;
-        if (snapshot.data()?.revoked !== true) return;
-        this.trustState = "needed";
-        try {
-          localStorage.removeItem(this.trustCacheKey());
-        } catch {
-          /* 消せなくても、サーバーが断るので鍵は公開できない。 */
-        }
-        void deleteDeviceSecret(this.uid, this.device, this.identityCurve()).catch(() => {});
-        onRevoked();
+        if (snapshot.data()?.revoked === true) lost();
       },
-      () => {},
-    );
+      failed,
+    ));
+    return () => {
+      stopped = true;
+      stop();
+    };
   }
   async listDevices() {
     const secret = await loadDeviceSecret(this.uid, this.device, this.identityCurve());
@@ -301,6 +342,10 @@ export class WebCrypto {
               this.prepared.clear();
             }
             fingerprint = next;
+          }, () => {
+            // 切れた見張りを残すと、相手の新しい端末に二度と気づけない。次の送信で見張り直す。
+            this.deviceWatches.delete(uid);
+            this.prepared.clear();
           }),
         );
       }
@@ -313,21 +358,26 @@ export class WebCrypto {
     this.queue = next.catch(() => {});
     return next;
   }
+  private identity: { curve: string; ed25519: string };
   private constructor(
     private machine: OlmMachine,
     private uid: string,
     private device: string,
     private releaseStore: () => void,
-  ) {}
+  ) {
+    const keys = machine.identityKeys;
+    this.identity = { curve: keys.curve25519.toBase64(), ed25519: keys.ed25519.toBase64() };
+  }
 
-  static async open(uid: string): Promise<WebCrypto> {
+  /** [onBusy] は、別のタブが使っていて待っているときに呼ばれる。そのタブが閉じれば、続きから開く。 */
+  static async open(uid: string, onBusy?: () => void): Promise<WebCrypto> {
     await checkActiveOwner(uid);
     const wasmUrl = new URL(
       "../node_modules/@matrix-org/matrix-sdk-crypto-wasm/pkg/matrix_sdk_crypto_wasm_bg.wasm",
       import.meta.url,
     );
     await loadCryptoWasm(wasmUrl);
-    const releaseStore = await acquireCryptoStore(uid);
+    const releaseStore = await acquireCryptoStore(uid, onBusy);
     try {
       const device = await durableCryptoDevice(uid);
       const storeName = `rinowa-web-crypto-${uid}`;
@@ -389,11 +439,12 @@ export class WebCrypto {
       return this.keyCount;
     const keys = this.oneTime(this.uid, this.device);
     try {
-      this.keyCount = (await getCountFromServer(keys)).data().count;
+      this.keyCount = (await within(8000, getCountFromServer(keys))).data().count;
       this.keyCountedAt = Date.now();
-    } catch (error) {
-      // 集計は通信が要る。つながらないときは、前に聞いた数か手元の控えで進める。
-      if (this.keyCount < 0) this.keyCount = (await getDocs(keys)).size;
+    } catch {
+      // 集計は通信が要る。つながらないときは、前に聞いた数で進める。一度も聞けていなければ、
+      // 足りていることにする（数は控えない）。0 と伝えると、要らない鍵を作り足してしまう。
+      if (this.keyCount < 0) return 50;
     }
     return this.keyCount;
   }
@@ -403,8 +454,55 @@ export class WebCrypto {
     return new Map([["signed_curve25519", await this.oneTimeCount(false)]]);
   }
 
+  private identityPublished = false;
+
+  /**
+   * 自分の公開鍵がサーバーに無ければ、出し直す。
+   *
+   * 端末を取り消すと、サーバーは公開鍵を消す。メールで確認し直しても、暗号の部品は「公開済み」と
+   * 覚えたままで、二度と出さない。すると相手からこの端末が見えず、新着はずっと読めない。
+   * 形と署名は Matrix の device_keys そのもので、署名も暗号の部品に任せる。
+   */
+  private async ensurePublished() {
+    if (this.identityPublished || this.trustState !== "trusted") return;
+    const reference = doc(this.devices(this.uid), this.device);
+    const row = await within(10000, getDocFromServer(reference));
+    if (typeof row.data()?.json !== "string") {
+      const user = matrixUser(this.uid);
+      const id = `ed25519:${this.device}`;
+      const body = {
+        algorithms: ["m.olm.v1.curve25519-aes-sha2", "m.megolm.v1.aes-sha2"],
+        device_id: this.device,
+        keys: { [`curve25519:${this.device}`]: this.identityCurve(), [id]: this.identityEd25519() },
+      };
+      const signed = JSON.parse(
+        (await this.exclusive(() => this.machine.sign(JSON.stringify({ ...body, user_id: user })))).asJSON(),
+      );
+      // 項目の順番は Rules が見ている（公開鍵の差し替えを防ぐため）。
+      const json = JSON.stringify({ ...body, signatures: { [user]: { [id]: signed[user][id] } }, user_id: user });
+      await within(
+        20000,
+        setDoc(reference, { deviceId: this.device, json, updatedAt: serverTimestamp() }, { merge: true }),
+      );
+    }
+    this.identityPublished = true;
+  }
+
+  /** 退会が途中で止まったとき、この端末をまた使えるように戻す。 */
+  async restorePublished() {
+    await this.recheckTrust();
+    this.identityPublished = false;
+    await this.ensurePublished();
+    // 消えたワンタイム鍵も作り直す。
+    this.keyCountedAt = 0;
+    await this.receive();
+    await this.pump();
+  }
+
   private async upload(body: string): Promise<string> {
     const data = JSON.parse(body);
+    if (data.device_keys) this.identityPublished = true;
+    else await this.ensurePublished();
     const batch = writeBatch(db);
     const fallback = Object.keys(data.fallback_keys || {}).length
       ? JSON.stringify(data.fallback_keys)
@@ -466,61 +564,82 @@ export class WebCrypto {
     return JSON.stringify({ device_keys: deviceKeys, failures: {} });
   }
 
+  /** 1台分のワンタイム鍵を取る。尽きていれば、何度でも使える fallback key。それも無ければ null。 */
+  private async claimOne(uid: string, device: string): Promise<Record<string, unknown> | null> {
+    const candidates = await getDocs(query(this.oneTime(uid, device), limit(5)));
+    for (const candidate of candidates.docs) {
+      const claimed = await runTransaction(db, async (tx) => {
+        const fresh = await tx.get(candidate.ref);
+        if (!fresh.exists() || !fresh.data().json) return null;
+        tx.delete(candidate.ref);
+        return JSON.parse(fresh.data().json);
+      });
+      if (claimed) return { [originalKeyId(candidate.id)]: claimed };
+    }
+    // ワンタイム鍵が尽きている（他人に全部消された場合も）。何度でも使える fallback key で始める。
+    const published = (await getDoc(doc(this.devices(uid), device))).data()?.fallback;
+    return typeof published === "string" ? JSON.parse(published) : null;
+  }
+
   private async claimKeys(body: string): Promise<string> {
     const request = JSON.parse(body);
     const result: Record<string, Record<string, Record<string, unknown>>> = {};
-    for (const [id, devices] of Object.entries(request.one_time_keys || {}) as [
-      string,
-      Record<string, string>,
-    ][]) {
+    const wanted = Object.entries(
+      (request.one_time_keys || {}) as Record<string, Record<string, string>>,
+    ).flatMap(([id, devices]) => {
       const uid = firebaseUser(id);
-      if (!uid) continue;
-      for (const device of Object.keys(devices)) {
-        const candidates = await getDocs(
-          query(this.oneTime(uid, device), limit(5)),
-        );
-        for (const candidate of candidates.docs) {
-          const claimed = await runTransaction(db, async (tx) => {
-            const fresh = await tx.get(candidate.ref);
-            if (!fresh.exists() || !fresh.data().json) return null;
-            tx.delete(candidate.ref);
-            return JSON.parse(fresh.data().json);
-          });
-          if (!claimed) continue;
-          (result[id] ||= {})[device] = {
-            [originalKeyId(candidate.id)]: claimed,
-          };
-          break;
-        }
-        if (result[id]?.[device]) continue;
-        // ワンタイム鍵が尽きている（他人に全部消された場合も）。何度でも使える fallback key で始める。
-        const published = (await getDoc(doc(this.devices(uid), device))).data()
-          ?.fallback;
-        if (typeof published === "string")
-          (result[id] ||= {})[device] = JSON.parse(published);
-      }
-    }
+      return uid ? Object.keys(devices).map((device) => ({ id, uid, device })) : [];
+    });
+    // 端末ごとに並べて取る。1台が詰まっても、ほかの端末の分は進める。
+    const answers = await Promise.allSettled(
+      wanted.map(async ({ id, uid, device }) => {
+        this.withoutSession.add(`${uid}:${device}`);
+        const key = await this.claimOne(uid, device);
+        if (!key) return false;
+        (result[id] ||= {})[device] = key;
+        this.withoutSession.delete(`${uid}:${device}`);
+        return true;
+      }),
+    );
+    const failed = answers.find((answer) => answer.status === "rejected");
+    if (failed && !answers.some((answer) => answer.status === "fulfilled" && answer.value))
+      throw (failed as PromiseRejectedResult).reason;
     return JSON.stringify({ one_time_keys: result, failures: {} });
   }
 
+  /**
+   * 鍵を1つも出していなくて、封筒を渡せない端末（uid:端末）。
+   * 渡せる端末が1台も無いまま封をすると、誰にも永久に読めないメッセージになる。
+   */
+  private withoutSession = new Set<string>();
+
+  /**
+   * 封筒を相手の受信箱に置く。まとめて1回で書くので、一部の端末にだけ届くことが無い。
+   * 失敗は必ず投げる。黙って進めると、鍵を渡したことになり、相手は永久に読めない。
+   */
   private async sendToDevice(body: string, eventType: string): Promise<void> {
     const data = JSON.parse(body);
-    const messages = data.messages || data;
-    for (const [id, devices] of Object.entries(messages) as [
+    const letters: { uid: string; recipientDeviceId: string; body: string }[] = [];
+    for (const [id, devices] of Object.entries(data.messages || data) as [
       string,
       Record<string, unknown>,
     ][]) {
       const uid = firebaseUser(id);
       if (!uid) continue;
-      for (const [recipientDeviceId, content] of Object.entries(devices)) {
-        await addDoc(this.inbox(uid), {
+      for (const [recipientDeviceId, content] of Object.entries(devices))
+        letters.push({ uid, recipientDeviceId, body: JSON.stringify(content) });
+    }
+    for (let start = 0; start < letters.length; start += 400) {
+      const batch = writeBatch(db);
+      for (const letter of letters.slice(start, start + 400))
+        batch.set(doc(this.inbox(letter.uid)), {
           senderId: this.uid,
-          recipientDeviceId,
+          recipientDeviceId: letter.recipientDeviceId,
           eventType,
-          body: JSON.stringify(content),
+          body: letter.body,
           createdAt: serverTimestamp(),
         });
-      }
+      await within(20000, batch.commit());
     }
   }
 
@@ -528,13 +647,13 @@ export class WebCrypto {
     let reply = "{}";
     switch (request.type) {
       case RequestType.KeysUpload:
-        reply = await this.upload(request.body);
+        reply = await within(30000, this.upload(request.body));
         break;
       case RequestType.KeysQuery:
-        reply = await this.queryKeys(request.body);
+        reply = await within(20000, this.queryKeys(request.body));
         break;
       case RequestType.KeysClaim:
-        reply = await this.claimKeys(request.body);
+        reply = await within(20000, this.claimKeys(request.body));
         break;
       case RequestType.ToDevice:
         await this.sendToDevice(
@@ -580,51 +699,97 @@ export class WebCrypto {
     return this.receiving;
   }
 
+  /**
+   * この端末宛ての封筒を全部、届いた順に並べる。
+   *
+   * 順番が要る。文書の id は乱数なので、そのまま渡すと順不同になり、暗号の部品は飛ばした鍵を
+   * 40通ぶんしか覚えられない。数日開かなかった端末は、たまった鍵の一部を永久に失っていた。
+   * 件数で切るのも同じ理由でいけない。読めない封筒で埋められると、新しい鍵に届かなくなる。
+   */
+  private async mailbox(): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+    const mine = query(
+      this.inbox(this.uid),
+      where("recipientDeviceId", "==", this.device),
+      orderBy(documentId()),
+    );
+    const rows: QueryDocumentSnapshot<DocumentData>[] = [];
+    for (;;) {
+      const last = rows.at(-1);
+      const page = await getDocs(
+        last ? query(mine, startAfter(last), limit(500)) : query(mine, limit(500)),
+      );
+      rows.push(...page.docs);
+      if (page.size < 500 || rows.length >= 20000) break;
+    }
+    const at = (row: QueryDocumentSnapshot<DocumentData>) =>
+      row.data({ serverTimestamps: "estimate" }).createdAt;
+    return rows.sort(
+      (a, b) =>
+        (at(a)?.seconds || 0) - (at(b)?.seconds || 0) ||
+        (at(a)?.nanoseconds || 0) - (at(b)?.nanoseconds || 0),
+    );
+  }
+
+  private async deleteLetters(rows: QueryDocumentSnapshot<DocumentData>[]) {
+    for (let start = 0; start < rows.length; start += 400) {
+      const batch = writeBatch(db);
+      rows.slice(start, start + 400).forEach((item) => batch.delete(item.ref));
+      await batch.commit();
+    }
+  }
+
   private async receiveLocked(): Promise<void> {
-    const snapshot = await getDocs(
-      query(
-        this.inbox(this.uid),
-        where("recipientDeviceId", "==", this.device),
-        limit(500),
-      ),
-    );
-    const ownKey = this.machine.identityKeys.curve25519.toBase64();
-    const addressed = snapshot.docs.filter((item) => {
+    void this.ensurePublished().catch(() => {});
+    const letters = await this.mailbox();
+    const ownKey = this.identityCurve();
+    const addressed: QueryDocumentSnapshot<DocumentData>[] = [],
+      unreadable: QueryDocumentSnapshot<DocumentData>[] = [],
+      events: { sender: string; type: string; content: unknown }[] = [];
+    for (const item of letters) {
       const value = item.data();
-      if (value.recipientDeviceId && value.recipientDeviceId !== this.device)
-        return false;
+      let content: { ciphertext?: Record<string, unknown> } | null = null;
       try {
-        const content = JSON.parse(value.body);
-        return (
-          value.eventType === "m.room.encrypted" &&
-          !!content.ciphertext?.[ownKey]
-        );
+        content = JSON.parse(value.body);
       } catch {
-        return false;
+        /* 下で、読めない封筒として片付ける。 */
       }
-    });
-    const events = addressed.flatMap((item) => {
-      const value = item.data();
-      if (!value.senderId || !value.eventType || !value.body) return [];
-      return [
-        {
-          sender: matrixUser(value.senderId),
-          type: value.eventType,
-          content: JSON.parse(value.body),
-        },
-      ];
-    });
+      if (
+        !value.senderId ||
+        value.eventType !== "m.room.encrypted" ||
+        !content?.ciphertext?.[ownKey]
+      ) {
+        unreadable.push(item);
+        continue;
+      }
+      addressed.push(item);
+      events.push({ sender: matrixUser(value.senderId), type: value.eventType, content });
+    }
+    // この端末の鍵では開けないと分かっている封筒。残すと受信箱が詰まる。
+    if (unreadable.length) void this.deleteLetters(unreadable).catch(() => {});
     const count = await this.oneTimeCount(false);
-    const processed = await this.exclusive(() =>
-      this.machine.receiveSyncChanges(
-        JSON.stringify(events),
-        new DeviceLists([], []),
-        new Map([["signed_curve25519", count]]),
-        // 渡すと、エンジンが fallback key を作って週1回入れ替える。
-        new Set(["signed_curve25519"]),
-        settings(),
-      ),
-    );
+    const absorb = (batch: typeof events) =>
+      this.exclusive(() =>
+        this.machine.receiveSyncChanges(
+          JSON.stringify(batch),
+          new DeviceLists([], []),
+          new Map([["signed_curve25519", count]]),
+          // 渡すと、エンジンが fallback key を作って週1回入れ替える。
+          new Set(["signed_curve25519"]),
+          settings(),
+        ),
+      );
+    const processed: unknown[] = [];
+    // 空でも1回は通す。鍵の在庫が減ったことを、エンジンはここで知る。
+    for (let start = 0; start === 0 || start < events.length; start += 200) {
+      const batch = events.slice(start, start + 200);
+      try {
+        processed.push(...(await absorb(batch)));
+      } catch (error) {
+        if (this.closed || batch.length < 2) throw error;
+        // 1通の壊れた封筒のために、ほかの鍵まで失わない。
+        for (const event of batch) processed.push(...(await absorb([event]).catch(() => [])));
+      }
+    }
     for (const item of processed)
       if (item instanceof DecryptedToDeviceEvent) {
         const event = JSON.parse(item.rawEvent);
@@ -653,10 +818,6 @@ export class WebCrypto {
             window.dispatchEvent(new Event("rinowa-history-retry"));
           }
       }
-    if (events.length) {
-      this.keyRevision++;
-      window.dispatchEvent(new Event("rinowa-room-keys"));
-    }
     // 最初に見たものは、再読み込みをまたいでも残す。受け取ってから保存するまでに
     // 落ちても、会話の鍵の唯一の写しを失わないように。
     const ledgerKey = `rinowa-web-mailbox:${this.uid}:${this.device}`;
@@ -666,17 +827,17 @@ export class WebCrypto {
     const current = addressed.map((item) => item.id);
     assertActiveOwner(this.uid);
     localStorage.setItem(ledgerKey, JSON.stringify(current));
-    const removable = addressed.filter((item) => prior.has(item.id));
-    for (let start = 0; start < removable.length; start += 400) {
-      const batch = writeBatch(db);
-      removable
-        .slice(start, start + 400)
-        .forEach((item) => batch.delete(item.ref));
-      void batch.commit().catch(() => {});
+    void this.deleteLetters(addressed.filter((item) => prior.has(item.id))).catch(() => {});
+    if (current.some((id) => !prior.has(id))) {
+      // 封筒を送ってきた相手とは、もうやり取りできる。
+      for (const item of addressed)
+        for (const key of this.withoutSession)
+          if (key.startsWith(`${item.data().senderId}:`)) this.withoutSession.delete(key);
+      this.keyRevision++;
+      window.dispatchEvent(new Event("rinowa-room-keys"));
     }
     void this.cacheNotificationKeys().catch(() => {});
   }
-
 
   encrypt(
     conversationId: string,
@@ -754,13 +915,19 @@ export class WebCrypto {
     )) as Outgoing[];
     if (shares.length) this.keyRevision++;
     for (const share of shares) await this.dispatch(share);
-    for (const uid of members.filter((id) => id !== this.uid)) {
+    const others = members.filter((id) => id !== this.uid);
+    let reachable = 0;
+    for (const uid of others) {
       const devices = await this.exclusive(() =>
         this.machine.getUserDevices(new UserId(matrixUser(uid)), 10),
       );
-      if (!devices.devices().length)
-        throw new Error("相手の暗号鍵がまだ登録されていません");
+      reachable += devices
+        .devices()
+        .filter((device) => !this.withoutSession.has(`${uid}:${device.deviceId.toString()}`)).length;
     }
+    // グループでは、まだ準備のできていない1人のために全員への送信を止めない。
+    // 誰一人読めないなら送らない。封をしても、あとから読めるようにする方法が無い。
+    if (others.length && !reachable) throw new PeerNotReadyError();
     if (revision === this.deviceRevision)
       this.prepared.set(signature, Date.now());
   }
@@ -835,9 +1002,14 @@ export class WebCrypto {
   fingerprint() {
     return {
       id: this.device,
-      key: this.machine.identityKeys.ed25519.toBase64(),
+      key: this.identityEd25519(),
       trusted: true,
     };
+  }
+
+  /** 持っている会話の鍵の数。鍵が増えたかどうかを知るためだけに使う。 */
+  roomKeyCount() {
+    return this.exclusive(async () => (await this.machine.roomKeyCounts()).total);
   }
 
   exportBackupKeys(password: string) {
@@ -863,11 +1035,15 @@ export class WebCrypto {
   async startHistorySync() {
     this.loadHistorySent();
     this.historyStops.push(
-      onSnapshot(
-        query(this.inbox(this.uid), where("recipientDeviceId", "==", this.device)),
-        () => {
-          void this.receive().catch(() => {});
-        },
+      keepListening((alive, failed) =>
+        onSnapshot(
+          query(this.inbox(this.uid), where("recipientDeviceId", "==", this.device)),
+          () => {
+            alive();
+            void this.receive().catch(() => {});
+          },
+          failed,
+        ),
       ),
     );
     void this.receive().catch(() => {});
@@ -892,22 +1068,33 @@ export class WebCrypto {
       }
     };
     this.historyStops.push(
-      onSnapshot(
-        query(
-          collection(db, "users", this.uid, "settings"),
-          where("kind", "==", HISTORY_KIND),
+      keepListening((alive, failed) =>
+        onSnapshot(
+          query(
+            collection(db, "users", this.uid, "settings"),
+            where("kind", "==", HISTORY_KIND),
+          ),
+          () => {
+            alive();
+            void synchronize();
+          },
+          failed,
         ),
-        () => {
-          void synchronize();
-        },
       ),
     );
     // 依頼が、依頼した端末の公開鍵より先に届くことがある。
     // 定期のやり直しを待たず、その端末が見えたらすぐにやり直す。
     this.historyStops.push(
-      onSnapshot(this.devices(this.uid), () => {
-        void synchronize();
-      }),
+      keepListening((alive, failed) =>
+        onSnapshot(
+          this.devices(this.uid),
+          () => {
+            alive();
+            void synchronize();
+          },
+          failed,
+        ),
+      ),
     );
     const bootstrap = async () => {
       await this.transport(() => this.pump());
@@ -945,7 +1132,7 @@ export class WebCrypto {
             kind: HISTORY_KIND,
             device: this.device,
             request,
-            curve25519: this.machine.identityKeys.curve25519.toBase64(),
+            curve25519: this.identityCurve(),
             createdAt: serverTimestamp(),
           },
         );
@@ -986,7 +1173,7 @@ export class WebCrypto {
           this.historySent.get(value.device) !== value.request,
       );
     if (!pending.length) return;
-    const plans = await this.transport(async () => {
+    const authorized = await this.transport(async () => {
       const self = new UserId(matrixUser(this.uid));
       const counts = await this.keyCounts();
       await this.exclusive(() =>
@@ -1011,16 +1198,19 @@ export class WebCrypto {
           this.machine.getUserDevices(new UserId(matrixUser(this.uid)), 10),
         )
       ).devices();
-      const verified = pending.filter((value) =>
-        devices.some(
+      // 鍵を公開できるのは確認済みの端末だけ（Rules が見る）。ここまで残った要求は、公開鍵が一致した確認済みの端末のもの。
+      return pending.flatMap((value) => {
+        const device = devices.find(
           (device) =>
             device.deviceId.toString() === value.device &&
             device.curve25519Key?.toBase64() === value.curve25519,
-        ),
-      );
-      // 鍵を公開できるのは確認済みの端末だけ（Rules が見る）。ここまで残った要求は、公開鍵が一致した確認済みの端末のもの。
-      const authorized = verified;
-      if (!authorized.length) return [];
+        );
+        return device ? [{ value, device }] : [];
+      });
+    });
+    if (!authorized.length) return;
+    // 鍵の書き出しは時間がかかる。送信の列の外で行い、その間も送れるようにする。
+    const plans = await (async () => {
       const password = Array.from(
         crypto.getRandomValues(new Uint8Array(32)),
         (b) => b.toString(16).padStart(2, "0"),
@@ -1035,26 +1225,15 @@ export class WebCrypto {
       const total = Math.ceil(file.length / HISTORY_CHUNK);
       if (total > HISTORY_LIMIT)
         throw new Error("履歴の同期サイズが上限を超えました");
-      return authorized.flatMap((value) => {
-        const device = devices.find(
-          (device) =>
-            device.deviceId.toString() === value.device &&
-            device.curve25519Key?.toBase64() === value.curve25519,
-        );
-        return device
-          ? [
-              {
-                value,
-                device,
-                transfer: crypto.randomUUID(),
-                file,
-                password,
-                total,
-              },
-            ]
-          : [];
-      });
-    });
+      return authorized.map(({ value, device }) => ({
+        value,
+        device,
+        transfer: crypto.randomUUID(),
+        file,
+        password,
+        total,
+      }));
+    })();
     for (const { value, device, transfer, file, password, total } of plans) {
       for (let index = 0; index < total; index++) {
         const encrypted = await this.exclusive(() =>
@@ -1144,11 +1323,9 @@ export class WebCrypto {
     this.historyParts.clear();
     this.deviceWatches.forEach((stop) => stop());
     this.deviceWatches.clear();
-    return (this.closing = Promise.allSettled([
-      this.queue,
-      this.transportQueue,
-      this.receiving,
-    ]).then(() => {
+    // 待つのは、いま動いている暗号の処理だけ。通信の返事は待たない。圏外だと返事は来ず、
+    // 保管庫の鍵を握ったままになって、ログインし直しても開けなくなる。
+    return (this.closing = this.queue.then(() => {
       try {
         this.machine.close();
       } finally {

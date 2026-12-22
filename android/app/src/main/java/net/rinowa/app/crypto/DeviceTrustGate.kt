@@ -47,14 +47,27 @@ internal class DeviceTrustGate(
     private suspend fun currentSecret(): String =
         withContext(Dispatchers.IO) { store.secret(device, curve) }
 
-    /** 一覧に出す名前だけをサーバーへ伝える。失敗しても使い続けてよい（次の起動でまた伝える）。 */
-    suspend fun describe() {
+    /**
+     * 名前を伝え、サーバーでも確認済みかを聞く。
+     *
+     * 記録が無くなっていれば、鍵を公開できず、誰からも届かない端末になっている。記録が1台も無いアカウントでは、
+     * ここで合言葉が新しく発行されるので、必ず保存する。
+     */
+    suspend fun recheck(): Boolean {
+        val reply = verification.statusWithSecret(device, curve, ed25519)
+        if (reply.verified && reply.secret.isNotEmpty()) remember(reply.secret)
+        return reply.verified
+    }
+
+    /** [recheck] と同じ。つながらないときは、確認済みのまま使い続けてよい。 */
+    suspend fun describe(): Boolean {
         try {
-            verification.status(device, curve, ed25519)
+            return recheck()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             CryptoProblems.record("device/describe", failure)
+            return true
         }
     }
 
@@ -71,6 +84,21 @@ internal class DeviceTrustGate(
 
     suspend fun unregisterPush(pushDevice: String): Boolean =
         verification.unregisterPush(device, curve, pushDevice, currentSecret())
+
+    /**
+     * 端末の記録を消せる状態か。何かを消し始める前に呼ぶ。
+     * 前回の退会が途中で止まっていると、この端末の記録ごと消えている。聞き直せば、サーバーが登録し直す。
+     */
+    suspend fun canErase(): Boolean = canList() || (recheck() && canList())
+
+    private suspend fun canList(): Boolean =
+        try {
+            list()
+            true
+        } catch (refused: DeviceVerificationException) {
+            if (refused.status != 403) throw refused
+            false
+        }
 
     suspend fun eraseAccountDevices(): Boolean =
         verification.eraseAccountDevices(device, curve, currentSecret())

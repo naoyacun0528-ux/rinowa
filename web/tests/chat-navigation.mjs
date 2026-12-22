@@ -23,13 +23,13 @@ try {
       window.deps = deps;
       const { auth, db } = await import('/app/src/firebase.ts');
       if (!auth.emulatorConfig) throw new Error('Local emulators required');
-      const { signInAnonymously } = await import(deps.auth), { doc, setDoc, Bytes, serverTimestamp } = await import(deps.firestore);
-      const user = (await signInAnonymously(auth)).user;
+      const { signInWithCredential, GoogleAuthProvider } = await import(deps.auth), { doc, setDoc, Bytes, serverTimestamp } = await import(deps.firestore);
+      const user = (await signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true })))).user;
       await setDoc(doc(db, 'users', user.uid), { displayName: index ? 'Navigation receiver' : 'Navigation sender', inviteCode: 'SYNTHETIC' });
       await setDoc(doc(db, 'users', user.uid, 'public', 'photo'), { bytes: Bytes.fromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aG1cAAAAASUVORK5CYII='), updatedAt: serverTimestamp() });
       localStorage.setItem(`rinowa-setup-step:${user.uid}`, 'done');
       const { WebCrypto } = await import('/app/src/crypto.ts');
-      window.engine = await WebCrypto.open(user.uid); await window.engine.pump();
+      window.engine = await WebCrypto.open(user.uid); await window.engine.ensureTrusted(); await window.engine.pump();
       return user.uid;
     }, { index, deps }));
   }

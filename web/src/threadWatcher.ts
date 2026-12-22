@@ -17,6 +17,7 @@ import { db } from "./firebase";
 import { loadArchive } from "./localArchive";
 import { parseEnvelope, type Envelope } from "./MessageBody";
 import { updateOutbox, type OutgoingMessage } from "./outbox";
+import { keepListening } from "./resilience";
 import { advanceReadReceipt, mergeReadPositions } from "./readReceipt";
 import {
   loadReadPositions,
@@ -113,10 +114,15 @@ export function watchThread({
         setMessageView({ conversation: current.id, rows });
     })
     .catch(() => {});
-  const unsubscribeReads = onSnapshot(
+  // 1回の切断は黙ってつなぎ直す。続くときだけ知らせる。
+  const report = (label: string) => (e: Error, attempt: number) => {
+    if (alive && attempt > 1) setError(`${label}${displayError(e)}`);
+  };
+  const unsubscribeReads = keepListening((connected, failed) => onSnapshot(
     collection(reference, "reads"),
     { includeMetadataChanges: true },
     (result) => {
+      connected();
       if (!alive) return;
       const values = Object.fromEntries(
         result.docs.map((item) => [
@@ -156,8 +162,8 @@ export function watchThread({
         void render();
       }
     },
-    (e) => setError(displayError(e)),
-  );
+    failed,
+  ), report(""));
   const performRender = async () => {
     await hydrated;
     if (!alive || !receivedSnapshot) return;
@@ -356,8 +362,20 @@ export function watchThread({
       : incoming;
     void render();
   };
-  const unsubscribe = onSnapshot(messageQuery, acceptRows, (e) =>
-    setError(`メッセージ: ${displayError(e)}`),
+  // 保存分から届いた結果が、サーバーの確かな結果に変わった知らせも受ける。受けないと、
+  // まだ1通もない会話を開き直したとき、「空で確定した」と分からず、読み込み中のままになる。
+  const unsubscribe = keepListening(
+    (connected, failed) =>
+      onSnapshot(
+        messageQuery,
+        { includeMetadataChanges: true },
+        (result) => {
+          connected();
+          acceptRows(result);
+        },
+        failed,
+      ),
+    report("メッセージ: "),
   );
   const restored = (event: Event) => {
     if (event.type === "rinowa-archive-restored")

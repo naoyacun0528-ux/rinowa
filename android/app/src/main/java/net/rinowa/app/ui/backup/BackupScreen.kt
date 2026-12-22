@@ -120,6 +120,8 @@ fun BackupScreen(
         }
     }
 
+    androidx.activity.compose.BackHandler(enabled = step != Step.Overview) { back() }
+
     Column(
         modifier =
             Modifier.fillMaxSize()

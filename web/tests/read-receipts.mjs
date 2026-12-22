@@ -14,11 +14,11 @@ try {
   page.on('request', request => { if (request.url().includes('/Listen/channel')) listens++; });
   await page.evaluate(async deps => {
     const { auth, db } = await import('/app/src/firebase.ts');
-    const { signInAnonymously } = await import(deps.auth);
+    const { signInWithCredential, GoogleAuthProvider } = await import(deps.auth);
     const sdk = await import(deps.firestore);
-    const user = (await signInAnonymously(auth)).user;
+    const user = (await signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true })))).user;
     const room = `receipt-fixture-${Date.now()}`;
-    await sdk.setDoc(sdk.doc(db, 'conversations', room), { type: 'direct', title: 'Synthetic receipts', memberIds: [user.uid, 'synthetic-receipt-peer'], acceptedBy: [user.uid], lastMessageAt: sdk.Timestamp.now() });
+    await sdk.setDoc(sdk.doc(db, 'conversations', room), { type: 'direct', title: 'Synthetic receipts', memberIds: [user.uid, 'synthetic-receipt-peer'], acceptedBy: [user.uid], createdAt: sdk.serverTimestamp(), updatedAt: sdk.serverTimestamp(), lastMessageAt: sdk.serverTimestamp(), lastMessage: null });
     window.receiptFixture = { user, sdk, db, room, reference: sdk.doc(db, 'conversations', room, 'reads', user.uid), helper: (await import('/app/src/readReceipt.ts')).advanceReadReceipt };
   }, deps);
   const before = listens;

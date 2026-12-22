@@ -9,7 +9,6 @@ import {
   collection,
   doc,
   getDoc,
-  getDocFromServer,
   getDocFromCache,
   serverTimestamp,
   updateDoc,
@@ -37,21 +36,21 @@ import { Account } from "./Account";
 import { Safety } from "./Safety";
 import { Stickers } from "./Stickers";
 import { Calls } from "./Calls";
-import { notifyPeers } from "./notifications";
 import { GettingStarted } from "./GettingStarted";
 import { Avatar } from "./Avatar";
 import { PeerProfile } from "./PeerProfile";
 import { PhotoEditor } from "./PhotoEditor";
 import { ChatMessage } from "./ChatMessage";
-import { ThreadSync, awaitingText } from "./ThreadSync";
+import { SyncingPreview, ThreadSync, awaitingText } from "./ThreadSync";
 import { loadHiddenBefore, saveHiddenBefore } from "./hiddenUnreadable";
 import { SendButton } from "./SendButton";
 import { formatDay, formatTime, formatListTime, dayKey } from "./format";
 import { BrandMark } from "./BrandMark";
 import { StartupSplash } from "./StartupSplash";
 import { SuspendedScreen, useSuspended } from "./Suspension";
-import { loadOutbox, updateOutbox, type OutgoingMessage } from "./outbox";
-import { commitMessage } from "./messageCommit";
+import { loadOutbox, type OutgoingMessage } from "./outbox";
+import { resumable, SendQueue } from "./sendQueue";
+import { BrokenScreen, ErrorBoundary } from "./ErrorBoundary";
 import { AuthScreen, VerifyEmail, EmailAction } from "./AuthScreen";
 import { useAuthorizedAccount } from "./useAuthorizedAccount";
 import { accountMail, clientConfig, defaultClientConfig } from "./accountSetup";
@@ -232,7 +231,6 @@ function App() {
     confirmingRetractions,
   ]);
   const [outbox, setOutbox] = useState<OutgoingMessage[]>([]);
-  const activeSends = useRef(new Set<string>());
   const activeOwner = useRef<string | undefined>(undefined);
   const decrypted = useRef(
     new Map<string, { ciphertext: string; content: Envelope }>(),
@@ -301,8 +299,14 @@ function App() {
     let alive = true;
     loadOutbox(user.uid)
       .then((rows) => {
+        // 書いたばかりのものは続きから送る（下の resume）。古いものは、押されるまで送らない。
         if (alive)
-          setOutbox(rows.map((row) => ({ ...row, delivery: "failed" })));
+          setOutbox((previous) => [
+            ...rows
+              .filter((row) => !previous.some((item) => item.id === row.id))
+              .map((row) => ({ ...row, delivery: resumable(row) ? "sending" : "failed" }) as OutgoingMessage),
+            ...previous,
+          ]);
       })
       .catch(() => {
         if (alive) setError("送信待ちのメッセージを読み込めませんでした");
@@ -333,8 +337,19 @@ function App() {
     navigator.serviceWorker?.addEventListener("message", open);
     return () => navigator.serviceWorker?.removeEventListener("message", open);
   }, [chats]);
+  // 書きかけの文は会話ごとに残す。別の会話を見て戻っただけで消さない。
+  const drafts = useRef(new Map<string, string>());
+  const draftNow = useRef("");
+  draftNow.current = draft;
   useEffect(() => {
-    setDraft("");
+    const id = current?.id;
+    setDraft((id && drafts.current.get(id)) || "");
+    return () => {
+      if (id) drafts.current.set(id, draftNow.current);
+    };
+  }, [current?.id]);
+  useEffect(() => () => drafts.current.clear(), [user?.uid]);
+  useEffect(() => {
     setReply(null);
     setReactionTarget(null);
     setMessageLimit(RECENT_THREAD_MESSAGES);
@@ -425,6 +440,10 @@ function App() {
     const admit = (engine: WebCrypto) => {
       setGateEngine(null);
       setCryptoEngine(engine);
+      // 保存期限の対象から外してもらう。外れないと、しばらく使わない間にブラウザが鍵ごと消し、
+      // 履歴を読めない「新しい端末」に戻る。Firefox は許可を尋ねる画面が出るので頼まない。
+      if (!/firefox/i.test(navigator.userAgent))
+        void navigator.storage?.persist?.().catch(() => {});
       // 別の端末から取り消されたら、読み込み直してメールの確認に戻す。
       stopRevocation?.();
       stopRevocation = engine.watchRevocation(() => location.reload());
@@ -433,13 +452,17 @@ function App() {
       });
     };
     admitRef.current = admit;
-    WebCrypto.open(user.uid)
+    const busy = "別のタブでRinowaを開いています。そのタブを閉じると、ここで続けられます。";
+    WebCrypto.open(user.uid, () => {
+      if (alive) setError(busy);
+    })
       .then(async (engine) => {
         opened = engine;
         if (!alive) {
           engine.close();
           return;
         }
+        setError((previous) => (previous === busy ? "" : previous));
         // 確認済みの端末だけがアプリに入れる。
         await engine.ensureTrusted();
         if (!alive) return;
@@ -619,7 +642,7 @@ function App() {
   }
 
   async function send() {
-    if (!user || !current || !cryptoEngine || !draft.trim() || busy) return;
+    if (!user || !current || !cryptoEngine || !draft.trim()) return;
     const text = draft.trim().slice(0, 4000);
     setDraft("");
     setReply(null);
@@ -648,193 +671,97 @@ function App() {
     const payload = reply
       ? { ...content, r: { id: reply.id, name, excerpt: replyPreview(reply) } }
       : content;
-    const row: OutgoingMessage = {
-      id: doc(collection(db, "conversations", current.id, "messages")).id,
-      owner: user.uid,
-      conversation: current.id,
-      members: [...current.members],
-      content: payload,
+    followMessages.current = true;
+    await queueMessage(current, payload, {
+      ...(reply ? { replyToId: reply.id, replyToName: name } : {}),
+    });
+  }
+
+  const engineRef = useRef<WebCrypto | null>(null);
+  engineRef.current = cryptoEngine;
+  // アカウントごとに1本。前の人の書きかけが、次の人の画面で動かないように。
+  const sendQueue = useMemo(
+    () =>
+      new SendQueue({
+        engine: () => engineRef.current,
+        owner: () => activeOwner.current,
+        changed: (row) => {
+          if (activeOwner.current !== row.owner) return;
+          setOutbox((previous) =>
+            previous.some((item) => item.id === row.id)
+              ? previous.map((item) => (item.id === row.id ? row : item))
+              : [...previous, row],
+          );
+        },
+        sealed: (row) =>
+          decrypted.current.set(`${row.conversation}:${row.id}`, {
+            ciphertext: row.ciphertext!,
+            content: row.content,
+          }),
+      }),
+    [user?.uid],
+  );
+  useEffect(() => () => sendQueue.close(), [sendQueue]);
+
+  function queueMessage(
+    chat: { id: string; members: string[] },
+    content: Envelope,
+    extra: Partial<OutgoingMessage> = {},
+  ) {
+    return sendQueue.send({
+      id: doc(collection(db, "conversations", chat.id, "messages")).id,
+      owner: user!.uid,
+      conversation: chat.id,
+      members: [...chat.members],
+      content,
       sentAt: Date.now(),
       delivery: "sending",
-      ...(reply ? { replyToId: reply.id, replyToName: name } : {}),
-    };
-    followMessages.current = true;
-    setOutbox((previous) => [...previous, row]);
-    await deliver(row);
+      ...extra,
+    });
   }
 
-  async function deliver(original: OutgoingMessage, retry = false) {
-    if (
-      !cryptoEngine ||
-      original.owner !== user?.uid ||
-      activeSends.current.has(original.id)
-    )
-      return;
-    activeSends.current.add(original.id);
-    const controller = new AbortController();
-    const suspend = () => {
-      if (document.visibilityState !== "visible") controller.abort();
-    };
-    document.addEventListener("visibilitychange", suspend);
-    let row: OutgoingMessage = {
-      ...original,
-      delivery: "sending",
-      notificationPending: true,
-    };
-    setOutbox((previous) =>
-      previous.map((item) => (item.id === row.id ? row : item)),
-    );
-    try {
-      await updateOutbox(row.owner, (previous) => [
-        ...previous.filter((item) => item.id !== row.id),
-        row,
-      ]);
-      const conversation = doc(db, "conversations", row.conversation),
-        reference = doc(conversation, "messages", row.id);
-      // タブを閉じる前に、返信がサーバーに届いていたかもしれない。やり直すときは
-      // 同じIDを使って先に確かめ、元の時刻を保つ。
-      if (retry) {
-        // 通信が悪いときに、ここで止まらない。確かめられなければ、送信側が同じIDで確かめる。
-        const existing = await Promise.race([
-          getDocFromServer(reference).catch(() => null),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000)),
-        ]);
-        if (existing?.exists()) {
-          if (existing.data().senderId !== row.owner)
-            throw new Error("送信済みメッセージを確認できませんでした");
-          row = {
-            ...row,
-            acknowledgedAt: existing.data().sentAt?.toMillis?.() || row.sentAt,
-          };
+  // 閉じている間に止まった送信と通知の続き。開いたとき、画面に戻ったとき、回線が戻ったときに動かす。
+  const settled = useRef(new Set<string>());
+  useEffect(() => {
+    if (!user || !cryptoEngine) return;
+    const resume = () => {
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      for (const row of outbox) {
+        if (row.owner !== user.uid || sendQueue.busy(row.id)) continue;
+        if (row.acknowledgedAt) {
+          if (row.notificationPending) void sendQueue.notify(row).catch(() => {});
+        } else if (!settled.current.has(row.id)) {
+          // 自動でやり直すのは1回だけ。あとは「再送」で。
+          settled.current.add(row.id);
+          if (resumable(row)) void sendQueue.send(row).catch(() => {});
+          else {
+            if (row.delivery === "sending")
+              setOutbox((previous) =>
+                previous.map((item) => (item.id === row.id ? { ...item, delivery: "failed" } : item)),
+              );
+            void sendQueue.settle(row).catch(() => {});
+          }
         }
       }
-      if (!row.acknowledgedAt) {
-        row = {
-          ...row,
-          ciphertext:
-            row.ciphertext ||
-            (await cryptoEngine.encrypt(
-              row.conversation,
-              row.members,
-              JSON.stringify(row.content),
-            )),
-        };
-        if (activeOwner.current !== row.owner)
-          throw new Error("送信するアカウントが変更されました");
-        decrypted.current.set(`${row.conversation}:${row.id}`, {
-          ciphertext: row.ciphertext!,
-          content: row.content,
-        });
-        await updateOutbox(row.owner, (previous) => [
-          ...previous.filter((item) => item.id !== row.id),
-          row,
-        ]);
-        controller.signal.throwIfAborted();
-        if (document.visibilityState !== "visible")
-          throw new Error("送信前に画面を閉じました。再送してください");
-        row = {
-          ...row,
-          acknowledgedAt: await commitMessage(row, controller.signal),
-        };
-      }
-      await updateOutbox(row.owner, (previous) => [
-        ...previous.filter((item) => item.id !== row.id),
-        row,
-      ]);
-      setOutbox((previous) =>
-        previous.map((item) => (item.id === row.id ? row : item)),
-      );
-      // 通知に失敗しても、届いたことが確定した送信を失敗に戻さない。
-      void finishNotification(row).catch(() => {});
-    } catch (error) {
-      const failed: OutgoingMessage = { ...row, delivery: "failed" };
-      setOutbox((previous) =>
-        previous.map((item) => (item.id === row.id ? failed : item)),
-      );
-      await updateOutbox(row.owner, (previous) => [
-        ...previous.filter((item) => item.id !== row.id),
-        failed,
-      ]).catch(() => {});
-      throw error;
-    } finally {
-      document.removeEventListener("visibilitychange", suspend);
-      activeSends.current.delete(row.id);
-    }
-  }
-
-  const notifying = useRef(new Set<string>());
-  async function finishNotification(original: OutgoingMessage) {
-    if (
-      notifying.current.has(original.id) ||
-      original.owner !== activeOwner.current
-    )
-      return;
-    notifying.current.add(original.id);
-    try {
-      let row = original;
-      if (!row.acknowledgedAt) {
-        const existing = await getDocFromServer(
-          doc(db, "conversations", row.conversation, "messages", row.id),
-        );
-        if (!existing.exists() || existing.data().senderId !== row.owner)
-          return;
-        row = {
-          ...row,
-          acknowledgedAt: existing.data().sentAt?.toMillis?.() || row.sentAt,
-        };
-        await updateOutbox(row.owner, (previous) =>
-          previous.map((item) => (item.id === row.id ? row : item)),
-        );
-        if (activeOwner.current === row.owner)
-          setOutbox((previous) =>
-            previous.map((item) => (item.id === row.id ? row : item)),
-          );
-      }
-      await notifyPeers(row.conversation, "message", "", row.id);
-      await updateOutbox(row.owner, (previous) =>
-        previous.filter((item) => item.id !== row.id),
-      );
-      if (activeOwner.current === row.owner)
-        setOutbox((previous) => previous.filter((item) => item.id !== row.id));
-    } finally {
-      notifying.current.delete(original.id);
-    }
-  }
-  useEffect(() => {
-    let alive = true;
-    const flush = () => {
-      if (
-        !alive ||
-        !user ||
-        document.visibilityState !== "visible" ||
-        !navigator.onLine
-      )
-        return;
-      for (const row of outbox)
-        if (
-          row.owner === user.uid &&
-          row.notificationPending &&
-          !activeSends.current.has(row.id)
-        )
-          void finishNotification(row).catch(() => {});
     };
-    flush();
-    window.addEventListener("online", flush);
-    window.addEventListener("pageshow", flush);
-    document.addEventListener("visibilitychange", flush);
+    resume();
+    const timer = setInterval(resume, 30000);
+    window.addEventListener("online", resume);
+    window.addEventListener("pageshow", resume);
+    document.addEventListener("visibilitychange", resume);
     return () => {
-      alive = false;
-      window.removeEventListener("online", flush);
-      window.removeEventListener("pageshow", flush);
-      document.removeEventListener("visibilitychange", flush);
+      clearInterval(timer);
+      window.removeEventListener("online", resume);
+      window.removeEventListener("pageshow", resume);
+      document.removeEventListener("visibilitychange", resume);
     };
-  }, [user?.uid, outbox]);
+  }, [user?.uid, cryptoEngine, outbox, sendQueue]);
 
   function retrySend(id: string) {
     const row = outbox.find((item) => item.id === id);
     if (row)
-      void deliver(row, true).catch(() =>
-        setError("送信できませんでした。接続を確認して再送してください。"),
+      void sendQueue.send(row).catch((error) =>
+        setError(`送信できませんでした: ${displayError(error)}`),
       );
   }
 
@@ -925,7 +852,10 @@ function App() {
         };
       } else throw new Error("写真または動画を選んでください");
       signal.throwIfAborted();
-      await sendEnvelope(content);
+      // ファイルは送り終えた。本文が届くまで入力欄をふさがない。
+      void sendEnvelope(content).catch((e) =>
+        setError(`送信できませんでした: ${displayError(e)}`),
+      );
       setReply(null);
       setPhotoFile(null);
     } catch (e) {
@@ -1007,6 +937,7 @@ function App() {
       setStoragePaused(true);
       mediaAbort.current?.abort();
       decrypted.current.clear();
+      drafts.current.clear();
       setDraft("");
       setOutbox([]);
       setMessageView(null);
@@ -1179,7 +1110,7 @@ function App() {
                         ? chatPreviews[chat.id]?.text ||
                           (chat.lastAt < hiddenBefore
                             ? "表示できるメッセージはありません"
-                            : "同期中…")
+                            : <SyncingPreview key={chat.lastAt} />)
                         : chat.preview) || "会話をはじめましょう"
                     : "招待が届いています"}
                 </span>
@@ -1232,6 +1163,7 @@ function App() {
             current={page === "chats" ? current : null}
             engine={cryptoEngine}
             onError={setError}
+            onRecord={(chat, content) => void queueMessage(chat, content, { silent: true }).catch(() => {})}
           />
         )}
         {error && (
@@ -1440,6 +1372,9 @@ function App() {
                     <MarkedQuery.Provider
                       value={searchMark?.id === message.id ? searchMark.query : ""}
                     >
+                    <ErrorBoundary
+                      fallback={<div className="retracted-notice">このメッセージは表示できません</div>}
+                    >
                     <ChatMessage
                       message={message}
                       outgoing={message.senderId === user.uid}
@@ -1497,6 +1432,7 @@ function App() {
                       onRetry={() => retrySend(message.id)}
                       animateArrival={message.sentAt >= animationStart.current}
                     />
+                    </ErrorBoundary>
                     </MarkedQuery.Provider>
                   </React.Fragment>
                 ))}
@@ -1618,8 +1554,7 @@ function App() {
                 disabled={
                   !cryptoEngine ||
                   !current.accepted.includes(user.uid) ||
-                  !draft.trim() ||
-                  busy
+                  !draft.trim()
                 }
               />
             </form>
@@ -1655,6 +1590,8 @@ createRoot(document.getElementById("root")!).render(
       }}
     />
   ) : (
-    <App />
+    <ErrorBoundary fallback={<BrokenScreen />}>
+      <App />
+    </ErrorBoundary>
   ),
 );

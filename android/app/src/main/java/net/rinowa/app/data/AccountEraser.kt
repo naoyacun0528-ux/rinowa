@@ -31,6 +31,7 @@ internal class AccountEraser(
                         ErasureStep(ErasurePart.THREADS) {
                             threadCache.erase(owner)
                             MessageSearchIndex.erase(context, owner)
+                            OutboxFile(context).erase(owner)
                         },
                         ErasureStep(ErasurePart.RESTORED) { restoredHistory.erase(owner) },
                         ErasureStep(ErasurePart.SNAPSHOT) {

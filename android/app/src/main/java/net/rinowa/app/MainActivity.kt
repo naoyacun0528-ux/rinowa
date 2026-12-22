@@ -64,14 +64,15 @@ class MainActivity : ComponentActivity() {
         // （RinowaApp を参照）。
         RinowaMessagingService.ensureChannel(this)
         OngoingCallService.ensureChannel(this)
-        pendingConversationId = intent.conversationId()
+        // 作り直しでは、同じ intent がもう一度届く。読み直すと、閉じた会話へ勝手に戻る。
+        pendingConversationId =
+            if (savedInstanceState == null) intent.conversationId()
+            else savedInstanceState.getString(PENDING_CONVERSATION)
         handleHangUp(intent)
 
         // 浮き窓から消音したら浮き窓のボタンも変わる必要があり、通話を終えたら
         // 窓自体が消える必要がある。
-        CallPresence.onChanged = {
-            if (CallPresence.videoActive) refreshPipActions() else leavePipIfCallEnded()
-        }
+        CallPresence.onChanged = callChanged
 
         setContent {
             CompositionLocalProvider(LocalInPictureInPicture provides inPictureInPicture) {
@@ -86,6 +87,21 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    private val callChanged: () -> Unit = {
+        if (CallPresence.videoActive) refreshPipActions() else leavePipIfCallEnded()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(PENDING_CONVERSATION, pendingConversationId)
+    }
+
+    /** ダークモードの切り替えなどでは作り直さない。書きかけの文や開いている画面が消えるため。 */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
     }
 
     /**
@@ -240,7 +256,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         // 破棄された Activity をシングルトンから触れる状態にしておかない。
-        if (CallPresence.onChanged != null) CallPresence.onChanged = null
+        // 新しい Activity が先に作られていたら、そちらの分は消さない。
+        if (CallPresence.onChanged === callChanged) CallPresence.onChanged = null
         super.onDestroy()
     }
 
@@ -264,6 +281,8 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 }
+
+private const val PENDING_CONVERSATION = "pendingConversation"
 
 private fun Intent?.conversationId(): String? =
     this?.getStringExtra(RinowaMessagingService.EXTRA_CONVERSATION_ID)?.takeIf { it.isNotBlank() }

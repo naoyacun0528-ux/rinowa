@@ -50,7 +50,7 @@ class FeedbackViewModel(
     fun refresh() {
         viewModelScope.launch {
             services.feedback.list(me)
-                .onSuccess { items = it }
+                .onSuccess { items = it; error = null }
                 .onFailure { error = "読み込めませんでした。" }
             loading = false
         }

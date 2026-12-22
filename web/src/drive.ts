@@ -104,11 +104,12 @@ export async function uploadDrive(token: string, bytes: Uint8Array<ArrayBuffer>,
     if (bytes.length !== received.length || !expectedHash.every((value, index) => actualHash[index] === value)) throw new Error('保存したバックアップを確認できませんでした。もう一度保存してください。');
   }
   const items = await listDrive(token);
+  const kept = new Set(items);
   for (const item of staleBackups(items)) {
-    try { await request(token, `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(item.id)}`, { method: 'DELETE' }); }
-    catch { return items; } // 新しいバックアップは保存済み。古いものの片付けは次の保存でやり直す。
+    try { await request(token, `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(item.id)}`, { method: 'DELETE' }); kept.delete(item); }
+    catch { break; } // 新しいバックアップは保存済み。古いものの片付けは次の保存でやり直す。
   }
-  return items;
+  return items.filter(item => kept.has(item));
 }
 // アカウント削除で本人が選んだときだけ呼ぶ。1件でも消せなければ失敗にする。
 export async function deleteAllDrive(token: string) {

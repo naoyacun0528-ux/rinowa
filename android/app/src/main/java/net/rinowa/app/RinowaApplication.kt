@@ -62,7 +62,15 @@ class RinowaApplication : Application() {
      *
      * 報告されたのはまさにこの症状で、こちらでは終了が効いて相手には効かなかった。 通話を終わらせることは画面の仕事ではない。
      */
-    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val appScope: CoroutineScope =
+        CoroutineScope(
+            SupervisorJob() +
+                Dispatchers.Main.immediate +
+                // 裏の仕事1つの失敗で、アプリごと落とさない。
+                kotlinx.coroutines.CoroutineExceptionHandler { _, failure ->
+                    CryptoProblems.record("app-scope", failure)
+                }
+        )
 
     /**
      * 暗号エンジンは1つだけ。サインインしたときに開く。
@@ -186,9 +194,11 @@ class RinowaApplication : Application() {
         engineWork =
             appScope.launch(Dispatchers.IO) {
                 launch { opened.roomKeysRevision.collect { services?.messages?.keysChanged() } }
+                launch { services?.messages?.outbox?.resume(me) }
                 launch {
-                    opened.describeDevice()
+                    val trusted = opened.describeDevice()
                     net.rinowa.app.data.StartupClock.mark("DESCRIBE_DONE")
+                    if (!trusted) returnToGate(opened)
                 }
                 // 別の端末から取り消されたら、鍵を使うのをやめて確認画面に戻す。
                 // メールの認証コードで確認し直せば、また使える。
@@ -198,19 +208,7 @@ class RinowaApplication : Application() {
                         me,
                         opened.deviceId,
                     )
-                    opened.forgetTrust()
-                    cryptoLock.withLock {
-                        if (engine === opened) {
-                            engine = null
-                            engineOwner = null
-                            gated = opened
-                            deviceGate.value = opened
-                            admittedDevice.value = null
-                            // 自分を含む、この端末の裏の仕事をまとめて止める。
-                            engineWork?.cancel()
-                            engineWork = null
-                        }
-                    }
+                    returnToGate(opened)
                 }
                 launch {
                     runCatching {
@@ -240,6 +238,22 @@ class RinowaApplication : Application() {
                 net.rinowa.app.data.StartupClock.mark("HISTORY_SYNC_DONE")
             }
         return opened
+    }
+
+    /** 確認済みでなくなった端末を、メールの確認画面に戻す。 */
+    private suspend fun returnToGate(opened: CryptoEngine) {
+        opened.forgetTrust()
+        cryptoLock.withLock {
+            if (engine !== opened) return@withLock
+            engine = null
+            engineOwner = null
+            gated = opened
+            deviceGate.value = opened
+            admittedDevice.value = null
+            // 呼び出し元を含む、この端末の裏の仕事をまとめて止める。
+            engineWork?.cancel()
+            engineWork = null
+        }
     }
 
     lateinit var haptics: RinowaHaptics
@@ -354,6 +368,27 @@ class RinowaApplication : Application() {
                     messageCache = messageCache,
                     restored = restored,
                     threadCache = threadCache,
+                    watchMembers = { me, members -> cryptoEngine(me)?.watchDevices(members) },
+                    outboxStore = net.rinowa.app.data.OutboxFile(this),
+                    notifyPeers = { item ->
+                        services
+                            ?.push
+                            // 本文は載せない。push は自前のサーバーと Google を通る。受け取った端末が、
+                            // 自分でメッセージを取りに行って開く。
+                            ?.notify(
+                                conversationId = item.conversation,
+                                senderName = "",
+                                body = net.rinowa.app.core.model.MessageText("新しいメッセージ"),
+                                messageId = item.id.value,
+                            )
+                            ?.getOrThrow()
+                    },
+                    signedIn = { FirebaseAuth.getInstance().currentUser?.uid == it.value },
+                    onQueued = { owner ->
+                        appScope.launch(Dispatchers.IO) {
+                            net.rinowa.app.notifications.OutboxWorker.schedule(this@RinowaApplication, owner)
+                        }
+                    },
                 )
             services =
                 RinowaServices(
@@ -457,14 +492,13 @@ class RinowaApplication : Application() {
                         ),
                     driveBackups = DriveBackupErasure(driveAuth, driveStore),
                     push = PushSender(FirebaseAuth.getInstance()),
+                    background = appScope,
                     context = this,
                     firestore = firestore,
                     unregisterPushRemote = { owner, pushId ->
                         cryptoEngine(owner)?.unregisterPush(pushId)
                     },
-                    eraseAccountDevicesRemote = { owner ->
-                        cryptoEngine(owner)?.eraseAccountDevices()
-                    },
+                    engine = ::cryptoEngine,
                 )
         }
 

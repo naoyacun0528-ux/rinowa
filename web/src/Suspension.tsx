@@ -13,8 +13,10 @@ export function useSuspended(uid: string | undefined) {
     if (!uid) return;
     return onSnapshot(
       doc(db, "suspended", uid),
+      { includeMetadataChanges: true },
       (snapshot) => {
-        if (snapshot.exists()) setSuspended(uid);
+        // ブラウザに残った古い「停止中」は、いまの状態とは限らない。信じると、解除されても入れない。
+        if (!snapshot.metadata.fromCache && snapshot.exists()) setSuspended(uid);
       },
       () => {},
     );

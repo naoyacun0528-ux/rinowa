@@ -29,16 +29,16 @@ try {
       window.deps = deps;
       const { auth, db } = await import('/app/src/firebase.ts');
       if (!auth.emulatorConfig) throw new Error('Use local emulators only');
-      const { signInAnonymously } = await import(deps.auth), { doc, setDoc, Bytes } = await import(deps.firestore);
+      const { signInWithCredential, GoogleAuthProvider } = await import(deps.auth), { doc, setDoc, Bytes } = await import(deps.firestore);
       const { WebCrypto } = await import('/app/src/crypto.ts');
-      const user = (await signInAnonymously(auth)).user;
+      const user = (await signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true })))).user;
       await setDoc(doc(db, 'users', user.uid), { displayName: index ? 'Sample receiver' : 'Sample sender', statusMessage: 'Synthetic profile', inviteCode: 'SYNTHETIC' });
       const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
       const ctx = canvas.getContext('2d'); ctx.fillStyle = index ? '#ce773b' : '#37795f'; ctx.fillRect(0, 0, 64, 64); ctx.fillStyle = 'white'; ctx.fillRect(18, 18, 28, 28);
       const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg'));
       await setDoc(doc(db, 'users', user.uid, 'public', 'photo'), { bytes: Bytes.fromUint8Array(new Uint8Array(await blob.arrayBuffer())) });
       localStorage.setItem(`rinowa-setup-step:${user.uid}`, 'done'); localStorage.setItem('rinowa-theme', 'dark');
-      window.engine = await WebCrypto.open(user.uid); await window.engine.pump(); return user.uid;
+      window.engine = await WebCrypto.open(user.uid); await window.engine.ensureTrusted(); await window.engine.pump(); return user.uid;
     }, { index, deps }));
   }
   const [sender, page] = pages, room = `responsive-${Date.now()}`, group = `${room}-group`;

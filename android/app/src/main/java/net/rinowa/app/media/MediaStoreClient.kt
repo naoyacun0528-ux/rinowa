@@ -235,6 +235,7 @@ class MediaStoreClient(private val auth: FirebaseAuth) {
             if (expected != null) throw OffsetMismatch(expected)
         }
 
+        if (status in 400..499 && status !in setOf(401, 408, 429)) throw MediaRefused(status)
         if (status !in 200..299) {
             throw IOException("media upload returned " + status + ": " + text.take(200))
         }
@@ -269,6 +270,9 @@ class MediaStoreClient(private val auth: FirebaseAuth) {
         const val TIMEOUT_MS = 30_000
     }
 }
+
+/** サーバーが受け取りを断った。やり直しても同じ答えになる。 */
+class MediaRefused(status: Int) : IOException("media upload refused: " + status)
 
 /**
  * サーバーがすでに持っているところまで読み飛ばす。

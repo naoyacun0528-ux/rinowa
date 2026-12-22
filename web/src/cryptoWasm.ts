@@ -1,5 +1,19 @@
 import { initAsync } from "@matrix-org/matrix-sdk-crypto-wasm";
 
+/** 約8MBあるので、途中で切れやすい。1回の失敗で起動を諦めない。 */
+async function download(url: string): Promise<ArrayBuffer> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new TypeError("Failed to fetch");
+      return await response.arrayBuffer();
+    } catch (error) {
+      if (attempt >= 4) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt));
+    }
+  }
+}
+
 /**
  * 暗号ライブラリ（wasm、約8MB）を読み込む。
  *
@@ -9,7 +23,7 @@ import { initAsync } from "@matrix-org/matrix-sdk-crypto-wasm";
  */
 export async function loadCryptoWasm(url: URL | string) {
   const reference = String(url);
-  const bytes = await (await fetch(reference)).arrayBuffer();
+  const bytes = await download(reference);
   const real = globalThis.fetch;
   // SDK が同じ宛先を取りに来たときだけ、受け取ったバイト列を返す。ほかの通信はそのまま通す。
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>

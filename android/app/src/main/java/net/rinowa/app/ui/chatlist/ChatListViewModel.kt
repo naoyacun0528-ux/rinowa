@@ -71,6 +71,7 @@ class ChatListViewModel(
     private var contactsJob: Job? = null
     private var contactIds = emptySet<UserId>()
     private var warmup: Job? = null
+    private var binding: Job? = null
     private var warmIds = emptyList<ConversationId>()
 
     private data class UnreadMemo(
@@ -178,10 +179,19 @@ class ChatListViewModel(
 
     /** アカウントが分かった時点でプロフィールと招待コードを埋める。 */
     fun bind(user: net.rinowa.app.auth.RinowaUser) {
-        viewModelScope.launch {
-            services.users.ensureProfile(user).onSuccess { profile ->
-                myProfile = profile
-                inviteCode = services.users.inviteCode(profile.id).getOrNull()
+        binding?.cancel()
+        binding = viewModelScope.launch {
+            // 圏外で起動しても、つながったら続きをやる。1回きりだと、招待コードも通知の登録も次の起動まで無い。
+            var attempt = 0L
+            while (true) {
+                val profile = services.users.ensureProfile(user).getOrNull()
+                val code = profile?.let { services.users.inviteCode(it.id).getOrNull() }
+                if (profile != null) myProfile = profile
+                if (code != null) {
+                    inviteCode = code
+                    break
+                }
+                kotlinx.coroutines.delay(net.rinowa.app.data.reconnectDelayMs(++attempt))
             }
             services.settings.push(me)
             // アカウントができたので、その下に登録する。Firebase はサインインの

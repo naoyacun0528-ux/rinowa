@@ -10,11 +10,9 @@ import { MessageText } from './SearchMark';
 import { openVideoStream } from './videoStream';
 import { originalPhotoType } from './originalPhoto';
 
-export type Envelope = { r?: { id: string; name: string; excerpt: string }; t: string; b?: string; id?: string; k?: string; th?: string; w?: number; h?: number; n?: number; sn?: number; ms?: number; s?: string; v?: boolean; o?: string; sec?: number; oid?: string; ok?: string; om?: string; on?: number };
-export function parseEnvelope(value: string): Envelope {
-  try { const parsed = JSON.parse(value); if (['text', 'image', 'video', 'sticker', 'call'].includes(parsed.t)) return parsed; } catch { /* Old text envelopes are plain strings. */ }
-  return { t: 'text', b: value };
-}
+export { parseEnvelope } from './envelope';
+import type { Envelope } from './envelope';
+export type { Envelope } from './envelope';
 export function MessageBody({ content }: { content: Envelope }) {
   const [url, setUrl] = useState(''), [error, setError] = useState('');
   const [requested, setRequested] = useState(false), [open, setOpen] = useState(false), [zoom, setZoom] = useState(1), [retry, setRetry] = useState(0);

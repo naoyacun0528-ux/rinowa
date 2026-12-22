@@ -89,7 +89,8 @@ class OngoingCallService : Service() {
                 stopSelf()
             }
 
-        return START_STICKY
+        // 落ちたあとに作り直されても、つながっていた通話は戻らない。「通話中」の通知だけを残さない。
+        return START_NOT_STICKY
     }
 
     companion object {

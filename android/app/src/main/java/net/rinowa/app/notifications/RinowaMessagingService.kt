@@ -17,6 +17,7 @@ import net.rinowa.app.calls.IncomingCallService
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -39,6 +40,12 @@ class RinowaMessagingService : FirebaseMessagingService() {
      */
     override fun onNewToken(token: String) {
         PushTokenRegistrar.rememberPendingToken(applicationContext, token)
+        // ログイン済みなら、その場で登録し直す。次に開くまで待つと、それまで通知が1つも届かない。
+        val owner = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val app = applicationContext as? net.rinowa.app.RinowaApplication ?: return
+        app.appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            app.services?.registerPushToken(net.rinowa.app.core.model.UserId(owner))
+        }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {

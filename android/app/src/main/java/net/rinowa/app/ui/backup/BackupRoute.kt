@@ -28,9 +28,12 @@ import kotlinx.coroutines.launch
 internal fun BackupRoute(
     backup: BackupRepository?,
     me: UserId?,
+    /** 保存と復元の本体。画面を離れても最後まで進める。 */
+    background: kotlinx.coroutines.CoroutineScope?,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val work = background ?: scope
     val context = LocalContext.current
     val automatic =
         remember(context) { net.rinowa.app.backup.AutomaticBackup(context.applicationContext) }
@@ -192,7 +195,7 @@ internal fun BackupRoute(
             val repository = backup ?: return@BackupScreen
             // 手動保存は自動保存のオン・オフと独立。新しいファイルへ書き、旧形式は整理しない。
             state = BackupUiState(connected = true, hasBackup = state.hasBackup, busy = true)
-            scope.launch {
+            work.launch {
                 repository
                     .backUp(owner, secret.toCharArray())
                     .fold(
@@ -225,7 +228,7 @@ internal fun BackupRoute(
         onRestore = { secret ->
             val repository = backup ?: return@BackupScreen
             state = BackupUiState(connected = true, hasBackup = true, busy = true)
-            scope.launch {
+            work.launch {
                 val available = repository.available()
                 if (available.isFailure) {
                     handle(available.exceptionOrNull()!!)

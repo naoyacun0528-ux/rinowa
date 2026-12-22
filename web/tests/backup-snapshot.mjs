@@ -32,18 +32,19 @@ try {
   const report=await page.evaluate(async()=>{
     const {createBackup}=await import('/app/test-backup-snapshot.js'); const {openBackup}=await import('/app/src/backup.ts');
     window.fixture={rooms:{a:[{id:'a1',at:1},{id:'a2',at:2},{id:'a3',at:3}],b:[{id:'b1',at:1},{id:'b2',at:2}]},reads:0};
-    const engine={decrypt:async(_c,_s,id)=>id==='bad'?null:JSON.stringify({t:'text',b:'synthetic'}),exportBackupKeys:async()=> 'fixture-keys'};
+    const engine={decrypt:async(_c,_s,id)=>id==='bad'?null:JSON.stringify({t:'text',b:'synthetic'}),exportBackupKeys:async()=> 'fixture-keys',roomKeyCount:async()=>1};
     async function save(password='abcdefgh1!'){window.fixture.reads=0;const bytes=await createBackup('synthetic',[],engine,password);return{reads:window.fixture.reads,archive:JSON.parse(await openBackup(bytes,password))}}
     const first=await save(),idle=await save();
     window.fixture.rooms.a.push({id:'a4',at:4});const changed=await save();
     window.fixture.rooms.a[0].retractedAt=1;const retracted=await save();
     window.fixture.rooms.b.shift();const deleted=await save();
     delete window.fixture.rooms.b;const left=await save();
-    window.fixture.rooms.a.push({id:'bad',at:5});let rejected=false;try{await save()}catch{rejected=true};window.fixture.rooms.a.pop();
+    window.fixture.rooms.a.push({id:'bad',at:5});const partial=await save();window.fixture.rooms.a.pop();
     const passwordChanged=await save('different1!');
     window.fixture.rooms.c=Array.from({length:501},(_,i)=>({id:'c'+i,at:i+1}));const paged=await save('different1!');
-    return{first:first.reads,idle:idle.reads,changed:changed.reads,retracted:retracted.reads,retractedIds:retracted.archive.messages.map(r=>r.m),deleted:deleted.reads,deletedIds:deleted.archive.messages.map(r=>r.m),leftIds:left.archive.messages.map(r=>r.c),rejected,passwordChanged:passwordChanged.reads,paged:paged.archive.messages.length};
+    return{first:first.reads,idle:idle.reads,changed:changed.reads,retracted:retracted.reads,retractedIds:retracted.archive.messages.map(r=>r.m),deleted:deleted.reads,deletedIds:deleted.archive.messages.map(r=>r.m),leftIds:left.archive.messages.map(r=>r.c),partialIds:partial.archive.messages.map(r=>r.m),passwordChanged:passwordChanged.reads,paged:paged.archive.messages.length};
   });
-  assert.equal(report.first,5);assert.equal(report.idle,0);assert.equal(report.changed,4);assert.equal(report.retracted,4);assert.ok(!report.retractedIds.includes('a1'));assert.equal(report.deleted,1);assert.ok(!report.deletedIds.includes('b1'));assert.ok(report.leftIds.every(id=>id==='a'));assert.equal(report.rejected,true);assert.equal(report.passwordChanged,4);assert.equal(report.paged,504);
-  console.log('PASS backup mirror: zero body reads when unchanged; only changed room reread; old retraction/deletion/membership removal; missing key rejection; password change rebuild; 501-message pagination.');
+  assert.equal(report.first,5);assert.equal(report.idle,0);assert.equal(report.changed,4);assert.equal(report.retracted,4);assert.ok(!report.retractedIds.includes('a1'));assert.equal(report.deleted,1);assert.ok(!report.deletedIds.includes('b1'));assert.ok(report.leftIds.every(id=>id==='a'));// 読めない1件のために、ほかの全部の保存をやめない。
+  assert.deepEqual(report.partialIds.sort(),['a2','a3','a4']);assert.equal(report.passwordChanged,4);assert.equal(report.paged,504);
+  console.log('PASS backup mirror: zero body reads when unchanged; only changed room reread; old retraction/deletion/membership removal; one unreadable message is left out without losing the rest; password change rebuild; 501-message pagination.');
 } finally{await browser.close();await rm(fixture,{force:true});}

@@ -116,7 +116,10 @@ object VideoTranscoder {
                             }
                         }
                     )
-                    continuation.invokeOnCancellation { transformer.cancel() }
+                    // 取り消しはどのスレッドからも来る。Transformer は作ったスレッドでしか触れない。
+                    continuation.invokeOnCancellation {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post { transformer.cancel() }
+                    }
                     transformer.start(item, destination.absolutePath)
                 }
             } finally {

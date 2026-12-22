@@ -8,6 +8,9 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import java.security.MessageDigest
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
 
 @Immutable
@@ -105,7 +108,8 @@ class FeedbackRepository(private val db: FirebaseFirestore) {
             .get().await()
             .documents
 
-        documents.map { document ->
+        // 1件ずつ3回の往復を待つと、投稿が増えるほど開かなくなる。まとめて聞く。
+        coroutineScope { documents.map { document -> async {
             val votes = document.reference.collection(RinowaDb.Feedback.VOTES)
             // swallow-ok: 読めなかった投票数は0として出す。一覧は使えるままで、
             // 投票そのものは報告のある submit() を通る。
@@ -135,7 +139,7 @@ class FeedbackRepository(private val db: FirebaseFirestore) {
                 votedByMe = mineVote,
                 mine = isMine,
             )
-        }.sortedWith(compareByDescending<FeedbackItem> { it.voteCount }.thenByDescending { it.createdAtMs })
+        } }.awaitAll() }.sortedWith(compareByDescending<FeedbackItem> { it.voteCount }.thenByDescending { it.createdAtMs })
     }
 
     /** @return 変更後の投票の状態。 */

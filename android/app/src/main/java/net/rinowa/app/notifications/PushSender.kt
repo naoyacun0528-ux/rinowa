@@ -39,9 +39,9 @@ class PushSender(private val auth: FirebaseAuth) {
         messageId: String = "",
     ): Result<Unit> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            net.rinowa.app.cancellableResult {
                 val idToken =
-                    auth.currentUser?.getIdToken(false)?.await()?.token ?: return@runCatching
+                    auth.currentUser?.getIdToken(false)?.await()?.token ?: return@cancellableResult
 
                 val payload =
                     JSONObject()
@@ -85,6 +85,8 @@ class PushSender(private val auth: FirebaseAuth) {
                 connection.disconnect()
 
                 android.util.Log.i("Rinowa/push", "push.php status=" + status + " reply=" + reply)
+                // 断られた通知は、やり直しても同じ。通信や混雑のときだけ、呼び出し側がやり直す。
+                if (status in 400..499 && status !in setOf(401, 408, 429)) return@cancellableResult
                 check(status in 200..299) { "push rejected: $status" }
             }
         }

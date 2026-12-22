@@ -151,7 +151,10 @@ class RetiringAccountDeletionTest {
                     account.steps += "backup"
                     Result.success(Unit)
                 },
-                forgetPush = { account.steps += "push" },
+                eraseData = {
+                    account.steps += "push"
+                    Result.success(Unit)
+                },
                 delete = {
                     try {
                         account.delete()

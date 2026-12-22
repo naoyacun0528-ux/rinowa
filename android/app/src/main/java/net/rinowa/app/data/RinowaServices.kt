@@ -1,5 +1,7 @@
 package net.rinowa.app.data
 
+import net.rinowa.app.auth.AuthException
+import net.rinowa.app.auth.AuthFailure
 import net.rinowa.app.auth.AuthRepository
 import net.rinowa.app.auth.GoogleCredentialClient
 import net.rinowa.app.backup.BackupRepository
@@ -64,10 +66,13 @@ class RinowaServices(
     val backup: BackupRepository? = null,
     /** アカウント削除のとき、ドライブのバックアップを消すもの。ドライブを使わないビルドでは null。 */
     val driveBackups: DriveBackupErasure? = null,
+    /** どの画面より長く生きるスコープ。写真や動画の送信など、画面を閉じても続ける仕事に使う。 */
+    val background: kotlinx.coroutines.CoroutineScope,
     private val context: android.content.Context? = null,
     private val firestore: com.google.firebase.firestore.FirebaseFirestore? = null,
     private val unregisterPushRemote: (suspend (UserId, String) -> Unit)? = null,
-    private val eraseAccountDevicesRemote: (suspend (UserId) -> Unit)? = null,
+    /** 端末の鍵を開いているエンジン。退会の後始末に使う。 */
+    private val engine: suspend (UserId) -> net.rinowa.app.crypto.CryptoEngine? = { null },
 ) {
     suspend fun registerPushToken(owner: UserId) {
         val ctx = context ?: return
@@ -81,10 +86,26 @@ class RinowaServices(
         PushTokenRegistrar.unregister(ctx) { pushId -> remove(owner, pushId) }
     }
 
-    suspend fun eraseAccountDevices(owner: UserId) {
-        val erase = eraseAccountDevicesRemote ?: return
+    /** 退会。サーバーにあるデータと端末の記録を消す。 */
+    suspend fun eraseAccountData(owner: UserId): Result<Unit> {
+        val db = firestore ?: return Result.success(Unit)
+        return net.rinowa.app
+            .cancellableResult {
+                val opened = engine(owner)
+                if (opened != null && !opened.canEraseAccountDevices())
+                    throw AuthException(AuthFailure.DeviceNotVerified)
+                AccountDataErasure(db).erase(owner) { opened?.eraseAccountDevices() }
+            }
+            .onFailure { net.rinowa.app.crypto.CryptoProblems.record("account/erase-data", it) }
+            .recoverCatching {
+                throw it as? AuthException ?: AuthException(AuthFailure.DataNotErased)
+            }
+    }
+
+    /** 退会が途中で止まった。端末の記録だけ消えていると誰からも届かないので、登録し直す。 */
+    suspend fun restoreAccess(owner: UserId) {
         net.rinowa.app
-            .cancellableResult { erase(owner) }
-            .onFailure { net.rinowa.app.crypto.CryptoProblems.record("account/erase-devices", it) }
+            .cancellableResult { engine(owner)?.restorePublished() }
+            .onFailure { net.rinowa.app.crypto.CryptoProblems.record("account/restore", it) }
     }
 }

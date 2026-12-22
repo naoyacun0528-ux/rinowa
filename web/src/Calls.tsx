@@ -23,6 +23,7 @@ import {
 } from "firebase/firestore";
 import { db } from "./firebase";
 import { WebCrypto } from "./crypto";
+import type { Envelope } from "./envelope";
 import { notifyPeers } from "./notifications";
 import { iceLease, renewIceDuringCall } from "./iceLease";
 import { CallCandidates } from "./callCandidates";
@@ -34,12 +35,15 @@ export function Calls({
   current,
   engine,
   onError,
+  onRecord,
 }: {
   uid: string;
   chats: Chat[];
   current: Chat | null;
   engine: WebCrypto;
   onError: (error: string) => void;
+  /** 通話の記録を、会話に1件残す。 */
+  onRecord: (chat: Chat, content: Envelope) => void;
 }) {
   const [call, setCall] = useState<Call | null>(null),
     [status, setStatus] = useState(""),
@@ -235,6 +239,20 @@ export function Calls({
     connectedAt.current = 0;
     showIncoming();
     if (!record) return;
+    // 記録は送信の列に預ける。通話を切った直後は回線が悪いことが多く、ここで1回だけ書くと消える。
+    if (record.callerId === uid)
+      onRecord(record.chat, {
+        t: "call",
+        v: record.kind === "video",
+        o: completed
+          ? "completed"
+          : reason === "declined"
+            ? "declined"
+            : reason === "missed"
+              ? "missed"
+              : "failed",
+        sec: seconds,
+      });
     try {
       if (write)
         await updateDoc(callDoc(record), {
@@ -243,44 +261,6 @@ export function Calls({
           endReason: reason,
         });
       if (clearSignal) await deleteDoc(signal(record, uid));
-      if (record.callerId === uid) {
-        const ciphertext = await engine.encrypt(
-          record.chat.id,
-          record.chat.members,
-          JSON.stringify({
-            t: "call",
-            v: record.kind === "video",
-            o: completed
-              ? "completed"
-              : reason === "declined"
-                ? "declined"
-                : reason === "missed"
-                  ? "missed"
-                  : "failed",
-            sec: seconds,
-          }),
-        );
-        await addDoc(
-          collection(db, "conversations", record.chat.id, "messages"),
-          {
-            senderId: uid,
-            kind: "enc",
-            ciphertext,
-            sentAt: serverTimestamp(),
-            reactions: {},
-          },
-        );
-        await updateDoc(doc(db, "conversations", record.chat.id), {
-          lastMessage: {
-            preview: "🔒 メッセージ",
-            senderId: uid,
-            kind: "enc",
-            sentAt: serverTimestamp(),
-          },
-          lastMessageAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
     } catch (e) {
       onError(friendlyMessage(e));
     }

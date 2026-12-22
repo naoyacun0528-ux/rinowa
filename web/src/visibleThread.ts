@@ -34,7 +34,8 @@ export function visibleThread(
             ...row,
             content: local.content,
             sentAt: row.sentAt || local.acknowledgedAt || local.sentAt,
-            delivery: local.acknowledgedAt ? undefined : local.delivery,
+            // サーバーに届いた1件は、こちらの返事待ちが失敗していても送信済み。
+            delivery: local.acknowledgedAt || (row.sentAt > 0 && !row.localWrite) ? undefined : local.delivery,
           }
         : row;
     });

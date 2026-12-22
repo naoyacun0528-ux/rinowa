@@ -83,11 +83,19 @@ class ConversationRepository(
                     if (needed.isNotEmpty()) nameCache += users.cachedProfiles(needed)
                     emit(docs.map { it.toConversation(me, nameCache) })
                     if (needed.isNotEmpty()) {
-                        nameCache += users.profiles(needed)
-                        needed.forEach {
-                            refreshedAt[it] = android.os.SystemClock.elapsedRealtime()
+                        // 読めなかった名前は、次の更新を待たずに取り直す。待つと「…」のまま残る。
+                        var missing: List<UserId> = needed
+                        for (attempt in 1L..8L) {
+                            val fresh = users.profiles(missing)
+                            nameCache += fresh
+                            fresh.keys.forEach {
+                                refreshedAt[it] = android.os.SystemClock.elapsedRealtime()
+                            }
+                            emit(docs.map { it.toConversation(me, nameCache) })
+                            missing = missing - fresh.keys
+                            if (missing.isEmpty()) break
+                            kotlinx.coroutines.delay(reconnectDelayMs(attempt))
                         }
-                        emit(docs.map { it.toConversation(me, nameCache) })
                     }
                 }
             }

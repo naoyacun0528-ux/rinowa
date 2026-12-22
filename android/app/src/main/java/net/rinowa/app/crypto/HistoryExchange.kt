@@ -8,6 +8,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import net.rinowa.app.data.documentsFlow
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -61,8 +63,8 @@ internal class HistoryExchange(db: FirebaseFirestore, owner: UserId) {
 
     suspend fun run(engine: CryptoEngine) = coroutineScope {
         val signals = Channel<Unit>(Channel.CONFLATED)
-        val listeners =
-            listOf(
+        // 切れた見張りはつなぎ直す。切れたままだと、鍵が届いても取り込まず、会話が「同期中」で止まる。
+        listOf(
                     settings.whereEqualTo("kind", HistoryParts.KIND),
                     // 受信箱は、この端末宛ての封筒だけを見張る。
                     //
@@ -73,11 +75,8 @@ internal class HistoryExchange(db: FirebaseFirestore, owner: UserId) {
                     account.collection("toDevice").whereEqualTo("recipientDeviceId", engine.deviceId),
                     account.collection("cryptoDevices"),
                 )
-                .map { query ->
-                    query.addSnapshotListener { _, error ->
-                        if (error != null) CryptoProblems.record("history/listener", error)
-                        signals.trySend(Unit)
-                    }
+                .forEach { query ->
+                    launch { query.documentsFlow("Rinowa/history") {}.collect { signals.trySend(Unit) } }
                 }
         signals.trySend(Unit)
         var retry = false
@@ -96,7 +95,6 @@ internal class HistoryExchange(db: FirebaseFirestore, owner: UserId) {
                 }
             }
         } finally {
-            listeners.forEach { it.remove() }
             signals.close()
         }
     }

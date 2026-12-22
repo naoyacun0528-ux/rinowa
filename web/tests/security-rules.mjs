@@ -168,5 +168,21 @@ try {
   await allowed(setDoc(doc(bob, 'feedback/fb_sec/votes/' + fbVote), { createdAt: serverTimestamp() }));
   await denied(deleteDoc(doc(bob, 'feedback/fb_sec')));
   await allowed(deleteDoc(doc(alice, 'feedback/fb_sec')));
+  // 会話の参加者は、利用者IDの形だけ。混ぜ物があると、受け取った全員の一覧が壊れる。
+  const chat = members => ({ type: members.length > 2 ? 'group' : 'direct', title: null, memberIds: members, acceptedBy: ['alice'],
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(), lastMessageAt: serverTimestamp(), lastMessage: null });
+  await allowed(setDoc(doc(alice, 'conversations/shape-ok'), chat(['alice', 'bob'])));
+  await allowed(setDoc(doc(alice, 'conversations/shape-group'), chat(['alice', 'bob', 'Carol_2-x'])));
+  for (const members of [['alice', 'a/b'], ['alice', ''], ['alice', 'bob,carol'], ['alice', 'x'.repeat(129)], ['alice', 'bob', '..']])
+    await denied(setDoc(doc(alice, 'conversations/shape-bad'), chat(members)));
+  // 一覧の1行は伏せ字だけ。平文を書けると、送っていない文を本人の名で並べられる。
+  const line = { preview: '🔒 メッセージ', senderId: 'alice', kind: 'enc', sentAt: serverTimestamp() };
+  await allowed(updateDoc(doc(alice, 'conversations/shape-ok'), { lastMessage: line, lastMessageAt: serverTimestamp(), updatedAt: serverTimestamp() }));
+  await denied(updateDoc(doc(alice, 'conversations/shape-ok'), { lastMessage: { ...line, preview: '平文' } }));
+  await denied(updateDoc(doc(alice, 'conversations/shape-ok'), { lastMessage: { ...line, kind: 'text' } }));
+  // 招待コードは8文字の決まった文字だけ。
+  await allowed(setDoc(doc(alice, 'inviteCodes/ABCD2345'), { uid: 'alice', createdAt: serverTimestamp() }));
+  for (const code of ['ABCD234', 'ABCD23456', 'abcd2345', 'ABCDI345', 'ABCDO345', 'ABCD1345', 'ABCD0345'])
+    await denied(setDoc(doc(alice, 'inviteCodes/' + code), { uid: 'alice', createdAt: serverTimestamp() }));
   console.log(`PASS: ${checks} Firestore provider, membership, retraction, call, mailbox and local-owner authorization checks.`);
 } finally { await env.cleanup(); }

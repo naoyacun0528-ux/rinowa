@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { WebCrypto } from "./crypto";
+import { DeviceVerificationPage } from "./DeviceVerificationPage";
 import { DeviceVerificationError, type TrustedDevice } from "./deviceVerification";
 
 const dateFormat = new Intl.DateTimeFormat("ja-JP", { year: "numeric", month: "numeric", day: "numeric" });
@@ -21,24 +22,26 @@ function deviceName(row: TrustedDevice) {
 export function DeviceSettings({ engine, onError }: { engine: WebCrypto | null; onError: (message: string) => void }) {
   const [devices, setDevices] = useState<TrustedDevice[] | null>(null);
   const [busy, setBusy] = useState("");
+  const [failed, setFailed] = useState(false);
+  // 合言葉が手元に無い端末。メールのコードで確認し直せば、新しい合言葉がもらえる。
+  const [verifying, setVerifying] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!engine) return;
     let alive = true;
+    setFailed(false);
     engine
       .listDevices()
       .then((rows) => alive && setDevices(rows))
       .catch((error) => {
         if (!alive) return;
-        onError(
-          error instanceof DeviceVerificationError && error.status === 403
-            ? "この端末の確認情報が古いため表示できません。サインアウトして入り直すと使えるようになります"
-            : "端末の一覧を読み込めませんでした",
-        );
+        if (error instanceof DeviceVerificationError && error.status === 403) setVerifying(true);
+        else setFailed(true);
       });
     return () => {
       alive = false;
     };
-  }, [engine]);
+  }, [engine, attempt]);
 
   async function revoke(row: TrustedDevice) {
     if (!engine || busy) return;
@@ -55,10 +58,32 @@ export function DeviceSettings({ engine, onError }: { engine: WebCrypto | null; 
     }
   }
 
+  if (engine && verifying)
+    return (
+      <DeviceVerificationPage
+        again
+        engine={engine}
+        onTrusted={() => {
+          setVerifying(false);
+          setAttempt((value) => value + 1);
+        }}
+        onSignOut={() => {
+          setVerifying(false);
+          setFailed(true);
+        }}
+      />
+    );
   return (
     <>
       <p>メールの認証コードで確認した端末です。心当たりのない端末や、手放した端末は取り消してください。「古い版の端末」は、名前を伝える前の版のアプリで確認した端末です。その端末で最新版を開くと名前が付きます。</p>
-      {devices === null ? (
+      {failed ? (
+        <>
+          <p role="alert">端末の一覧を読み込めませんでした。</p>
+          <button className="row-button" onClick={() => setAttempt((value) => value + 1)}>
+            もう一度読み込む
+          </button>
+        </>
+      ) : devices === null ? (
         <p>読み込み中…</p>
       ) : (
         devices.map((row) => (

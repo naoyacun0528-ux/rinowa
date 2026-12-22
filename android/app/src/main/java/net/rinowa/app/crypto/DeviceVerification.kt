@@ -5,6 +5,7 @@ import android.os.Build
 import net.rinowa.app.core.model.UserId
 import net.rinowa.app.data.AccountRetirement
 import net.rinowa.app.data.LocalDataCipher
+import net.rinowa.app.data.reconnecting
 import net.rinowa.app.security.MediaAttestation
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -117,13 +118,22 @@ internal object DeviceRevocation {
                         .document(owner.value)
                         .collection("trustedDevices")
                         .document(device)
-                        .addSnapshotListener { snapshot, error ->
-                            // 読めなくなったら（ログアウトなど）見張りは終わる。取り消しとは扱わない。
-                            if (error != null) CryptoProblems.record("device/revocation", error)
-                            else trySend(snapshot?.getBoolean("revoked") == true)
+                        .addSnapshotListener(
+                            com.google.firebase.firestore.MetadataChanges.INCLUDE
+                        ) { snapshot, error ->
+                            // 読めなくなっても、取り消しとは扱わない。間を空けて見張り直す。
+                            if (error != null) {
+                                CryptoProblems.record("device/revocation", error)
+                                close(error)
+                            }
+                            // 端末に残った古い「取り消し済み」は、いまの状態とは限らない。コードで確認し直した
+                            // 直後にそれが届き、また確認画面へ戻していた。判断するのはサーバーの答えだけ。
+                            else if (snapshot?.metadata?.isFromCache == false)
+                                trySend(snapshot.getBoolean("revoked") == true)
                         }
                 awaitClose { registration.remove() }
             }
+            .reconnecting()
             .first { it }
     }
 }

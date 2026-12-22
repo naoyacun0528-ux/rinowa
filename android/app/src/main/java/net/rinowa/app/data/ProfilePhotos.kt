@@ -113,10 +113,8 @@ class ProfilePhotos(
         }
 
         val file = File(directory, "$hash.webp").takeIf(File::exists) ?: return null
-        // swallow-ok: 手元の複製がデコードできなければ「無い」として取り直す。
-        // 伝えたところで呼び出し側にできることは変わらない。
-        val bitmap =
-            runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() ?: return null
+        // 手元の複製がデコードできなければ「無い」として取り直す。
+        val bitmap = SafeBitmap.decode(file, SafeBitmap.AVATAR) ?: return null
         return bitmap.asImageBitmap().also { decoded[hash] = it }
     }
 

@@ -9,6 +9,8 @@ import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.delay
 
 /**
  * Firestore のリスナーを Flow にする。
@@ -45,17 +47,24 @@ internal fun <T> DocumentReference.snapshotFlow(
 }
 
 /**
- * 一覧の購読。エラーは残して、そのスナップショットだけ捨てる。
+ * 一覧の購読。切れたらつなぎ直す。
  *
- * 黙って return すると「ルールに拒否された」と「1件も無い」が同じ見た目になる。 通話のリスナーで実際にそうなり、1セッション溶けた。同じ注意書きが3か所に
- * 貼ってあったので、処理ごとここへ移した。
+ * Firestore は、エラーを一度返した購読を二度と動かさない。放っておくと、画面は開いているのに
+ * 何も届かなくなり、「1件も無い」と同じ見た目になる。
  */
 internal fun <T> Query.documentsFlow(tag: String, map: (QuerySnapshot) -> T): Flow<T> =
-    snapshotFlow { snapshot, error ->
+    snapshotFlow<T> { snapshot, error ->
         if (error != null) {
             android.util.Log.w(tag, "listener failed", error)
-            return@snapshotFlow
-        }
-        if (snapshot == null) return@snapshotFlow
-        trySend(map(snapshot))
+            close(error)
+        } else if (snapshot != null) trySend(map(snapshot))
     }
+        .reconnecting()
+
+/** 失敗で終わった流れを、間を空けて始め直す。間は1秒から1分まで広げる。 */
+internal fun <T> Flow<T>.reconnecting(): Flow<T> = retryWhen { _, attempt ->
+    delay(reconnectDelayMs(attempt))
+    true
+}
+
+internal fun reconnectDelayMs(attempt: Long): Long = (1_000L shl attempt.coerceIn(0, 6).toInt()).coerceAtMost(60_000L)

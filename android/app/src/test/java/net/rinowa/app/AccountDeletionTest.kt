@@ -17,7 +17,10 @@ class AccountDeletionTest {
                         calls += "verify"
                         Result.failure(error)
                     },
-                    forgetPush = { calls += "forget" },
+                    eraseData = {
+                    calls += "data"
+                    Result.success(Unit)
+                },
                     delete = {
                         calls += "delete"
                         Result.success(Unit)
@@ -38,7 +41,10 @@ class AccountDeletionTest {
                             calls += "verify"
                             Result.success(Unit)
                         },
-                        forgetPush = { calls += "forget" },
+                        eraseData = {
+                    calls += "data"
+                    Result.success(Unit)
+                },
                         delete = {
                             calls += "delete"
                             Result.success(Unit)
@@ -47,7 +53,7 @@ class AccountDeletionTest {
                     .isSuccess
             )
         }
-        assertEquals(listOf("verify", "forget", "delete", "verify", "forget", "delete"), calls)
+        assertEquals(listOf("verify", "data", "delete", "verify", "data", "delete"), calls)
     }
 
     @Test
@@ -63,14 +69,17 @@ class AccountDeletionTest {
                     calls += "erase"
                     Result.success(Unit)
                 },
-                forgetPush = { calls += "forget" },
+                eraseData = {
+                    calls += "data"
+                    Result.success(Unit)
+                },
                 delete = {
                     calls += "delete"
                     Result.success(Unit)
                 },
             )
         assertTrue(result.isSuccess)
-        assertEquals(listOf("verify", "erase", "forget", "delete"), calls)
+        assertEquals(listOf("verify", "erase", "data", "delete"), calls)
     }
 
     @Test
@@ -87,7 +96,10 @@ class AccountDeletionTest {
                     calls += "erase"
                     Result.failure(error)
                 },
-                forgetPush = { calls += "forget" },
+                eraseData = {
+                    calls += "data"
+                    Result.success(Unit)
+                },
                 delete = {
                     calls += "delete"
                     Result.success(Unit)
@@ -106,9 +118,38 @@ class AccountDeletionTest {
                 calls += "erase"
                 Result.success(Unit)
             },
-            forgetPush = { calls += "forget" },
+            eraseData = {
+                    calls += "data"
+                    Result.success(Unit)
+                },
             delete = { Result.success(Unit) },
         )
         assertTrue(calls.isEmpty())
+    }
+
+    /** データを消したあとで止まったら、端末をまた使える状態へ戻す。アカウントは消さない。 */
+    @Test
+    fun aDeletionThatStopsHalfwayRestoresTheDevice() = runBlocking {
+        for (failing in listOf("data", "delete")) {
+            val calls = mutableListOf<String>()
+            suspend fun step(name: String): Result<Unit> {
+                calls += name
+                return if (name == failing) Result.failure(IllegalStateException(name))
+                else Result.success(Unit)
+            }
+            val result =
+                verifiedAccountDeletion(
+                    verify = { step("verify") },
+                    eraseData = { step("data") },
+                    delete = { step("delete") },
+                    restore = { calls += "restore" },
+                )
+            assertEquals(failing, result.exceptionOrNull()?.message)
+            assertEquals(
+                if (failing == "data") listOf("verify", "data", "restore")
+                else listOf("verify", "data", "delete", "restore"),
+                calls,
+            )
+        }
     }
 }

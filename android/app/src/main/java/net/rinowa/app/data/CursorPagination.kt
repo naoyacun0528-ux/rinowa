@@ -5,6 +5,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.Query
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.update
@@ -105,6 +106,7 @@ internal fun <T> cursorPages(
         var stopped = false
         var failed = 0
         val failures = mutableSetOf<Int>()
+        var attempts = 0L
         var retained = emptyList<T>()
         fun ordered(rows: List<T>): List<T> = rows.distinctBy(id).sortedWith(comparator)
         fun publish(fromCache: Boolean) {
@@ -158,10 +160,20 @@ internal fun <T> cursorPages(
                                 failures.add(index)
                                 control.error.value = true
                                 control.loading.value = false
+                                // 切れた購読は自分では戻らない。押されるのを待たずにつなぎ直す。
+                                val wait = reconnectDelayMs(++attempts)
+                                launch {
+                                    delay(wait)
+                                    synchronized(gate) {
+                                        if (!stopped && slot.generation == generation && index in failures)
+                                            listen(index, slots.getOrNull(index - 1)?.rows?.lastOrNull())
+                                    }
+                                }
                                 return@callback
                             }
                             if (snapshot == null) return@callback
                             failures.remove(index)
+                            attempts = 0
                             control.error.value = failures.isNotEmpty()
                             wanted = control.request.value.pages
                             val boundary = snapshot.documents.lastOrNull()?.let(boundary)

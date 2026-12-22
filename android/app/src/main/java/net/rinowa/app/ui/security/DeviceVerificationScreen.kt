@@ -75,6 +75,8 @@ internal fun DeviceVerificationScreen(
     engine: CryptoEngine,
     onTrusted: () -> Unit,
     onSignOut: () -> Unit,
+    /** 使用中の端末が、設定の中で確認し直すとき。[onSignOut] は「やめる」になる。 */
+    again: Boolean = false,
 ) {
     val colors = RinowaTheme.colors
     val type = RinowaTheme.type
@@ -93,7 +95,7 @@ internal fun DeviceVerificationScreen(
             wait -= 1
         }
     }
-    LaunchedEffect(trust) { if (trust == DeviceTrust.Trusted) onTrusted() }
+    LaunchedEffect(trust) { if (!again && trust == DeviceTrust.Trusted) onTrusted() }
 
     fun retry() {
         busy = true
@@ -136,7 +138,7 @@ internal fun DeviceVerificationScreen(
                     message = failureText(result.reason)
                     if (result.reason != CodeFailure.Wrong) sent = false
                     code = ""
-                }
+                } else if (again) onTrusted()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -158,7 +160,10 @@ internal fun DeviceVerificationScreen(
     ) {
         Spacer(Modifier.height(48.dp))
         Text(
-            stringResource(R.string.device_verification_title),
+            stringResource(
+                if (again) R.string.device_verification_again_title
+                else R.string.device_verification_title
+            ),
             style = type.listName,
             color = colors.textPrimary,
         )
@@ -178,7 +183,10 @@ internal fun DeviceVerificationScreen(
             }
             !sent -> {
                 Text(
-                    stringResource(R.string.device_verification_intro),
+                    stringResource(
+                        if (again) R.string.device_verification_again_intro
+                        else R.string.device_verification_intro
+                    ),
                     style = type.listPreview,
                     color = colors.textSecondary,
                 )
@@ -208,7 +216,7 @@ internal fun DeviceVerificationScreen(
                 )
                 Spacer(Modifier.height(20.dp))
                 PrimaryButton(enabled = !busy && code.length == 6, onClick = ::confirm) { color ->
-                    PrimaryButtonLabel(if (busy) "確認しています" else "確認してログイン", color)
+                    PrimaryButtonLabel(if (busy) "確認しています" else if (again) "確認する" else "確認してログイン", color)
                 }
                 Spacer(Modifier.height(4.dp))
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -230,7 +238,7 @@ internal fun DeviceVerificationScreen(
         Spacer(Modifier.height(16.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             QuietButton(enabled = !busy, onClick = onSignOut) { color ->
-                QuietButtonLabel("ログアウト", color)
+                QuietButtonLabel(if (again) "やめる" else "ログアウト", color)
             }
         }
         Spacer(Modifier.height(24.dp))

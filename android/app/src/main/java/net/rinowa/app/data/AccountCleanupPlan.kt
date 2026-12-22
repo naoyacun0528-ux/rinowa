@@ -14,6 +14,8 @@ internal object AccountCleanupPlan {
             "rinowa_history_approvals",
             "rinowa_device_trust",
             "rinowa_device_verification",
+            "rinowa_history_sent",
+            "rinowa_room_keys",
             HiddenUnreadable.PREFERENCES,
         )
     val legacyPreferences =

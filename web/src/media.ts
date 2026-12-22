@@ -34,24 +34,46 @@ export async function uploadMedia(
   const sealed = await sealMedia(plain, key),
     id = await digest(sealed);
   const chunkSize = 4 << 20;
-  for (let offset = 0; offset < sealed.length; offset += chunkSize) {
+  let failures = 0;
+  for (let offset = 0; offset < sealed.length; ) {
     const end = Math.min(sealed.length, offset + chunkSize);
-    const response = await fetch(
-      `/api/media.php?id=${id}&class=${storage}&offset=${offset}${end === sealed.length ? "&final=1" : ""}`,
-      {
-        method: "POST",
-        headers: {
-          ...(await authorization()),
-          ...(conversation ? { "X-Rinowa-Conversation": conversation } : {}),
-          "Content-Type": "application/octet-stream",
+    let response: Response | undefined;
+    try {
+      response = await fetch(
+        `/api/media.php?id=${id}&class=${storage}&offset=${offset}${end === sealed.length ? "&final=1" : ""}`,
+        {
+          method: "POST",
+          headers: {
+            ...(await authorization()),
+            ...(conversation ? { "X-Rinowa-Conversation": conversation } : {}),
+            "Content-Type": "application/octet-stream",
+          },
+          body: sealed.subarray(offset, end),
+          signal,
         },
-        body: sealed.subarray(offset, end),
-        signal,
-      },
-    );
-    if (!response.ok)
-      throw new Error(`写真・動画の送信に失敗しました (${response.status})`);
-    onProgress?.(Math.round((end / sealed.length) * 100));
+      );
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (failures >= 5) throw error;
+    }
+    if (response?.ok) {
+      failures = 0;
+      offset = end;
+      onProgress?.(Math.round((offset / sealed.length) * 100));
+      continue;
+    }
+    // 届いていたのに返事だけ失われた分は、サーバーが持っている所まで飛ばして続ける。
+    const expected = response?.status === 409 ? (await response.json().catch(() => null))?.expected : undefined;
+    if (Number.isSafeInteger(expected) && expected > offset && expected < sealed.length) {
+      offset = expected;
+      continue;
+    }
+    const temporary = !response || response.status >= 500 || response.status === 408 || response.status === 429;
+    if (!temporary || failures >= 5)
+      throw new Error(`写真・動画の送信に失敗しました (${response?.status ?? "通信"})`);
+    // 数百MBの動画を、一度の途切れで最初からやり直させない。
+    await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** failures++));
+    signal?.throwIfAborted();
   }
   return { id, k: base64(key), n: plain.length, sn: sealed.length };
 }

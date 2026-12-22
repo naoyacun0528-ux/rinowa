@@ -5,7 +5,7 @@ import {
   serialQueue,
 } from "./indexedDb";
 import { assertActiveOwner } from "./accountStorage";
-import type { Envelope } from "./MessageBody";
+import { cleanEnvelope, type Envelope } from "./envelope";
 import {
   recentThreadRows,
   THREAD_BYTE_LIMIT,
@@ -266,6 +266,8 @@ export async function loadThread(
       ),
     );
     assertActiveOwner(uid);
+    // 前の版が残した控えにも、形の合わない本文が混ざっていることがある。
+    for (const row of rows) if (row.content) row.content = cleanEnvelope(row.content);
     const recent = recentThreadRows(rows);
     if (rows.length !== recent.length)
       void saveThread(uid, conversation, recent).catch(() => {});

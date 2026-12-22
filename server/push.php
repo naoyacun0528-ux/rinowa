@@ -114,7 +114,7 @@ $title   = $isGroup
     : ($senderName !== '' ? $senderName : '新しいメッセージ');
 
 $sent = 0;
-$stale = [];
+$stale = 0;
 $paths = [];
 foreach ($recipients as $uid) {
     $owner = rawurlencode($uid);
@@ -200,11 +200,8 @@ foreach (httpPostJsonMany(FCM_ENDPOINT, $deliveries, ["Authorization: Bearer $ac
                     ["Authorization: Bearer $accessToken"]
                 );
             }
-            $stale[] = [
-                'uid'     => $uid,
-                'device'  => basename($reference),
-                'removed' => $deleted,
-            ];
+            // 返すのは件数だけ。誰のどの端末かを返すと、送った人に相手の端末の事情が漏れる。
+            if ($deleted) $stale++; else $failed++;
         } else { $failed++; }
 }
 

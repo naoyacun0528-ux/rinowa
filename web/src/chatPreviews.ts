@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { collection, getDocs, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from './firebase';
 import type { WebCrypto } from './crypto';
-import { parseEnvelope } from './MessageBody';
+import { parseEnvelope } from './envelope';
+import { keepListening } from './resilience';
 import { loadThread, loadPreviews, savePreview, messagePreview, type CachedMessage } from './threadCache';
 import { loadViewed, retractionVisible } from './retractMessage';
 
@@ -39,6 +40,8 @@ export function useChatPreviews(uid: string | undefined, chats: { id: string; la
           const result = await engine.decryptStatus(id, row.senderId, row.ciphertext);
           if (!alive || token !== generation) return;
           if (result.plaintext !== null) row.content = parseEnvelope(result.plaintext);
+          // 会話を開くまで待たずに、同じアカウントの端末へ鍵を頼む（頼むのは1分に1回まで）。
+          else if (result.problem === 'missing-key') engine.requestMissingKeys();
         }
         if (alive && token === generation) publish(row);
       };
@@ -50,7 +53,8 @@ export function useChatPreviews(uid: string | undefined, chats: { id: string; la
       }).catch(() => {});
       void hydrate();
       const messageQuery = (count: number) => query(collection(db, 'conversations', id, 'messages'), orderBy('sentAt', 'desc'), limit(count));
-      if (engine) stops.push(onSnapshot(messageQuery(1), result => {
+      if (engine) stops.push(keepListening((connected, failed) => onSnapshot(messageQuery(1), result => {
+        connected();
         const token = ++selection;
         const parse = (item: typeof result.docs[number]) => { const data = item.data(); return { id: item.id, senderId: data.senderId, kind: data.kind, ciphertext: data.ciphertext, text: data.text, sentAt: data.sentAt?.toMillis?.() || 0, retracted: 'retractedAt' in data, retractedSeenBy: data.retractedSeenBy } as CachedMessage; };
         latest = result.docs.map(parse).find(visible);
@@ -65,7 +69,7 @@ export function useChatPreviews(uid: string | undefined, chats: { id: string; la
           if (!alive || token !== selection) return;
           latest = previous.docs.map(parse).find(visible); return open();
         }).catch(() => {});
-      }, () => {}));
+      }, failed)));
       const wake = () => { void open().catch(() => {}); };
       window.addEventListener('rinowa-room-keys', wake); window.addEventListener('rinowa-history-synced', wake);
       const saved = (event: Event) => { const detail = (event as CustomEvent).detail; if (detail?.uid === uid && detail?.conversation === id) void hydrate(); };

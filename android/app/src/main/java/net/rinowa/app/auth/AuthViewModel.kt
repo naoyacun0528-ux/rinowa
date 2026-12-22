@@ -92,8 +92,10 @@ class AuthViewModel(
     private val lookupDriveBackup: suspend () -> String? = { null },
     /** ドライブのバックアップをすべて消す。削除画面で本人が選んだときだけ呼ぶ。 */
     private val eraseDriveBackups: suspend () -> Result<Int> = { Result.success(0) },
-    /** 退会時にサーバー管理下の端末鍵・信頼記録・通知登録をまとめて消す。 */
-    private val eraseRemoteDevices: suspend (UserId) -> Unit = {},
+    /** 退会時に、サーバーにあるデータと端末の記録を消す。 */
+    private val eraseAccountData: suspend (UserId) -> Result<Unit> = { Result.success(Unit) },
+    /** 退会が途中で止まったとき、この端末をまた使えるように戻す。 */
+    private val restoreAccess: suspend (UserId) -> Unit = {},
 ) : ViewModel() {
 
     val state = repository.state
@@ -336,16 +338,12 @@ class AuthViewModel(
                                 },
                             )
                 },
-                forgetPush = {
-                    currentUserId()?.let { uid ->
-                        forgetThisDevice(uid)
-                        withTimeoutOrNull(FORGET_DEVICE_TIMEOUT_MS) {
-                            runCatching { eraseRemoteDevices(uid) }
-                                .onFailure { android.util.Log.w(LOG, "端末鍵のサーバー削除に失敗", it) }
-                        }
-                    }
+                eraseData = {
+                    withTimeoutOrNull(ERASE_TIMEOUT_MS) { eraseAccountData(UserId(user.uid)) }
+                        ?: Result.failure(AuthException(AuthFailure.DataNotErased))
                 },
                 delete = { repository.deleteAccount() },
+                restore = { restoreAccess(UserId(user.uid)) },
             )
         }
             .also { if (it) forgetLocalMessages() }
@@ -386,8 +384,13 @@ class AuthViewModel(
         if (form.busy) return false
         form = form.copy(busy = true)
         notice = null
-        val result = block()
-        form = form.copy(busy = false)
+        // 途中で画面が作り直されると block は取り消される。戻し忘れると、二度とログインできなくなる。
+        val result =
+            try {
+                block()
+            } finally {
+                form = form.copy(busy = false)
+            }
         return result.fold(
             onSuccess = { true },
             onFailure = { error ->
@@ -409,5 +412,8 @@ class AuthViewModel(
          * 繋がっていれば1往復で、ふつうはこの何分の1かで終わる。長くしても 圏外のときに画面が止まる時間が伸びるだけで、消える見込みは増えない。
          */
         const val FORGET_DEVICE_TIMEOUT_MS = 3_000L
+
+        /** 退会でサーバーのデータを消すのに待つ上限。会話が多いと、1件ずつ抜けるので時間がかかる。 */
+        const val ERASE_TIMEOUT_MS = 120_000L
     }
 }

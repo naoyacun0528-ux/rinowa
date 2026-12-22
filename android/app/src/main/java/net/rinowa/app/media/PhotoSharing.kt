@@ -123,8 +123,7 @@ object PhotoSharing {
      * 取れることになる。1本だけ写して渡す。
      */
     fun shareVideo(context: Context, source: File, name: String): Boolean = runCatching {
-        val directory = File(context.cacheDir, "share").apply { mkdirs() }
-        val copy = File(directory, name + ".mp4")
+        val copy = File(shareDirectory(context), name + ".mp4")
         source.inputStream().use { input -> copy.outputStream().use { input.copyTo(it) } }
 
         val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", copy)
@@ -180,10 +179,17 @@ object PhotoSharing {
         .onFailure { android.util.Log.w("Rinowa/video", "save to gallery failed", it) }
         .getOrDefault(false)
 
+    /** 他のアプリへ渡す写しの置き場。渡し終えた古い写しは、次に共有するときに片付ける。 */
+    private fun shareDirectory(context: Context): File {
+        val directory = File(context.cacheDir, "share").apply { mkdirs() }
+        val old = System.currentTimeMillis() - 60 * 60_000L
+        directory.listFiles().orEmpty().filter { it.lastModified() < old }.forEach { it.delete() }
+        return directory
+    }
+
     private fun writeShareable(context: Context, image: ImageBitmap, name: String): android.net.Uri? =
         runCatching {
-            val directory = File(context.cacheDir, "share").apply { mkdirs() }
-            val file = File(directory, "$name.webp")
+            val file = File(shareDirectory(context), "$name.webp")
             file.outputStream().use { image.asAndroidBitmap().compress(webpFormat(), 95, it) }
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         }

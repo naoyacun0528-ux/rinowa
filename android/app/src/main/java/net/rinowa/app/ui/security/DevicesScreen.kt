@@ -1,5 +1,6 @@
 package net.rinowa.app.ui.security
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,6 +37,7 @@ import net.rinowa.app.core.designsystem.glassFace
 import net.rinowa.app.core.haptics.HapticToken
 import net.rinowa.app.core.haptics.LocalRinowaHaptics
 import net.rinowa.app.crypto.CryptoEngine
+import net.rinowa.app.crypto.DeviceVerificationException
 import net.rinowa.app.crypto.TrustedDevice
 import net.rinowa.app.ui.common.ScreenHeader
 import java.time.Instant
@@ -79,15 +82,33 @@ fun DevicesScreen(engine: CryptoEngine?, onBack: () -> Unit) {
     var confirming by remember { mutableStateOf<TrustedDevice?>(null) }
     var busy by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf<String?>(null) }
+    // 合言葉が手元に無い端末。メールのコードで確認し直せば、新しい合言葉がもらえる。
+    var verifying by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(engine) {
+    if (verifying && engine != null) {
+        BackHandler { onBack() }
+        DeviceVerificationScreen(
+            engine = engine,
+            onTrusted = {
+                verifying = false
+                attempt++
+            },
+            onSignOut = onBack,
+            again = true,
+        )
+        return
+    }
+
+    LaunchedEffect(engine, attempt) {
         if (engine == null) return@LaunchedEffect
         failed = false
         devices =
             runCatching { engine.listDevices() }
                 .onFailure {
                     if (it is kotlinx.coroutines.CancellationException) throw it
-                    failed = true
+                    if ((it as? DeviceVerificationException)?.status == 403) verifying = true
+                    else failed = true
                 }
                 .getOrNull()
     }
@@ -142,12 +163,21 @@ fun DevicesScreen(engine: CryptoEngine?, onBack: () -> Unit) {
             Spacer(Modifier.height(18.dp))
             val rows = devices
             when {
-                failed ->
+                failed -> {
                     Text(
                         text = stringResource(R.string.devices_load_failed),
                         style = type.label,
                         color = colors.danger,
                     )
+                    Text(
+                        text = "もう一度読み込む",
+                        style = type.label.copy(fontWeight = FontWeight.Medium),
+                        color = colors.accent,
+                        modifier =
+                            Modifier.clickable { attempt++ }
+                                .padding(horizontal = 6.dp, vertical = 12.dp),
+                    )
+                }
                 rows == null ->
                     Text(
                         text = stringResource(R.string.devices_loading),

@@ -117,6 +117,14 @@ fun InlineVideo(
 
     val player = remember(video.mediaId) {
         ExoPlayer.Builder(context).build().apply {
+            // ほかの音を止めてから鳴らし、通話などに譲る。
+            setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true,
+            )
             val key = video.mediaKey
             if (local != null) {
                 // もう手元にある。サーバーから流し直すと自分の動画を自分で落とすことになる。
@@ -144,7 +152,8 @@ fun InlineVideo(
             addListener(
                 object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
-                        failure = "再生できませんでした: " + (error.message ?: error.errorCodeName)
+                        net.rinowa.app.crypto.CryptoProblems.record("video/play", error)
+                        failure = "再生できませんでした。タップしてもう一度試す"
                     }
 
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -161,6 +170,16 @@ fun InlineVideo(
 
     DisposableEffect(player) {
         onDispose { player.release() }
+    }
+
+    // アプリを離れたら止める。止めないと、画面が無いまま音だけ鳴り続ける。
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(player, lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) player.pause()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
 
     // シークバーが使う時計。
@@ -208,6 +227,7 @@ fun InlineVideo(
                     player.setVideoTextureView(view)
                 }
             },
+            update = { it.keepScreenOn = playing },
             modifier = Modifier
                 .align(Alignment.Center)
                 .fillMaxWidth()
@@ -236,7 +256,14 @@ fun InlineVideo(
                 text = it,
                 style = type.listPreview,
                 color = Color.White,
-                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clickable {
+                        failure = null
+                        player.prepare()
+                        player.play()
+                    }
+                    .padding(24.dp),
             )
         }
 

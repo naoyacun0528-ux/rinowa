@@ -29,10 +29,13 @@ export function DeviceVerificationPage({
   engine,
   onTrusted,
   onSignOut,
+  again = false,
 }: {
   engine: WebCrypto;
   onTrusted: () => void;
   onSignOut: () => void;
+  /** 使用中の端末が、設定の中で確認し直すとき。[onSignOut] は「やめる」になる。 */
+  again?: boolean;
 }) {
   const [failed, setFailed] = useState(engine.trustState === "failed");
   const [sent, setSent] = useState(false);
@@ -85,9 +88,9 @@ export function DeviceVerificationPage({
   };
 
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <h1>新しい端末の確認</h1>
+    <div className={again ? "" : "auth-page"}>
+      <div className={again ? "" : "auth-card"}>
+        <h1>{again ? "この端末の確認" : "新しい端末の確認"}</h1>
         {failed ? (
           <>
             <p role="alert">端末の確認に接続できませんでした。</p>
@@ -98,7 +101,9 @@ export function DeviceVerificationPage({
         ) : !sent ? (
           <>
             <p>
-              この端末では初めてのログインです。安全のため、登録メールアドレスに届く認証コードを確認します。
+              {again
+                ? "この端末の確認情報が古くなっています。登録メールアドレスに届く認証コードで確認し直すと、端末の一覧と取り消しが使えるようになります。"
+                : "この端末では初めてのログインです。安全のため、登録メールアドレスに届く認証コードを確認します。"}
             </p>
             <button className="primary wide" disabled={busy} onClick={send}>
               認証コードをメールで送る
@@ -128,7 +133,7 @@ export function DeviceVerificationPage({
               disabled={busy || code.length !== 6}
               onClick={confirm}
             >
-              確認してログイン
+              {again ? "確認する" : "確認してログイン"}
             </button>
             <button
               className="row-button"
@@ -141,7 +146,7 @@ export function DeviceVerificationPage({
         )}
         {message && <p role="alert">{message}</p>}
         <button className="row-button" disabled={busy} onClick={onSignOut}>
-          ログアウト
+          {again ? "やめる" : "ログアウト"}
         </button>
       </div>
     </div>

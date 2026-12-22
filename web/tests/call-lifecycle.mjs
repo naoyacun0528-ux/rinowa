@@ -27,7 +27,7 @@ try {
     const { auth, db } = await import('/app/src/firebase.ts');
     if (!auth.emulatorConfig) throw Error('Local emulator required');
     const sdk = await import(authPath), fs = await import(firestorePath);
-    const uid = (await sdk.signInAnonymously(auth)).user.uid;
+    const uid = (await sdk.signInWithCredential(auth, sdk.GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true })))).user.uid;
     const chat = { id: `synthetic-calls-${Date.now()}`, members: [uid, 'synthetic-peer'], type: 'direct', accepted: [uid] };
     const reactModule = await import(reactPath), React = reactModule.default ?? reactModule;
     const domModule = await import('/app/node_modules/.vite/deps/react-dom_client.js');

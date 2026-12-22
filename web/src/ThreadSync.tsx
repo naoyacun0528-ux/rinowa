@@ -91,3 +91,16 @@ export function ThreadSync({
     </div>
   );
 }
+
+/**
+ * 一覧の1行で、最新のメッセージの鍵を待っている間の表示。
+ * 鍵を持つ端末がもう無いと待っても届かないので、いつまでも「同期中」とは言わない。
+ */
+export function SyncingPreview() {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), 20000);
+    return () => clearTimeout(timer);
+  }, []);
+  return <>{late ? "この端末ではまだ読めません" : "同期中…"}</>;
+}

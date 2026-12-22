@@ -10,6 +10,8 @@ export async function notifyPeers(conversationId: string, type = 'message', call
   if (import.meta.env.VITE_FIREBASE_EMULATOR === '1' || !auth.currentUser) return;
   // 表示名はサーバーが確かめて決める。先にプロフィールを読む必要はない。
   const response = await fetch('/api/push.php', { method: 'POST', keepalive: true, signal: AbortSignal.timeout(10000), headers: { ...(await appCheckHeaders()), Authorization: `Bearer ${await auth.currentUser.getIdToken()}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId, type, callId, messageId, body: type === 'call' ? '通話の着信です' : '新しいメッセージ' }) });
+  // 断られた通知は、やり直しても同じ。通信や混雑のときだけ、あとでやり直す。
+  if (response.status >= 400 && response.status < 500 && ![401, 408, 429].includes(response.status)) return;
   if (!response.ok) throw new Error('通知を配信できませんでした。メッセージは保存されています。');
 }
 function deviceId() {
@@ -46,7 +48,8 @@ export async function disableNotifications(
   unregisterRemote?: (pushDevice: string) => Promise<unknown>,
 ) {
   // 通知登録の削除は確認済み端末の合言葉付きでサーバー経由にする（Firestore の直接削除は未確認端末を締め出すため禁止）。
-  if (unregisterRemote) await unregisterRemote(deviceId());
+  // 断られても続ける。下で購読を解除すれば、残った登録には何も届かず、サーバーが次の配信で片付ける。
+  if (unregisterRemote) await unregisterRemote(deviceId()).catch(() => {});
   // アプリの既存の worker で購読を解除する。開いたばかりの設定画面で
   // Firebase の deleteToken を呼ぶと、既定の /firebase-messaging-sw.js を登録しようとすることがある。
   // 通知を切る・退会するためだけに、トークンや worker を作らない。

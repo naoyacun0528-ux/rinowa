@@ -71,8 +71,16 @@ fun SafetyScreen(
         val found = engineOf()
         engine = found
         mine = found?.myFingerprint()
-        val list = if (found != null && peerId != null) found.devicesOf(peerId) else emptyList()
-        theirs = list
+        val list =
+            if (found == null || peerId == null) emptyList()
+            else
+                net.rinowa.app
+                    .cancellableResult { found.devicesOf(peerId) }
+                    .onFailure { net.rinowa.app.crypto.CryptoProblems.record("safety/devices", it) }
+                    .getOrNull()
+        theirs = list.orEmpty()
+        // 読めなかったときに「端末が無い」と覚えると、次に開いたとき全部が「増えた端末」に見える。
+        if (list == null) return@LaunchedEffect
 
         // 比べてから覚え直す。**順番が逆だと警告が一度も出ない。**
         if (peerId != null) {
@@ -128,8 +136,14 @@ fun SafetyScreen(
                                 if (peerId != null) {
                                     { verified ->
                                         scope.launch {
-                                            engine?.setVerified(peerId, device.deviceId, verified)
-                                            theirs = engine?.devicesOf(peerId) ?: theirs
+                                            net.rinowa.app
+                                                .cancellableResult {
+                                                    engine?.setVerified(peerId, device.deviceId, verified)
+                                                    theirs = engine?.devicesOf(peerId) ?: theirs
+                                                }
+                                                .onFailure {
+                                                    net.rinowa.app.crypto.CryptoProblems.record("safety/verify", it)
+                                                }
                                         }
                                     }
                                 } else {

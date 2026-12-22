@@ -43,8 +43,13 @@ export async function durableCryptoDevice(uid: string) {
   }
 }
 
-/** 同じ暗号ストアを複数のタブで同時に開かない。閉じるかタブ終了まで保持する。 */
-export async function acquireCryptoStore(uid: string): Promise<() => void> {
+/**
+ * 同じ暗号ストアを複数のタブで同時に開かない。閉じるかタブ終了まで保持する。
+ *
+ * 使用中なら空くのを待つ。すぐに断ると、再読み込みで前の画面がまだ片付いていないだけのときや、
+ * 別のタブを閉じたあとも、開き直すまで進めなかった。待ちが3秒を超えたら [onBusy] で知らせる。
+ */
+export async function acquireCryptoStore(uid: string, onBusy: () => void = () => {}): Promise<() => void> {
   if (!navigator.locks)
     throw new Error(
       "安全に暗号鍵を開くため、このブラウザを最新版に更新してください",
@@ -54,19 +59,16 @@ export async function acquireCryptoStore(uid: string): Promise<() => void> {
     const finished = new Promise<void>((done) => {
       release = done;
     });
+    const busy = setTimeout(onBusy, 3000);
     void navigator.locks
-      .request(`rinowa-crypto:${uid}`, { ifAvailable: true }, async (lock) => {
-        if (!lock) {
-          reject(
-            new Error(
-              "別のタブでRinowaを開いています。そのタブを閉じてから再度お試しください",
-            ),
-          );
-          return;
-        }
+      .request(`rinowa-crypto:${uid}`, async () => {
+        clearTimeout(busy);
         resolve(release!);
         await finished;
       })
-      .catch(reject);
+      .catch((error) => {
+        clearTimeout(busy);
+        reject(error);
+      });
   });
 }

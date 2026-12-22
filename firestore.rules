@@ -345,7 +345,9 @@ service cloud.firestore {
     match /inviteCodes/{code} {
       allow get: if signedIn();
       allow list: if false;
+      // 本人が打ち込む8文字。間違えやすい I・O・0・1 は使わない（アプリの ALPHABET と同じ）。
       allow create: if signedIn() && incoming().uid == uid()
+        && code.matches('[A-HJ-NP-Z2-9]{8}')
         && incoming().keys().hasOnly(['uid', 'createdAt'])
         && incoming().createdAt == request.time;
       allow delete: if signedIn() && resource.data.uid == uid();
@@ -404,6 +406,9 @@ service cloud.firestore {
         && incoming().memberIds.size() >= 2
         && incoming().memberIds.size() <= 100
         && incoming().memberIds.size() == incoming().memberIds.toSet().size()
+        // 利用者IDの形をした文字列だけ。文書の名前に使えない値を混ぜると、受け取った全員の一覧が壊れる。
+        && incoming().memberIds.join(',').matches('[A-Za-z0-9_-]{1,128}(,[A-Za-z0-9_-]{1,128})+')
+        && incoming().memberIds.join(',').split(',').size() == incoming().memberIds.size()
         && incoming().type in ['direct', 'group']
         && (incoming().type != 'direct' || incoming().memberIds.size() == 2)
         && incoming().get('lastMessage', null) == null
@@ -449,10 +454,9 @@ service cloud.firestore {
             || (incoming().lastMessage is map
                 && incoming().lastMessage.keys().hasOnly(['preview', 'senderId', 'kind', 'sentAt'])
                 && incoming().lastMessage.senderId == uid()
-                && incoming().lastMessage.preview is string
-                && incoming().lastMessage.preview.size() <= 200
-                && incoming().lastMessage.kind is string
-                && incoming().lastMessage.kind.size() <= 16
+                // 中身を開けるのは参加者の端末だけ。サーバーから読めるこの項目には、伏せ字しか書かせない。
+                && incoming().lastMessage.preview == '🔒 メッセージ'
+                && incoming().lastMessage.kind == 'enc'
                 && (!('sentAt' in incoming().lastMessage)
                     || incoming().lastMessage.sentAt == request.time)));
 

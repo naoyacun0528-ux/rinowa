@@ -3,6 +3,7 @@ package net.rinowa.app.calls
 import net.rinowa.app.bestEffort
 import net.rinowa.app.core.model.ConversationId
 import net.rinowa.app.core.model.UserId
+import net.rinowa.app.data.reconnecting
 import net.rinowa.app.data.snapshotFlow
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -139,9 +140,11 @@ class CallSignaling(private val db: FirebaseFirestore) {
         calls(conversationId)
             .orderBy(FIELD_STARTED_AT, Query.Direction.DESCENDING)
             .limit(5)
-            .snapshotFlow { snapshot, error ->
+            .snapshotFlow<CallRecord?> { snapshot, error ->
                 if (error != null) {
                     onError("${error.code}: ${error.message.orEmpty()}")
+                    // 切れたまま放っておくと、開いている間ずっと着信が出ない。
+                    close(error)
                     return@snapshotFlow
                 }
                 val record =
@@ -157,6 +160,7 @@ class CallSignaling(private val db: FirebaseFirestore) {
                         }
                 trySend(record)
             }
+            .reconnecting()
 
     /**
      * id で1件取る。

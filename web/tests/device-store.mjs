@@ -22,6 +22,7 @@ try {
     await f.auth.currentUser.reload(); await f.auth.currentUser.getIdToken(true);
     window.WebCrypto = (await import('/app/src/crypto.ts')).WebCrypto;
     window.engine = await window.WebCrypto.open(owner);
+    await window.engine.ensureTrusted();
     const identity = window.engine.machine.identityKeys.curve25519.toBase64();
     const cipher = await window.engine.encrypt('synthetic-device-store', [owner], 'synthetic durable history');
     await window.engine.close();
@@ -35,19 +36,19 @@ try {
   assert.equal(saved.plain, 'synthetic durable history');
   const second = await context.newPage();
   await second.goto(base + 'icon.svg');
-  const rejected = await second.evaluate(async owner => {
+  // 別のタブが使っている間は待ち、待っていることを知らせる。空いたら、開き直さなくても続きから開く。
+  await second.evaluate(async owner => {
     window.WebCrypto = (await import('/app/src/crypto.ts')).WebCrypto;
-    try { window.engine = await window.WebCrypto.open(owner); return false; }
-    catch (error) { return error.message.includes('別のタブ'); }
+    window.busy = false; window.opened = window.WebCrypto.open(owner, () => { window.busy = true; });
   }, saved.owner);
-  assert.equal(rejected, true);
+  await second.waitForFunction(() => window.busy, null, { timeout: 10000 });
   await page.evaluate(() => window.engine.close());
-  const reopened = await second.evaluate(async owner => {
-    window.engine = await window.WebCrypto.open(owner);
+  const reopened = await second.evaluate(async () => {
+    window.engine = await window.opened;
     const identity = window.engine.machine.identityKeys.curve25519.toBase64();
     await window.engine.close();
     return identity;
-  }, saved.owner);
+  });
   assert.equal(reopened, saved.identity);
-  console.log('PASS: localStorage loss preserves real SDK identity/history; concurrent tab rejected; lock released on close.');
+  console.log('PASS: localStorage loss preserves real SDK identity/history; a second tab waits and continues once the first closes.');
 } finally { await browser.close(); }

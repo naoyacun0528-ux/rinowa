@@ -152,7 +152,9 @@ fun SearchScreen(
 
     val profiles by
         produceState(emptyMap<UserId, UserProfile>(), ids) {
-            value = services.users.profiles(conversations.flatMap { it.memberIds }.distinct())
+            val members = conversations.flatMap { it.memberIds }.distinct()
+            value = value + services.users.cachedProfiles(members)
+            value = value + services.users.profiles(members)
         }
 
     val results by
@@ -286,7 +288,13 @@ fun SearchScreen(
                     header("${expanded.conversation.title}・${expanded.hits.size}件")
                     items(expanded.hits, key = { it.id }) { hit ->
                         val sender = UserId(hit.sender)
-                        val name = profiles[sender]?.displayName ?: net.rinowa.app.data.WITHDRAWN_USER_NAME
+                        val name =
+                            net.rinowa.app.data.resolveSenderName(
+                                isOutgoing = sender == me,
+                                profileName = profiles[sender]?.displayName,
+                                isMember = sender in expanded.conversation.memberIds,
+                                loadingName = "…",
+                            )
                         ResultRow(
                             title = name,
                             seed = sender.value.hashCode(),

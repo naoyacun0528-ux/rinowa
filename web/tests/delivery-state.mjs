@@ -13,9 +13,9 @@ try {
   await page.evaluate(async deps => {
     const { auth, db } = await import('/app/src/firebase.ts');
     if (!auth.emulatorConfig) throw Error('Emulator required');
-    const user = (await (await import(deps.auth)).signInAnonymously(auth)).user;
+    const user = (await (async sdk => sdk.signInWithCredential(auth, sdk.GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true }))))(await import(deps.auth))).user;
     const sdk = await import(deps.firestore), room = `synthetic-delivery-${Date.now()}`;
-    await sdk.setDoc(sdk.doc(db, 'conversations', room), { type: 'direct', title: 'Fixture', memberIds: [user.uid, 'synthetic-peer'], acceptedBy: [user.uid], lastMessageAt: sdk.Timestamp.now() });
+    await sdk.setDoc(sdk.doc(db, 'conversations', room), { type: 'direct', title: 'Fixture', memberIds: [user.uid, 'synthetic-peer'], acceptedBy: [user.uid], createdAt: sdk.serverTimestamp(), updatedAt: sdk.serverTimestamp(), lastMessageAt: sdk.serverTimestamp(), lastMessage: null });
     window.fixture = { sdk, db, user, room };
     const { commitMessage } = await import('/app/src/messageCommit.ts');
     const row = { id: 'synthetic-message', owner: user.uid, conversation: room, members: [user.uid, 'synthetic-peer'], content: { t: 'sticker', id: 'synthetic-sticker' }, sentAt: Date.now(), ciphertext: 'synthetic-sealed-payload', delivery: 'sending' };
@@ -23,8 +23,10 @@ try {
     const document = await sdk.getDocFromServer(sdk.doc(db, 'conversations', room, 'messages', row.id));
     const conversation = await sdk.getDocFromServer(sdk.doc(db, 'conversations', room));
     if (at !== document.data().sentAt.toMillis() || conversation.data().lastMessage.senderId !== user.uid) throw Error('Atomic commit was not confirmed');
-    let rejected = false; try { await commitMessage(row, new AbortController().signal); } catch { rejected = true; }
-    if (!rejected) throw Error('Duplicate message create accepted');
+    // 届いていたのに返事だけ失った送信は、やり直すと「送信済み」になる。中身は書き換わらず、時刻も変わらない。
+    if (await commitMessage({ ...row, ciphertext: 'synthetic-replacement' }, new AbortController().signal) !== at) throw Error('Resent message changed its time');
+    if ((await sdk.getDocFromServer(document.ref)).data().ciphertext !== row.ciphertext) throw Error('Duplicate send replaced the message');
+    let rejected = false;
     const controller = new AbortController(); controller.abort();
     try { await commitMessage({ ...row, id: 'synthetic-aborted' }, controller.signal); } catch { /* Expected. */ }
     if ((await sdk.getDocFromServer(sdk.doc(db, 'conversations', room, 'messages', 'synthetic-aborted'))).exists()) throw Error('Cancelled send persisted');
@@ -39,7 +41,7 @@ try {
     const outbox = await import('/app/src/outbox.ts');
     await outbox.updateOutbox(user.uid, () => [{ ...row, acknowledgedAt: at, notificationPending: true }]);
   }, deps);
-  console.log('PASS REST commit uses participant Rules, confirms atomic message/preview, rejects duplicate/non-member/pre-aborted sends.');
+  console.log('PASS REST commit uses participant Rules, confirms atomic message/preview, keeps a resent message unchanged, rejects non-member/pre-aborted sends.');
   await page.reload();
   await page.evaluate(async () => {
     const { owner, room } = JSON.parse(localStorage.getItem('synthetic-fixture'));

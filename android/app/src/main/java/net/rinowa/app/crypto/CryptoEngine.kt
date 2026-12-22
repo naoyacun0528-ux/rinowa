@@ -46,6 +46,8 @@ private constructor(
     private val verification: DeviceVerificationClient,
     /** どの端末のどの依頼に答えたか。起きるたびに全部の鍵を送り直さないように残す。 */
     private val answered: android.content.SharedPreferences,
+    /** 部屋の鍵を最後に作り直した時刻。[recreateRoomKeyDue] を参照。 */
+    private val recreated: android.content.SharedPreferences,
 ) {
 
     @Volatile private var closed = false
@@ -58,6 +60,10 @@ private constructor(
     /** 実行中のネイティブ処理を待ち、古い呼び出し元を無効にしてから SQLite を閉じる。 */
     suspend fun close() {
         background.cancel()
+        synchronized(watches) {
+            watches.values.forEach { it.close() }
+            watches.clear()
+        }
         closeWhileIdle()
     }
 
@@ -70,7 +76,6 @@ private constructor(
                     machine.close()
                     historySent.clear()
                     preparedRooms.clear()
-                    recovered.clear()
                 }
             }
         }
@@ -107,7 +112,10 @@ private constructor(
 
     suspend fun ensureTrusted() = gate.ensure()
 
-    suspend fun describeDevice() = gate.describe()
+    /** サーバーでも確認済みなら真。つながらないときも真。 */
+    suspend fun describeDevice(): Boolean = gate.describe()
+
+    suspend fun canEraseAccountDevices(): Boolean = gate.canErase()
 
     suspend fun forgetTrust() = gate.forget()
 
@@ -132,11 +140,75 @@ private constructor(
     private val preparedRooms = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /**
-     * 一度 Megolm セッションを捨て直した部屋。
+     * この部屋の鍵を、念のため作り直してよい時期か。
      *
-     * プロセスごと・部屋ごとに1回まで。配る相手が本当にいない場合に繰り返すと、 メッセージのたびにセッションを作り直すことになる。
+     * 配る先があるのに「配るものは無い」とエンジンが答えたとき、本当に配り済みなのか、鍵がどこかで
+     * 失われたのかは区別できない。たまに作り直せば、失われていても次から読める。
+     *
+     * 以前はプロセスが起きるたびに作り直していた。鍵の数が起動回数だけ増え、相手の受信箱と
+     * バックアップをふくらませていたので、鍵の自然な入れ替えと同じ1週間に1回までにした。
      */
-    private val recovered = mutableSetOf<String>()
+    private fun recreateRoomKeyDue(room: String): Boolean {
+        val slot = "${me.value}:$room"
+        val now = System.currentTimeMillis()
+        if (now - recreated.getLong(slot, 0L) < ROTATION_PERIOD_MS.toLong()) return false
+        recreated.edit().putLong(slot, now).apply()
+        return true
+    }
+
+    /** 見張っている利用者が、いま公開している端末。 */
+    private val published = java.util.concurrent.ConcurrentHashMap<UserId, Set<String>>()
+    private val watches = LinkedHashMap<UserId, AutoCloseable>()
+
+    /**
+     * 会話の参加者の端末を見張り始める。会話を開いたときと、送るときに呼ぶ。
+     *
+     * 相手が新しい端末（ブラウザなど）でログインした直後に、手元の古い一覧だけで封をすると、
+     * その端末には鍵が渡らず、その1通は永久に読めない。増減に気づいていれば、先に鍵を渡せる。
+     */
+    fun watchDevices(members: List<UserId>) {
+        synchronized(watches) {
+            if (closed) return
+            for (user in members) {
+                if (user in watches) continue
+                watches[user] =
+                    transport.watchDevices(
+                        user,
+                        changed = { devices, fromCache ->
+                            // 手元に控えが無いだけの「空」は、端末が無いことの証拠にならない。
+                            if (!fromCache || devices.isNotEmpty()) {
+                                val before = published.put(user, devices)
+                                if (before != null && before != devices) devicesChanged()
+                            }
+                        },
+                        failed = {
+                            // 切れた見張りは二度と動かない。外しておけば、次に送るときに見張り直す。
+                            synchronized(watches) { watches.remove(user) }
+                            published.remove(user)
+                            devicesChanged()
+                        },
+                    )
+            }
+            while (watches.size > MAX_WATCHES) {
+                val oldest = watches.keys.first()
+                watches.remove(oldest)?.close()
+                published.remove(oldest)
+            }
+        }
+    }
+
+    private val deviceRevision = java.util.concurrent.atomic.AtomicLong()
+
+    private fun devicesChanged() {
+        deviceRevision.incrementAndGet()
+        preparedRooms.clear()
+    }
+
+    /** エンジンの知っている端末が、相手がいま公開しているものと食い違っていないか。見張っていなければ真。 */
+    private suspend fun devicesUpToDate(user: UserId): Boolean {
+        val current = published[user] ?: return true
+        return sdk { machine.getUserDevices(CryptoIds.matrixUser(user), 10u).map { it.deviceId }.toSet() } == current
+    }
 
     val deviceId: String
         get() = nativeDeviceId
@@ -275,6 +347,41 @@ private constructor(
         return handled
     }
 
+    @Volatile private var identityPublished = false
+
+    /**
+     * 自分の公開鍵がサーバーに無ければ、出し直す。
+     *
+     * 端末を取り消すと、サーバーは公開鍵を消す。メールで確認し直しても、エンジンは「公開済み」と覚えたままで、
+     * 二度と出さない。すると相手からこの端末が見えず、新着はずっと読めない。
+     * 形と署名は Matrix の device_keys そのもので、署名もエンジンに任せる。
+     */
+    private suspend fun ensurePublished() {
+        if (identityPublished || trust.value != DeviceTrust.Trusted) return
+        if (!transport.hasDeviceKeys(me, deviceId)) {
+            val user = CryptoIds.matrixUser(me)
+            val signature =
+                sdk { machine.sign(DeviceKeys.unsigned(user, deviceId, identityCurve, identityEd25519)) }
+                    .getValue(user)
+                    .getValue("ed25519:$deviceId")
+            transport.publishDeviceKeys(
+                me,
+                deviceId,
+                DeviceKeys.signed(user, deviceId, identityCurve, identityEd25519, signature),
+            )
+        }
+        identityPublished = true
+    }
+
+    /** 退会が途中で止まったとき、この端末をまた使えるように戻す。 */
+    suspend fun restorePublished() {
+        gate.recheck()
+        identityPublished = false
+        ensurePublished()
+        receive()
+        pump()
+    }
+
     /** 要求を1つ送り、返事を1つ入れる。エンジンが受け取ったかを返す。 */
     private suspend fun dispatch(request: Request): Boolean = runCatching {
         val completed =
@@ -285,6 +392,8 @@ private constructor(
 
                 when (request) {
                     is Request.KeysUpload -> {
+                        if (JSONObject(request.body).has("device_keys")) identityPublished = true
+                        else ensurePublished()
                         val reply = net.rinowa.app.data.StartupClock.span("UPLOAD_KEYS") { transport.uploadKeys(me, deviceId, request.body) }
                         val count = JSONObject(reply).getJSONObject("one_time_key_counts").getInt(CryptoTransport.SIGNED_CURVE)
                         lastCounts = mapOf(CryptoTransport.SIGNED_CURVE to count)
@@ -372,15 +481,8 @@ private constructor(
 
     suspend fun receive(): Unit = receivingLock.withLock {
         withContext(Dispatchers.IO) {
-            val ownKey = lock.withLock {
-                check(!closed) { "crypto_closed" }
-                machine.identityKeys()["curve25519"]
-            }
-            val events = net.rinowa.app.data.StartupClock.span("DRAIN_TO_DEVICE") { transport.drainToDevice(me, ownKey, deviceId) }
-            android.util.Log.i(
-                "Rinowa/crypto",
-                "drained me=" + CryptoIds.matrixUser(me) + " bytes=" + events.length,
-            )
+            check(!closed) { "crypto_closed" }
+            val events = net.rinowa.app.data.StartupClock.span("DRAIN_TO_DEVICE") { transport.drainToDevice(me, identityCurve, deviceId) }
 
             // 在庫の数を伝える。受信箱が空でもここは通す。
             //
@@ -395,7 +497,7 @@ private constructor(
             lock.withLock {
                 check(!closed) { "crypto_closed" }
                 runCatching {
-                    applySync(events = events, counts = counts)
+                    absorb(events, counts)
                 }
                     // 取り込みの失敗は静かな結果ではない。鍵が来たのに入らなかったということで、
                     // それで開くはずだったメッセージが理由も出ずに閉じたままになる。
@@ -408,7 +510,7 @@ private constructor(
                             lastKeyBatch = events
                             roomKeysRevision.value++
                         }
-                        for (raw in result.toDeviceEvents) {
+                        for (raw in result) {
                             val event =
                                 runCatching { JSONObject(raw) }
                                     .onFailure {
@@ -447,6 +549,22 @@ private constructor(
         }
     }
 
+    /** 届いた封筒を取り込む。1通の壊れた封筒のために、一緒に届いたほかの鍵まで失わない。 */
+    private fun absorb(events: String, counts: Map<String, Int>): List<String> =
+        try {
+            applySync(events = events, counts = counts).toDeviceEvents
+        } catch (failure: Exception) {
+            val letters = JSONObject(events).getJSONArray("events")
+            if (letters.length() < 2) throw failure
+            CryptoProblems.record("receiveSyncChanges/batch", failure)
+            (0 until letters.length()).flatMap { index ->
+                val one = JSONObject().put("events", org.json.JSONArray().put(letters.get(index)))
+                runCatching { applySync(events = one.toString(), counts = counts).toDeviceEvents }
+                    .onFailure { CryptoProblems.record("receiveSyncChanges/letter", it) }
+                    .getOrDefault(emptyList())
+            }
+        }
+
     suspend fun exportBackupKeys(password: String): String = lock.withLock {
         check(!closed) { "crypto_closed" }
         withContext(Dispatchers.IO) { machine.exportRoomKeys(password, 100000) }
@@ -476,6 +594,7 @@ private constructor(
 
     /** 同じアカウントの端末どうしの履歴の受け渡し。SDK の鍵の書き出しを Olm の経路で送る。 */
     suspend fun synchronizeHistory(): Unit = historySyncLock.withLock {
+        ensurePublished()
         receive()
         pump()
         val pending =
@@ -587,6 +706,7 @@ private constructor(
         // 相手の端末が手元で分かっていて、配る鍵が残っていないなら、通信を待たずに先に封じ、準備は裏で済ませる。
         // 新しい端末が見つかれば、裏の準備で鍵が配られる（確認の間隔は、従来の30秒と同じ程度）。
         // 手元だけで足りないとき（相手の端末が分からない・鍵を配る先がある）は、従来の道を通る。
+        watchDevices(members)
         val signature =
             CryptoIds.matrixRoom(conversation) + "|" + members.map(CryptoIds::matrixUser).sorted().joinToString(",")
         val fresh =
@@ -640,12 +760,10 @@ private constructor(
                 .cancellableResult {
                     val room = CryptoIds.matrixRoom(conversation)
                     val users = members.map(CryptoIds::matrixUser)
-                    val others = users.filter { it != CryptoIds.matrixUser(me) }
+                    val others = members.filter { it != me }
                     if (others.isEmpty()) return@cancellableResult null
-                    for (user in others) {
-                        if (sdk { machine.getUserDevices(user, 10u).size } == 0)
-                            return@cancellableResult null
-                    }
+                    if (others.any { reachableDevices(it) == 0 }) return@cancellableResult null
+                    if (members.any { !devicesUpToDate(it) }) return@cancellableResult null
                     val setupStart = System.nanoTime()
                     // 配る鍵があれば、ここでは配れない（通信が要る）。要求は残るので、通常の道がもう一度受け取る。
                     if (sdk { machine.shareRoomKey(room, users, defaultEncryptionSettings()) }.isNotEmpty())
@@ -662,16 +780,23 @@ private constructor(
                 .getOrNull()
         }
 
+    /** 部屋の鍵を渡せる端末の数。端末を公開していない利用者は、空ではなく例外になる。 */
+    private suspend fun reachableDevices(user: UserId): Int =
+        // swallow-ok: 例外でも空でも、渡せる端末は0台。呼び出し側がその数で決める。
+        net.rinowa.app
+            .cancellableResult {
+                sdk { machine.getUserDevices(CryptoIds.matrixUser(user), 10u) }
+                    .count { transport.canReach(user, it.deviceId) }
+            }
+            .getOrDefault(0)
+
     /** 手元だけで封じたあと、通常の準備（端末の確認・鍵の配布）を裏で済ませる。新しい端末が見つかれば鍵が配られる。 */
     private fun reconcileInBackground(conversation: ConversationId, members: List<UserId>) {
         background.launch {
             net.rinowa.app
                 .cancellableResult {
                     pumpingLock.withLock {
-                        prepareRoom(
-                            CryptoIds.matrixRoom(conversation),
-                            members.map(CryptoIds::matrixUser),
-                        )
+                        prepareRoom(CryptoIds.matrixRoom(conversation), members)
                     }
                 }
                 .onFailure { CryptoProblems.record("encrypt/reconcile", it) }
@@ -688,9 +813,8 @@ private constructor(
             net.rinowa.app
                 .cancellableResult {
                     val room = CryptoIds.matrixRoom(conversation)
-                    val users = members.map(CryptoIds::matrixUser)
                     val setupStart = System.nanoTime()
-                    prepareRoom(room, users)
+                    prepareRoom(room, members)
                     val setupUs = (System.nanoTime() - setupStart) / 1_000
                     val sealStart = System.nanoTime()
                     val sealed = sdk {
@@ -711,11 +835,15 @@ private constructor(
      *
      * [shareRoomKey] は毎回呼ぶ。Megolm セッションを入れ替える時期を決めているのが これで、飛ばすと鍵の更新が黙って止まる（速度ではなく安全側の設定）。
      *
-     * 代償として、途中で入った端末は窓が切れるまで気付かれず、その間の分を読めない。 本物のクライアントはサーバーからの端末一覧変更通知で回避するが、ここにサーバーは無い。
+     * 途中で入った端末には [watchDevices] が気づき、この窓を閉じる。
+     *
+     * 渡せる端末が1台も無ければ投げる。封をしても、あとから読めるようにする方法が無い。
      */
-    private suspend fun prepareRoom(room: String, users: List<String>) {
+    private suspend fun prepareRoom(room: String, members: List<UserId>) {
+        val users = members.map(CryptoIds::matrixUser)
         val signature = room + "|" + users.sorted().joinToString(",")
         val now = System.currentTimeMillis()
+        val revision = deviceRevision.get()
         val lastSeen = preparedRooms[signature]
 
         if (lastSeen == null || now - lastSeen > SESSION_FRESH_MS) {
@@ -750,7 +878,8 @@ private constructor(
                 sdk { machine.getMissingSessions(users) }?.let { check(dispatch(it)) }
                 pumpRequests()
             }
-            preparedRooms[signature] = now
+            // 確認している間に端末が増えていたら、確認済みにしない。
+            if (revision == deviceRevision.get()) preparedRooms[signature] = now
         }
 
         val shared =
@@ -764,35 +893,22 @@ private constructor(
         // 送信側は常に自分のメッセージを読めるので、相手0台に配った鍵でも、この端末では
         // 完璧に動いて他の端末では永久に読めないスレッドができる。例外も出ない。
         // なので数えて表に出す。
-        val others = users.count { it != CryptoIds.matrixUser(me) }
-        val devices =
-            users
-                .filter { it != CryptoIds.matrixUser(me) }
-                .sumOf { user ->
-                    // swallow-ok: これは診断用の数え上げ。端末を publish していない利用者では
-                    // 空ではなく例外になるが、どちらでも正しい答えは0。結果は下の条件が報告する。
-                    net.rinowa.app
-                        .cancellableResult { sdk { machine.getUserDevices(user, 10u).size } }
-                        .getOrDefault(0)
-                }
+        val others = members.filter { it != me }
+        val devices = others.sumOf { reachableDevices(it) }
         android.util.Log.i(
             "Rinowa/crypto",
-            "shareRoomKey room=$room others=$others devices=$devices requests=${shared.size}",
+            "shareRoomKey others=${others.size} devices=$devices requests=${shared.size}",
         )
-        if (others > 0 && devices == 0) {
-            CryptoProblems.record(
-                "shareRoomKey",
-                IllegalStateException("相手の端末が1台も見つかりません（鍵を配れていません）"),
-            )
-            return
+        if (others.isNotEmpty() && devices == 0) {
+            preparedRooms.remove(signature)
+            error("peer_not_ready")
         }
 
         // 配る相手はいるのに送るものが0件、という形になったらセッションを捨てて作り直す。
         // Megolm セッションの入れ替えは鍵配布1回分の費用で済むが、放置するとその相手への
         // メッセージが全部読めない。
-        if (shared.isEmpty() && devices > 0 && !recovered.contains(room)) {
-            recovered += room
-            android.util.Log.i("Rinowa/crypto", "discarding stale room key for $room")
+        if (shared.isEmpty() && devices > 0 && recreateRoomKeyDue(room)) {
+            android.util.Log.i("Rinowa/crypto", "recreating a room key")
             net.rinowa.app
                 .cancellableResult { sdk { machine.discardRoomKey(room) } }
                 .onFailure {
@@ -899,6 +1015,9 @@ private constructor(
          */
         private const val SESSION_FRESH_MS = 30_000L
 
+        /** 同時に見張る利用者の数。長く開いていない会話の相手から外す。 */
+        private const val MAX_WATCHES = 200
+
         /** この時間ロックが取れなければ、手元の情報だけで先に封じる。 */
         private const val LOCK_WAIT_BEFORE_LOCAL_MS = 400L
 
@@ -929,6 +1048,7 @@ private constructor(
                             com.google.firebase.auth.FirebaseAuth.getInstance()
                         ),
                         context.getSharedPreferences("rinowa_history_sent", Context.MODE_PRIVATE),
+                        context.getSharedPreferences("rinowa_room_keys", Context.MODE_PRIVATE),
                     )
                 }
                     .onFailure {

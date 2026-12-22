@@ -2,9 +2,9 @@ import { documentId, limit, onSnapshot, orderBy, query, startAfter, type Documen
 export type PageState = { loading: boolean; more: boolean; error: boolean };
 type Row = QueryDocumentSnapshot<DocumentData>;
 type Slot = { rows: Row[]; ready: boolean; failed: boolean; stop: () => void; generation: number };
-export function observeCursorPages(base: Query<DocumentData>, timestamp: string, receive: (rows: Row[]) => void, state: (value: PageState) => void, failure: (error: Error) => void, size = 200) {
+export function observeCursorPages(base: Query<DocumentData>, timestamp: string, receive: (rows: Row[]) => void, state: (value: PageState) => void, failure: (error: Error, attempt: number) => void, size = 200) {
   const slots: Slot[] = [];
-  let alive = true, generation = 0;
+  let alive = true, generation = 0, attempts = 0, again: ReturnType<typeof setTimeout> | undefined;
   const time = (row: Row) => row.data({ serverTimestamps: 'estimate' })[timestamp]?.toMillis?.() || 0;
   const boundary = (row?: Row) => row ? `${row.id}:${time(row)}` : '';
   function publish() {
@@ -26,7 +26,7 @@ export function observeCursorPages(base: Query<DocumentData>, timestamp: string,
     slot.stop = onSnapshot(source, result => {
       if (!alive || slots[index]?.generation !== token) return;
       const before = boundary(slot.rows.at(-1));
-      slot.rows = result.docs; slot.ready = true; slot.failed = false;
+      slot.rows = result.docs; slot.ready = true; slot.failed = false; attempts = 0;
       if (index + 1 < slots.length && before !== boundary(slot.rows.at(-1))) {
         if (slot.rows.length < size) { slots.splice(index + 1).forEach(tail => tail.stop()); }
         else {
@@ -36,13 +36,15 @@ export function observeCursorPages(base: Query<DocumentData>, timestamp: string,
         }
       } else if (index + 1 < slots.length && !slots[index + 1].ready && !slots[index + 1].failed) attach(index + 1);
       publish();
-    }, error => { if (alive && slots[index]?.generation === token) { slot.failed = true; failure(error); publish(); } });
+    }, error => { if (alive && slots[index]?.generation === token) { slot.failed = true; failure(error, ++attempts); publish(); clearTimeout(again); again = setTimeout(retry, Math.min(60000, 1000 * 2 ** attempts)); } });
     publish();
   }
+  // 切れた購読は自分では戻らない。押されるのを待たずにつなぎ直す。
+  function retry() { clearTimeout(again); const index = slots.findIndex(slot => slot.failed); if (alive && index >= 0) attach(index); }
   attach(0);
   return {
     more() { const last = slots.at(-1); if (alive && last?.ready && !slots.some(slot => slot.failed || !slot.ready) && last.rows.length === size) attach(slots.length); },
-    retry() { const index = slots.findIndex(slot => slot.failed); if (alive && index >= 0) attach(index); },
-    close() { alive = false; slots.forEach(slot => slot.stop()); },
+    retry,
+    close() { alive = false; clearTimeout(again); slots.forEach(slot => slot.stop()); },
   };
 }

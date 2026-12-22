@@ -98,6 +98,8 @@ class UserRepository(private val db: FirebaseFirestore) {
     suspend fun ensureProfile(user: RinowaUser): Result<UserProfile> = cancellableResult {
         val document = db.collection(RinowaDb.Users.COLLECTION).document(user.uid)
         val existing = document.get().await()
+        // 圏外の「無い」を信じて作り直すと、本人が付けた名前を上書きする。
+        if (existing.unverifiedAbsence()) error("profile lookup only saw the cache")
 
         val fallbackName = user.displayName ?: user.email?.substringBefore('@') ?: "名前未設定"
 
@@ -139,7 +141,10 @@ class UserRepository(private val db: FirebaseFirestore) {
 
     suspend fun profile(id: UserId): Result<UserProfile> = cancellableResult {
         val ticket = warm.ticket(currentOwner())
-        userDocument(id).toProfile(id, fallbackName = WITHDRAWN_USER_NAME).also {
+        val document = userDocument(id)
+        // 確かめられないうちに「退会したユーザー」と言わない。
+        if (document.unverifiedAbsence()) error("profile lookup only saw the cache")
+        document.toProfile(id, fallbackName = WITHDRAWN_USER_NAME).also {
             remember(ticket, mapOf(id to it))
         }
     }

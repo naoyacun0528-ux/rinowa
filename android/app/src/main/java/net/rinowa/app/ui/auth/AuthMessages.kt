@@ -36,5 +36,8 @@ private fun AuthFailure.text(): String =
         AuthFailure.Cancelled -> "中止しました。"
         AuthFailure.BackupNotErased ->
             "Googleドライブのバックアップを削除できませんでした。アカウントは削除していません。接続を確認するか、バックアップを残してやり直してください。"
+        AuthFailure.DataNotErased -> "削除が途中で止まりました。接続を確認して、もう一度お試しください。アカウントはまだ残っています。"
+        AuthFailure.DeviceNotVerified ->
+            "この端末の確認が必要です。「ログイン中の端末」で確認し直してから、もう一度お試しください。アカウントは削除していません。"
         AuthFailure.Unknown -> "うまくいきませんでした。もう一度お試しください。"
     }

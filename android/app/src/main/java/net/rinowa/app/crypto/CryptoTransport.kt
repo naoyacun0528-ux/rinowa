@@ -59,6 +59,9 @@ class CryptoTransport(
 
         val deviceKeys = parsed.optJSONObject("device_keys")
         val fallback = parsed.optJSONObject("fallback_keys")?.takeIf { it.length() > 0 }
+        // 全部を1回で書く。以前は鍵1個ごとに返事を待っていて、最初の公開では50往復した。
+        // 回線が悪いと20秒の上限に毎回かかり、いつまでも公開し終わらない端末になっていた。
+        val batch = db.batch()
         if (deviceKeys != null || fallback != null) {
             val fields =
                 mutableMapOf<String, Any>(
@@ -68,22 +71,24 @@ class CryptoTransport(
             deviceKeys?.let { fields[FIELD_JSON] = it.toString() }
             fallback?.let { fields[FIELD_FALLBACK] = it.toString() }
             // fallback key だけを入れ替える回もある。merge にして、書かない項目を消さない。
-            cryptoDevices(me)
-                .document(deviceId)
-                .set(fields, com.google.firebase.firestore.SetOptions.merge())
-                .await()
+            batch.set(
+                cryptoDevices(me).document(deviceId),
+                fields,
+                com.google.firebase.firestore.SetOptions.merge(),
+            )
         }
 
         parsed.optJSONObject("one_time_keys")?.let { keys ->
             for (keyId in keys.keys()) {
                 // ドキュメント id を鍵 id にする。同じ鍵を2回公開しても1つのままで、
                 // 失敗後の再送で同じ鍵が別名で2つ出回ることもない。
-                oneTimeKeys(me, deviceId)
-                    .document(keyId.sanitisedForFirestore())
-                    .set(mapOf(FIELD_JSON to keys.get(keyId).toString()))
-                    .await()
+                batch.set(
+                    oneTimeKeys(me, deviceId).document(keyId.sanitisedForFirestore()),
+                    mapOf(FIELD_JSON to keys.get(keyId).toString()),
+                )
             }
         }
+        batch.commit().await()
 
         // ここの数を間違えると、エンジンが鍵を作りすぎたり足りなくなったりする。
         // 外からは見えないので、数え損ないは声に出す価値がある。
@@ -96,6 +101,28 @@ class CryptoTransport(
         return JSONObject()
             .put("one_time_key_counts", JSONObject().put(SIGNED_CURVE, remaining))
             .toString()
+    }
+
+    /** サーバーに、この端末の公開鍵があるか。端末内の控えでは答えない。 */
+    suspend fun hasDeviceKeys(me: UserId, deviceId: String): Boolean =
+        cryptoDevices(me)
+            .document(deviceId)
+            .get(com.google.firebase.firestore.Source.SERVER)
+            .await()
+            .getString(FIELD_JSON) != null
+
+    suspend fun publishDeviceKeys(me: UserId, deviceId: String, json: String) {
+        cryptoDevices(me)
+            .document(deviceId)
+            .set(
+                mapOf(
+                    FIELD_DEVICE_ID to deviceId,
+                    FIELD_JSON to json,
+                    FIELD_UPDATED_AT to FieldValue.serverTimestamp(),
+                ),
+                com.google.firebase.firestore.SetOptions.merge(),
+            )
+            .await()
     }
 
     /**
@@ -190,6 +217,8 @@ class CryptoTransport(
     suspend fun claimKeys(request: Map<String, Map<String, String>>): String {
         val claimed = JSONObject()
         net.rinowa.app.data.StartupClock.mark("CLAIM_REQUEST devices=" + request.values.sumOf { it.size })
+        var taken = 0
+        var failure: Throwable? = null
 
         for ((matrixUser, devices) in request) {
             val user = CryptoIds.userFromMatrix(matrixUser) ?: continue
@@ -199,54 +228,68 @@ class CryptoTransport(
             //
             // 以前は1台ずつ順に取っていて、どこかで止まると全体が20秒の上限で打ち切られ、取れた分も捨てられた。
             // 放置された端末が1台あるだけで、毎回の送信が失敗した（実機で、無料枠の上限に当たった日に起きた）。
-            val taken =
+            val answers =
                 kotlinx.coroutines.coroutineScope {
                     devices.keys
-                        .map { deviceId ->
-                            async {
-                                deviceId to claimOne(user, deviceId)
-                            }
-                        }
+                        .map { deviceId -> async { deviceId to claimOne(user, deviceId) } }
                         .awaitAll()
                 }
-            for ((deviceId, key) in taken) {
-                if (key == null) continue
-                perDevice.put(deviceId, JSONObject().put(key.first, JSONObject(key.second)))
+            val reached = answers.any { it.second.getOrNull() != null }
+            for ((deviceId, answer) in answers) {
+                val key = answer.getOrNull()
+                if (key != null) {
+                    taken++
+                    noSession.remove(slot(user, deviceId))
+                    perDevice.put(deviceId, JSONObject().put(key.first, JSONObject(key.second)))
+                    continue
+                }
+                noSession.add(slot(user, deviceId))
+                answer.exceptionOrNull()?.let {
+                    failure = it
+                    // 同じ人のほかの端末には届いているときだけ、しばらく飛ばす。1台も届いていないのに
+                    // 飛ばすと、一瞬の途切れのあと10分間、その人に何も送れなくなる。
+                    if (reached) claimRetryAt[slot(user, deviceId)] = System.currentTimeMillis() + CLAIM_RETRY_AFTER_MS
+                }
             }
             if (perDevice.length() > 0) claimed.put(matrixUser, perDevice)
         }
+        // 1つも取れず、理由が通信の失敗なら、エンジンに「無かった」と答えない。答えると、エンジンは
+        // しばらくその端末を諦め、その間のメッセージは誰にも読めないものになる。
+        failure?.let { if (taken == 0) throw it }
 
         return JSONObject().put("one_time_keys", claimed).put("failures", JSONObject()).toString()
     }
 
+    private fun slot(user: UserId, deviceId: String) = user.value + ":" + deviceId
+
     /** 失敗した端末を、この時刻まで取りに行かない。毎回の送信が、同じ失敗を待たないための記録。 */
     private val claimRetryAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    /** 鍵が取れず、封筒を渡せない端末。[canReach] を参照。 */
+    private val noSession: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     /**
-     * 1台分を、上限の時間つきで取る。取れなければ null（在庫切れも、失敗も、待ちすぎも）。
+     * この端末に部屋の鍵を渡せるか。
      *
-     * 在庫切れは普通のことなのでそのまま null。失敗や待ちすぎのときは、しばらくその端末を飛ばす。
-     * 飛ばした端末とはセッションが張れないが、その端末は今も使われているとは限らず、使われていれば次の機会に取り直す。
+     * 渡せる端末が1台も無いまま封をすると、送れたように見えて、誰にも永久に読めないメッセージになる。
      */
-    private suspend fun claimOne(user: UserId, deviceId: String): Pair<String, String>? {
-        val now = System.currentTimeMillis()
-        if (now < (claimRetryAt[deviceId] ?: 0L)) return null
-        val key =
-            runCatching {
-                net.rinowa.app.data.StartupClock.span("CLAIM_ONE") {
-                    kotlinx.coroutines.withTimeout(CLAIM_DEVICE_TIMEOUT_MS) { takeOneKey(user, deviceId) }
-                }
+    fun canReach(user: UserId, deviceId: String): Boolean = slot(user, deviceId) !in noSession
+
+    /** 1台分を、上限の時間つきで取る。在庫も fallback key も無ければ null、取れなければ失敗。 */
+    private suspend fun claimOne(user: UserId, deviceId: String): Result<Pair<String, String>?> {
+        if (System.currentTimeMillis() < (claimRetryAt[slot(user, deviceId)] ?: 0L)) return Result.success(null)
+        return runCatching {
+            net.rinowa.app.data.StartupClock.span("CLAIM_ONE") {
+                kotlinx.coroutines.withTimeout(CLAIM_DEVICE_TIMEOUT_MS) { takeOneKey(user, deviceId) }
             }
-                .onFailure {
-                    if (it is kotlinx.coroutines.CancellationException && it !is kotlinx.coroutines.TimeoutCancellationException) throw it
-                    claimRetryAt[deviceId] = now + CLAIM_RETRY_AFTER_MS
-                    net.rinowa.app.data.StartupClock.mark(
-                        "CLAIM_FAIL ${it::class.java.simpleName} code=${(it as? com.google.firebase.firestore.FirebaseFirestoreException)?.code}"
-                    )
-                    CryptoProblems.record("claimKeys", it)
-                }
-                .getOrNull()
-        return key
+        }
+            .onFailure {
+                if (it is kotlinx.coroutines.CancellationException && it !is kotlinx.coroutines.TimeoutCancellationException) throw it
+                net.rinowa.app.data.StartupClock.mark(
+                    "CLAIM_FAIL ${it::class.java.simpleName} code=${(it as? com.google.firebase.firestore.FirebaseFirestoreException)?.code}"
+                )
+                CryptoProblems.record("claimKeys", it)
+            }
     }
 
     /**
@@ -307,142 +350,83 @@ class CryptoTransport(
     /**
      * エンジンが封をした封筒を、相手の受信箱に置く。
      *
-     * 本文は複数人宛でまとめて来るが Firestore にその概念は無いので、1通ずつ配る。 ここにあるコードは、運んでいるものを読めない。
+     * 全部を1回の書き込みにまとめるので、一部の端末にだけ届くことは無い。
+     *
+     * **失敗は必ず投げる。** 以前は記録だけして先へ進み、エンジンには「渡した」と答えていた。エンジンは
+     * 同じ鍵を二度は渡さないので、投函の一瞬に回線が切れただけで、相手はそのメッセージを永久に開けなかった。
      */
     suspend fun sendToDevice(me: UserId, eventType: String, body: String): Int {
         val parsed = JSONObject(body)
-        // 形が2通りあり、こちらが想定していたのは片方だけだった。
-        //
-        // Matrix の /sendToDevice は {"messages": {user: {device: content}}} を取り、
-        // それを前提に解いていた。FFI は内側の map だけを渡してくる。読み違えると
-        // 宛先0件・エラー無しで、部屋の鍵が誰にも届かない。いまは両方を受け、
-        // どちらだったかを推測ではなくログに残す。
+        // 形が2通りある。Matrix の /sendToDevice は {"messages": {user: {device: content}}} だが、
+        // FFI は内側の map だけを渡してくる。読み違えると、宛先0件・エラー無しになる。
         val messages = parsed.optJSONObject("messages") ?: parsed
-        android.util.Log.i(
-            "Rinowa/crypto",
-            "toDevice wrapped=" +
-                parsed.has("messages") +
-                " to=" +
-                messages.keys().asSequence().joinToString(","),
-        )
-        var sent = 0
-
+        val letters = mutableListOf<Pair<UserId, Map<String, Any>>>()
         for (matrixUser in messages.keys()) {
             val user = CryptoIds.userFromMatrix(matrixUser) ?: continue
             val perDevice = messages.optJSONObject(matrixUser) ?: continue
-            for (deviceId in perDevice.keys()) {
-                val payload = perDevice.get(deviceId).toString()
-                runCatching {
-                    toDevice(user)
-                        .add(
-                            mapOf(
-                                FIELD_SENDER_ID to me.value,
-                                "recipientDeviceId" to deviceId,
-                                FIELD_EVENT_TYPE to eventType,
-                                FIELD_BODY to payload,
-                                FIELD_CREATED_AT to FieldValue.serverTimestamp(),
-                            )
+            for (deviceId in perDevice.keys())
+                letters +=
+                    user to
+                        mapOf(
+                            FIELD_SENDER_ID to me.value,
+                            FIELD_RECIPIENT to deviceId,
+                            FIELD_EVENT_TYPE to eventType,
+                            FIELD_BODY to perDevice.get(deviceId).toString(),
+                            FIELD_CREATED_AT to FieldValue.serverTimestamp(),
                         )
-                        .await()
-                }
-                    // 部屋の鍵の投函に失敗すると、相手はそのメッセージを永久に開けない。
-                    // それ以外はどこもおかしく見えない。
-                    .onFailure {
-                        if (it is kotlinx.coroutines.CancellationException) throw it
-                        CryptoProblems.record("sendToDevice", it)
-                    }
-                    .onSuccess { reference ->
-                        sent++
-                        // サーバーから読み直す。
-                        //
-                        // 「書き込みは成功した」と「受信箱が空に見える」は、こちら側から
-                        // 区別できなかった。その曖昧さがこの機能をずっと止めていた。
-                        // 送信者は自分が書いたものだけ読める（firestore.rules）。
-                        val present = runCatching {
-                            reference
-                                .get(com.google.firebase.firestore.Source.SERVER)
-                                .await()
-                                .exists()
-                        }
-                            .onFailure {
-                                if (it is kotlinx.coroutines.CancellationException) throw it
-                                CryptoProblems.record("sendToDevice/readback", it)
-                            }
-                            .getOrDefault(false)
-                        android.util.Log.i(
-                            "Rinowa/crypto",
-                            "toDevice readback id=" + reference.id + " present=" + present,
-                        )
-                    }
-            }
         }
-        return sent
+        for (group in letters.chunked(400))
+            db.batch()
+                .apply { group.forEach { (user, fields) -> set(toDevice(user).document(), fields) } }
+                .commit()
+                .await()
+        return letters.size
     }
 
     /**
-     * この端末の受信箱を集めて空にする。
+     * この端末の受信箱を集める。消すのは、エンジンが取り込んだあと（[clearToDevice]）。
      *
-     * 読んだ**あと**に消す。エンジンが取り込む前に消えたメッセージは、どこにも存在 しない部屋の鍵になり、それで開くはずだったメッセージは永久に読めない。
-     * 同じものを2回読むのは取り返せるが、1回失うのは取り返せない。
+     * 届いた順に並べる。文書の id は乱数なので、そのまま渡すと順不同になり、エンジンは飛ばした鍵を
+     * 40通ぶんしか覚えられない。数日開かなかった端末は、たまった鍵の一部を永久に失っていた。
+     * 件数で切るのも同じ理由でいけない。読めない封筒で埋められると、新しい鍵に届かなくなる。
      */
     suspend fun drainToDevice(
         me: UserId,
         ownCurve25519: String? = null,
         ownDeviceId: String? = null,
     ): String {
-        val snapshot =
-            runCatching {
-                // 明示的にサーバーから。このコレクションを一度も見ていないローカル
-                // キャッシュは「空」と答え、それは「鍵が送られていない」と同じに見える。
-                val source = com.google.firebase.firestore.Source.SERVER
-                val own =
-                    ownDeviceId
-                        ?.let {
-                            toDevice(me)
-                                .whereEqualTo("recipientDeviceId", it)
-                                .limit(500)
-                                .get(source)
-                                .await()
-                                .documents
-                        }
-                        .orEmpty()
-                net.rinowa.app.data.StartupClock.mark("MAILBOX own=${own.size}")
-                own
-            }
+        if (ownDeviceId == null || ownCurve25519 == null) return EMPTY_EVENTS
+        val letters =
+            runCatching { mailbox(me, ownDeviceId) }
                 .onFailure {
                     if (it is kotlinx.coroutines.CancellationException) throw it
                     CryptoProblems.record("drainToDevice", it)
                 }
                 .getOrNull() ?: return EMPTY_EVENTS
+        net.rinowa.app.data.StartupClock.mark("MAILBOX own=${letters.size}")
 
-        android.util.Log.i("Rinowa/crypto", "mailbox docs=" + snapshot.size)
         val events = org.json.JSONArray()
         // 読んだものだけ消すために覚えておく。問い合わせ直して消すと、その間に届いて
         // まだ取り込んでいないイベントまで消えることがある。
         drained.clear()
         val present = mutableListOf<String>()
-        for (document in snapshot) {
-            val sender = document.getString(FIELD_SENDER_ID) ?: continue
-            val body = document.getString(FIELD_BODY) ?: continue
-            val type = document.getString(FIELD_EVENT_TYPE) ?: continue
-            val content =
-                runCatching { JSONObject(body) }
-                    .onFailure {
-                        if (it is kotlinx.coroutines.CancellationException) throw it
-                        CryptoProblems.record("drainToDevice/parse", it)
-                    }
-                    .getOrNull() ?: continue
-            // 受け箱は人ごと、Olm の封筒は端末ごと。
-            // 別の端末宛ての鍵の封筒は消さない。
+        val unreadable = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+        for (document in letters) {
+            val sender = document.getString(FIELD_SENDER_ID)
+            val type = document.getString(FIELD_EVENT_TYPE)
+            // swallow-ok: 読めない封筒は、すぐ下で片付ける。
+            val content = runCatching { JSONObject(document.getString(FIELD_BODY).orEmpty()) }.getOrNull()
+            // この端末宛てなのに、この端末の鍵では開けないと分かっている封筒。残すと受信箱が詰まる。
             if (
-                document.getString("recipientDeviceId")?.let {
-                    ownDeviceId != null && it != ownDeviceId
-                } == true ||
-                    ownCurve25519 == null ||
+                sender == null ||
                     type != "m.room.encrypted" ||
-                    content.optJSONObject("ciphertext")?.has(ownCurve25519) != true
-            )
+                    content?.optJSONObject("ciphertext")?.has(ownCurve25519) != true
+            ) {
+                unreadable += document.reference
                 continue
+            }
+            // 封筒を送ってきた相手とは、もうやり取りできる。
+            noSession.removeAll { it.startsWith("$sender:") }
             drained += document.reference
             present += document.id
             events.put(
@@ -452,19 +436,45 @@ class CryptoTransport(
                     .put("content", content)
             )
         }
+        delete(unreadable)
         // エンジンが取り込んだあと、どれを消してよいか。
         //
         // 初めて見たイベントは、その後どうなろうと残す。取り込みと削除の間に
         // プロセスが死ぬと部屋の鍵ごと消え、開くはずだったメッセージが永久に読めなくなった。
         deletable = ledger?.sift(present)?.deletable ?: emptySet()
-        if (present.isNotEmpty()) {
-            android.util.Log.i(
-                "Rinowa/crypto",
-                "mailbox held=" + (present.size - deletable.size) + " deletable=" + deletable.size,
-            )
-        }
-
         return JSONObject().put("events", events).toString()
+    }
+
+    /** 受信箱のうち、この端末宛てを全部、届いた順に。 */
+    private suspend fun mailbox(
+        me: UserId,
+        deviceId: String,
+    ): List<com.google.firebase.firestore.DocumentSnapshot> {
+        val mine =
+            toDevice(me)
+                .whereEqualTo(FIELD_RECIPIENT, deviceId)
+                .orderBy(com.google.firebase.firestore.FieldPath.documentId())
+                .limit(MAILBOX_PAGE)
+        val rows = mutableListOf<com.google.firebase.firestore.DocumentSnapshot>()
+        do {
+            // 明示的にサーバーから。このコレクションを一度も見ていないローカル
+            // キャッシュは「空」と答え、それは「鍵が送られていない」と同じに見える。
+            val page =
+                (rows.lastOrNull()?.let(mine::startAfter) ?: mine)
+                    .get(com.google.firebase.firestore.Source.SERVER)
+                    .await()
+                    .documents
+            rows += page
+        } while (page.size.toLong() == MAILBOX_PAGE && rows.size < MAILBOX_LIMIT)
+        return inArrivalOrder(rows) { it.getTimestamp(FIELD_CREATED_AT)?.let { at -> at.seconds to at.nanoseconds } }
+    }
+
+    private suspend fun delete(letters: List<com.google.firebase.firestore.DocumentReference>) {
+        for (group in letters.chunked(400)) {
+            // swallow-ok: 削除が失敗しても残るだけで、次の回にまた消す。失うよりはるかによい。
+            runCatching { db.batch().apply { group.forEach { delete(it) } }.commit().await() }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        }
     }
 
     /**
@@ -482,20 +492,39 @@ class CryptoTransport(
         val taken = drained.toList().filter { removable.contains(it.id) }
         drained.clear()
         deletable = emptySet()
-        for (group in taken.chunked(400)) {
-            // swallow-ok: エンジンはもうこのイベントを持っている。削除が失敗しても
-            // 残るだけで、エンジンは無視する。失うよりはるかによい。
-            runCatching { db.batch().apply { group.forEach { delete(it) } }.commit().await() }
-        }
+        delete(taken)
+    }
+
+    /** [users] が公開している端末の一覧を見張る。変わるたびに、利用者と端末 id の組を渡す。 */
+    fun watchDevices(
+        user: UserId,
+        changed: (Set<String>, fromCache: Boolean) -> Unit,
+        failed: () -> Unit,
+    ): AutoCloseable {
+        val registration =
+            cryptoDevices(user).addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) {
+                snapshot,
+                error ->
+                if (error != null) {
+                    CryptoProblems.record("devices/listener", error)
+                    failed()
+                } else if (snapshot != null)
+                    changed(
+                        snapshot.documents.filter { it.getString(FIELD_JSON) != null }.map { it.id }.toSet(),
+                        snapshot.metadata.isFromCache,
+                    )
+            }
+        return AutoCloseable { registration.remove() }
     }
 
     companion object {
         const val USERS = "users"
         const val CRYPTO_DEVICES = "cryptoDevices"
 
-        /** 古い形式の封筒を読む間隔と、1回に読む件数。 */
-        private const val LEGACY_SCAN_INTERVAL_MS = 6 * 3600_000L
-        private const val LEGACY_PAGE = 100
+        private const val MAILBOX_PAGE = 500L
+
+        /** 期待値ではなく上限。ここまでたまるのは何かがおかしいとき。 */
+        private const val MAILBOX_LIMIT = 20_000
 
         /** 相手の鍵の一覧を待つ上限。これを過ぎたら、手元の控えで送る。 */
         private const val KEY_LIST_WAIT_MS = 3_000L
@@ -507,6 +536,7 @@ class CryptoTransport(
         const val FIELD_FALLBACK = "fallback"
         const val FIELD_UPDATED_AT = "updatedAt"
         const val FIELD_SENDER_ID = "senderId"
+        const val FIELD_RECIPIENT = "recipientDeviceId"
         const val FIELD_EVENT_TYPE = "eventType"
         const val FIELD_BODY = "body"
         const val FIELD_CREATED_AT = "createdAt"
@@ -523,6 +553,12 @@ class CryptoTransport(
         private const val CLAIM_TXN_ATTEMPTS = 2
     }
 }
+
+/** サーバーが受け取った時刻の順。同じ時刻のものは、もとの並びのまま。時刻の無いものは最後。 */
+internal fun <T> inArrivalOrder(rows: List<T>, at: (T) -> Pair<Long, Int>?): List<T> =
+    rows.sortedWith(
+        compareBy({ at(it)?.first ?: Long.MAX_VALUE }, { at(it)?.second ?: 0 })
+    )
 
 /**
  * 鍵 id には `/` が入るが、Firestore のドキュメント id では使えない。

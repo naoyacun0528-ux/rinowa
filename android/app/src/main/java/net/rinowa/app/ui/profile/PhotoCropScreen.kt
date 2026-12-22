@@ -103,6 +103,7 @@ fun PhotoCropScreen(
     var offset by remember(source) { mutableStateOf(Offset.Zero) }
 
     val image = bitmap
+    androidx.activity.compose.BackHandler { onCancel() }
 
     Column(modifier = Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
         Text(

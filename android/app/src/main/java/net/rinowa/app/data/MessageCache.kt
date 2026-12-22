@@ -232,9 +232,14 @@ class MessageCache(private val context: Context) {
                                 senderId = cursor.getString(2),
                                 sentAt = cursor.getLong(3),
                                 kind = cursor.getString(4),
+                                // 1件が開けないだけで、一覧全部の控えを捨てない。
+                                // swallow-ok: 開けない行は本文なし。サーバーから取り直す。
                                 body =
                                     cursor.getString(5)?.let {
-                                        cipher.open(it, "preview:$id:${cursor.getString(1)}")
+                                        runCatching {
+                                                cipher.open(it, "preview:$id:${cursor.getString(1)}")
+                                            }
+                                            .getOrNull()
                                     },
                             )
                     }

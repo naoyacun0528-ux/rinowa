@@ -1,7 +1,7 @@
 import type { User } from "firebase/auth";
 import { collection, getDoc, getDocFromCache, query, where } from "firebase/firestore";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import { displayError, people, type Chat } from "./appModel";
+import { displayError, people, userIds, type Chat } from "./appModel";
 import { observeCursorPages, type PageState } from "./cursorPages";
 import { db } from "./firebase";
 
@@ -32,6 +32,8 @@ export function watchChatList({
 }): () => void {
   let alive = true,
     generation = 0;
+  // 一覧は1通届くたびに流れてくる。そのたびに全員の名前を取り直さない。
+  const namedAt = new Map<string, number>();
   setPeerNames({});
   setChats([]);
   setChatOwnerReady(null);
@@ -47,12 +49,12 @@ export function watchChatList({
         const d = snapshot.data({ serverTimestamps: "estimate" });
         return {
           id: snapshot.id,
-          type: d.type || "direct",
-          title: d.title || "",
-          members: d.memberIds || [],
-          accepted: d.acceptedBy || d.memberIds || [],
+          type: d.type === "group" ? "group" : "direct",
+          title: typeof d.title === "string" ? d.title : "",
+          members: userIds(d.memberIds),
+          accepted: userIds(d.acceptedBy || d.memberIds),
           lastAt: d.lastMessageAt?.toMillis?.() || 0,
-          preview: d.lastMessage?.preview || "",
+          preview: typeof d.lastMessage?.preview === "string" ? d.lastMessage.preview : "",
           lastSenderId: d.lastMessage?.senderId,
         } as Chat;
       });
@@ -74,23 +76,29 @@ export function watchChatList({
       setChats(rows);
       setChatOwnerReady(user.uid);
       // 相手ごとに別々に更新する。遅い相手がいても一覧は止まらない。
-      for (const id of ids)
+      for (const id of ids) {
+        if (Date.now() - (namedAt.get(id) || 0) < 60000) continue;
+        namedAt.set(id, Date.now());
         void getDoc(people(id))
           .then((item) => {
-            if (alive && token === generation)
+            // 手元に無いだけなのか、本当に退会したのかは、サーバーに聞けたときしか分からない。
+            if (!item.exists() && item.metadata.fromCache) return namedAt.delete(id);
+            if (alive)
               setPeerNames((previous) => ({
                 ...previous,
                 [id]: item.data()?.displayName || "退会したユーザー",
               }));
           })
-          .catch(() => {});
+          .catch(() => namedAt.delete(id));
+      }
     },
     (value) => {
       if (alive) setChatPages(value);
     },
-    (e) => {
+    (e, attempt) => {
       if (alive) {
-        setError(`会話一覧: ${displayError(e)}`);
+        // 1回目は黙ってつなぎ直す。続くときだけ知らせる。
+        if (attempt > 1) setError(`会話一覧: ${displayError(e)}`);
         setChatOwnerReady(user.uid);
       }
     },

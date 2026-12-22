@@ -54,9 +54,6 @@ class ChatViewModel(
     var loading by mutableStateOf(_messages.value.isEmpty())
         private set
 
-    var sendFailed by mutableStateOf(false)
-        private set
-
     /** 招待の段階（友達追加待ち）なら false。 */
     var accepted by mutableStateOf(conversation.acceptedByMe)
         private set
@@ -72,9 +69,6 @@ class ChatViewModel(
 
     private var profiles: Map<UserId, UserProfile> =
         services.users.peekProfiles(conversation.memberIds.filter { it != me })
-
-    /** 相手側の通知に出すべきタイトル。 */
-    private var myDisplayName: String = ""
 
     /** 会話ごとに1回だけ解決する。行に文字ではなく顔を出すため。 */
     var senderProfiles by mutableStateOf(profiles)
@@ -155,6 +149,10 @@ class ChatViewModel(
             }
         }
         refreshProfiles()
+        // 書いている間に、相手の端末の一覧を確かめておく。
+        viewModelScope.launch(Dispatchers.IO) {
+            services.messages.watchMembers(me, conversation.memberIds)
+        }
     }
 
     suspend fun readPosition(): Long? =
@@ -181,12 +179,6 @@ class ChatViewModel(
         if (profileJob?.isActive == true) return
         profileJob = viewModelScope.launch {
             kotlinx.coroutines.coroutineScope {
-                // 自分の通知の題名を決める処理で、相手の写真を待たせない。
-                launch {
-                    services.users.profileUpdates(listOf(me)).collect { own ->
-                        own[me]?.let { myDisplayName = it.displayName }
-                    }
-                }
                 val requestedPhotos = mutableSetOf<Pair<UserId, String?>>()
                 services.users.profileUpdates(conversation.memberIds.filter { it != me }).collect {
                     resolved ->
@@ -255,6 +247,9 @@ class ChatViewModel(
         )
             lastMarkedRead = maxOf(lastMarkedRead, through)
     }
+
+    /** 書きかけの文。一覧へ戻っても、画面が作り直されても残す。 */
+    var draft by mutableStateOf("")
 
     fun sendText(body: String, replyTo: Message?) {
         val trimmed = body.trim()
@@ -418,7 +413,8 @@ class ChatViewModel(
         if (preparingPhoto) return
         preparingPhoto = true
         photoError = null
-        viewModelScope.launch {
+        // 会話を閉じても、選んだ写真は最後まで送る。
+        services.background.launch {
             val prepared =
                 withContext(Dispatchers.Default) {
                     runCatching { MediaImages.prepare(source, reader) }
@@ -506,7 +502,7 @@ class ChatViewModel(
         photoError = null
         videoProgress = 0
 
-        viewModelScope.launch {
+        services.background.launch {
             val media = services.media
             if (media == null) {
                 photoError = "動画の保存先が使えません"
@@ -572,67 +568,22 @@ class ChatViewModel(
         }
     }
 
-    private fun send(
-        content: MessageContent,
-        replyTo: Message?,
-        retryId: MessageId? = null,
-        retryReply: ReplyPreview? = null,
-    ) {
-        sendFailed = false
-        viewModelScope.launch {
-            services.messages
-                .send(
-                    conversationId = conversation.id,
-                    sender = me,
-                    content = content,
-                    replyTo =
-                        retryReply
-                            ?: replyTo?.let {
-                                ReplyPreview(it.id, it.senderName, it.content.previewText())
-                            },
-                    // 読めるべき全員。会話の参加者が読めていないときは自分だけになり、
-                    // 誰にも配れないぶん目に見えて失敗する（黙って平文になるよりよい）。
-                    members = conversation.memberIds.ifEmpty { listOf(me) },
-                    messageId = retryId ?: services.messages.newMessageId(conversation.id),
-                )
-                .fold(
-                    onSuccess = {
-                        // 書き込みのあと、しかも書き込みを止めない。配達は Firestore がやる。
-                        // push は肩を叩くだけなので、失敗しても失うのは通知だけ。PushSender を参照。
-                        services.push?.notify(
-                            conversationId = conversation.id,
-                            senderName = myDisplayName,
-                            messageId = it.value,
-                            // 暗号化しているときは本文を載せない。
-                            //
-                            // push は push.php と Google を通る。本文を載せると、アプリを
-                            // 閉じている間に届くメッセージ（＝ほとんど）の平文がその経路を通る。
-                            // 受け取る端末はもうメッセージを持っていて、push は見に行けと
-                            // 伝えるだけでよい。
-                            body =
-                                if (services.messages.encrypts) {
-                                    MessageText("新しいメッセージ")
-                                } else {
-                                    content.previewText()
-                                },
-                        )
-                    },
-                    onFailure = { sendFailed = true },
-                )
-        }
+    private fun send(content: MessageContent, replyTo: Message?) {
+        services.messages.send(
+            conversationId = conversation.id,
+            sender = me,
+            content = content,
+            replyTo = replyTo?.let { ReplyPreview(it.id, it.senderName, it.content.previewText()) },
+            // 読めるべき全員。会話の参加者が読めていないときは自分だけになり、
+            // 誰にも配れないぶん目に見えて失敗する（黙って平文になるよりよい）。
+            members = conversation.memberIds.ifEmpty { listOf(me) },
+        )
     }
 
     /** 失敗した送信を同じIDで再試行する。 */
     fun retry(message: Message) {
         if (message.isOutgoing && message.status == MessageStatus.Failed)
-            send(
-                message.content,
-                message.replyTo?.let { preview ->
-                    _messages.value.firstOrNull { it.id == preview.messageId }
-                },
-                message.id,
-                message.replyTo,
-            )
+            services.messages.retry(message.id, me)
     }
 
     /** 一人1つ。同じものは外し、別のものに置き換える。認可はサーバーでも検査する。 */

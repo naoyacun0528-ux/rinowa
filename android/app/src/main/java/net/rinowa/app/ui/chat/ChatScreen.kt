@@ -93,6 +93,8 @@ import net.rinowa.app.ui.LocalCalls
 import net.rinowa.app.ui.LocalStickers
 import kotlinx.coroutines.launch
 
+private const val MAX_DRAFT = 4000
+
 @Composable
 fun ChatScreen(
     viewModel: ChatViewModel,
@@ -155,7 +157,6 @@ fun ChatScreen(
     }
     val animationStart = remember(conversation.id) { System.currentTimeMillis() }
     val animatedMessages = remember(conversation.id) { mutableSetOf<MessageId>() }
-    var composerText by remember(conversation.id) { mutableStateOf("") }
     var replyingTo by remember(conversation.id) { mutableStateOf<Message?>(null) }
 
     // 選ばれた Uri は一時的な許可。結果を受け取った context から読むことで、
@@ -242,7 +243,13 @@ fun ChatScreen(
     }
     // 既読にする前に覚えておく。この境目は、開いている間（キャッシュの履歴も含めて）保つ。
     var entryReadAt by remember(conversation.id) { mutableStateOf<Long?>(null) }
-    LaunchedEffect(conversation.id) { entryReadAt = viewModel.readPosition() }
+    LaunchedEffect(conversation.id) {
+        // 読めるまで聞き直す。分からないままだと、開いて読んでいるのに既読が付かない。
+        while (entryReadAt == null) {
+            entryReadAt = viewModel.readPosition()
+            if (entryReadAt == null) kotlinx.coroutines.delay(5_000)
+        }
+    }
     val firstUnread =
         remember(messages, entryReadAt) {
             entryReadAt?.let { through ->
@@ -390,7 +397,7 @@ fun ChatScreen(
     val frostAmount: () -> Float = { frost.value }
 
     fun sendMessage() {
-        val body = composerText.trim()
+        val body = viewModel.draft.trim()
         if (body.isEmpty()) return
 
         // 押した瞬間、吹き出しが動き始めるのと同じフレームで鳴らす。
@@ -416,7 +423,7 @@ fun ChatScreen(
         )
         if (wasReply) analytics.log(AnalyticsEvent.ReplySent(conversationType))
 
-        composerText = ""
+        viewModel.draft = ""
     }
 
     fun sendSticker(stickerId: StickerId) {
@@ -750,8 +757,9 @@ fun ChatScreen(
                 }
 
                 Composer(
-                    text = composerText,
-                    onTextChange = { composerText = it },
+                    text = viewModel.draft,
+                    // Web と同じ 4000 字まで。これより長い暗号文は、サーバーの規則が受け取らない。
+                    onTextChange = { viewModel.draft = it.take(MAX_DRAFT) },
                     replyingTo = replyingTo,
                     onCancelReply = {
                         haptics.perform(HapticToken.SoftConfirm)

@@ -39,10 +39,14 @@ internal fun rememberSuspended(owner: UserId): Boolean {
             FirebaseFirestore.getInstance()
                 .collection("suspended")
                 .document(owner.value)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(
+                    com.google.firebase.firestore.MetadataChanges.INCLUDE
+                ) { snapshot, error ->
                     if (error != null)
                         net.rinowa.app.crypto.CryptoProblems.record("account/suspension", error)
-                    else if (snapshot?.exists() == true) suspended = true
+                    // 端末に残った古い「停止中」は、いまの状態とは限らない。信じると、解除されても入れない。
+                    else if (snapshot?.metadata?.isFromCache == false && snapshot.exists())
+                        suspended = true
                 }
         onDispose { registration.remove() }
     }

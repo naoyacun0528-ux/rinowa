@@ -20,6 +20,10 @@ export type OutgoingMessage = {
   delivery: "sending" | "failed";
   acknowledgedAt?: number;
   notificationPending?: boolean;
+  /** 相手に知らせない（通話の記録）。 */
+  silent?: boolean;
+  /** やり直しても通らない失敗。自動では送り直さない。 */
+  refused?: boolean;
 };
 
 function open() {
