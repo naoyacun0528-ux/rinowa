@@ -8,6 +8,8 @@ AndroidアプリとWeb/PWAで使うメッセンジャー。触覚と操作感を
 - Web版は `https://rinowa.net/app/`。触覚を除いてAndroid版から移植。公開先・確認状況は [docs/WEB.md](docs/WEB.md)
 - 2026-12-22の現行版: Android 0.30.1 / Web 3.8.1。現在地は [CURRENT_STATUS](docs/CURRENT_STATUS.md)。
 
+監査を頼まれた人は、[AUDIT.md](AUDIT.md) から読んでください。
+
 ## 正本と優先順位
 
 1. 個人情報の扱い: [PRIVACY_PRINCIPLES](docs/PRIVACY_PRINCIPLES.md)。例外を設けない。
