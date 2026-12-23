@@ -184,6 +184,7 @@ private fun SignInForm(viewModel: AuthViewModel, onForgotPassword: () -> Unit) {
         GoogleButton(
             signingUp = signingUp,
             enabled = !form.busy && activity != null,
+            busy = form.busyWith == net.rinowa.app.auth.AuthProvider.Google,
             onClick = {
                 val host = activity ?: return@GoogleButton
                 keyboard?.hide()
@@ -208,6 +209,7 @@ private fun SignInForm(viewModel: AuthViewModel, onForgotPassword: () -> Unit) {
                         Spacer(Modifier.height(8.dp))
                         QuietButton(
                             enabled = !form.busy && activity != null,
+                            busy = form.busyWith == provider,
                             onClick = {
                                 activity?.let { host ->
                                     scope.launch { viewModel.signInWithProvider(host, provider) }
@@ -300,10 +302,11 @@ private fun SignInForm(viewModel: AuthViewModel, onForgotPassword: () -> Unit) {
 
         Spacer(Modifier.height(20.dp))
 
-        PrimaryButton(enabled = form.canSubmit, onClick = ::submit) { color ->
+        val submitting = form.busy && form.busyWith == null
+        PrimaryButton(enabled = form.canSubmit, onClick = ::submit, busy = submitting) { color ->
             val label =
                 when {
-                    form.busy -> "しばらくお待ちください"
+                    submitting -> if (signingUp) "登録しています" else "ログインしています"
                     signingUp -> "登録する"
                     else -> "ログイン"
                 }
@@ -393,7 +396,7 @@ internal fun RinowaMark() {
 }
 
 @Composable
-private fun GoogleButton(signingUp: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun GoogleButton(signingUp: Boolean, enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
     val colors = RinowaTheme.colors
     val type = RinowaTheme.type
 
@@ -406,7 +409,7 @@ private fun GoogleButton(signingUp: Boolean, enabled: Boolean, onClick: () -> Un
                 .glassFace(shape = RoundedCornerShape(16.dp), elevation = 2.dp)
                 .clickable(enabled = enabled, onClick = onClick),
     ) {
-        GoogleMark()
+        if (busy) BusySpinner(colors.accent, size = 20.dp) else GoogleMark()
         Spacer(Modifier.width(12.dp))
         // どちらのラベルでも呼ぶ先は同じ。Google の身元が初めてなら Firebase が
         // アカウントを作るので「ログイン」でも登録になる。驚かせずに済むよう、
@@ -415,7 +418,7 @@ private fun GoogleButton(signingUp: Boolean, enabled: Boolean, onClick: () -> Un
             Text(
                 text = if (isSignUp) "Google で新規登録" else "Google でログイン",
                 style = type.label.copy(fontWeight = FontWeight.Medium),
-                color = if (enabled) colors.textPrimary else colors.textTertiary,
+                color = if (enabled || busy) colors.textPrimary else colors.textTertiary,
             )
         }
     }

@@ -214,6 +214,7 @@ fun NewConversationScreen(
             Spacer(Modifier.height(20.dp))
 
             PrimaryButton(
+                busy = busy,
                 enabled =
                     !busy && UserRepository.normalise(code).length == UserRepository.CODE_LENGTH,
                 onClick = ::start,

@@ -13,7 +13,7 @@ if (!new URL(base).hostname.match(/^(127\.0\.0\.1|localhost)$/)) {
 const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
 const timer = setTimeout(() => { console.error('Login gate test timeout'); void browser.close(); }, 240000);
 const email = `gate-${Date.now()}@example.test`, password = 'LocalTest123!';
-const gate = page => page.getByRole('heading', { name: '新しい端末の確認' });
+const gate = page => page.getByRole('heading', { name: '端末の確認' });
 try {
   // 最初の端末: 登録してそのまま入れる。確認ページは出ない。
   const first = await (await browser.newContext()).newPage();

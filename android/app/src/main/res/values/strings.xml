@@ -101,11 +101,12 @@
     <string name="device_checking_retry">もう一度試す</string>
     <string name="device_checking_sign_out">ログアウト</string>
     <string name="suspended_message">このアカウントは利用停止中です。\nメッセージや設定は消えていません。</string>
-    <string name="device_verification_title">新しい端末の確認</string>
+    <string name="busy">処理中</string>
+    <string name="device_verification_title">端末の確認</string>
     <string name="device_verification_again_title">この端末の確認</string>
     <string name="device_verification_again_intro">この端末の確認情報が古くなっています。登録メールアドレスに届く認証コードで確認し直すと、端末の一覧と取り消しが使えるようになります。</string>
     <string name="device_verification_unreachable">端末の確認に接続できませんでした。</string>
-    <string name="device_verification_intro">この端末では初めてのログインです。安全のため、登録メールアドレスに届く認証コードを確認します。</string>
+    <string name="device_verification_intro">この端末が本人のものかを確かめます。登録メールアドレスに届く認証コードを入力してください。前から使っている端末でも、一度だけお願いすることがあります。</string>
     <string name="device_verification_code_sent">登録メールアドレスに6桁の認証コードを送りました。10分以内に入力してください。</string>
     <string name="safety_number_explanation">この番号が両方の端末で同じなら、あいだに誰もいません。</string>
     <string name="safety_number_how_to_compare">画面を見せ合うか、電話で読み上げて確かめてください。</string>

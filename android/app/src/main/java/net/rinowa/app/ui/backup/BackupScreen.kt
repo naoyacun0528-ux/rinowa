@@ -287,14 +287,14 @@ private fun Overview(
         Spacer(Modifier.height(22.dp))
         if (!state.connected) {
             // **置き場所を先に決める。** 許可しない人に暗証番号を考えさせない。
-            PrimaryButton(enabled = !state.busy, onClick = onConnect) { tint ->
+            PrimaryButton(enabled = !state.busy, onClick = onConnect, busy = state.busy) { tint ->
                 PrimaryButtonLabel(
                     text = if (state.busy) "確認しています…" else "Google ドライブに接続",
                     color = tint,
                 )
             }
         } else {
-            PrimaryButton(enabled = !state.busy, onClick = onStartBackup) { tint ->
+            PrimaryButton(enabled = !state.busy, onClick = onStartBackup, busy = state.busy) { tint ->
                 PrimaryButtonLabel(
                     text = if (state.busy) "処理中…" else "いますぐバックアップ",
                     color = tint,
@@ -389,7 +389,7 @@ private fun ConfirmSecret(
         }
 
         Spacer(Modifier.height(22.dp))
-        PrimaryButton(enabled = !busy && again.isNotEmpty(), onClick = onDone) { tint ->
+        PrimaryButton(enabled = !busy && again.isNotEmpty(), onClick = onDone, busy = busy) { tint ->
             PrimaryButtonLabel(text = if (busy) "処理中…" else "バックアップを開始", color = tint)
         }
     }
@@ -428,7 +428,7 @@ private fun RestoreSecret(
         )
 
         Spacer(Modifier.height(22.dp))
-        PrimaryButton(enabled = !busy && secret.isNotEmpty(), onClick = onDone) { tint ->
+        PrimaryButton(enabled = !busy && secret.isNotEmpty(), onClick = onDone, busy = busy) { tint ->
             PrimaryButtonLabel(text = if (busy) "処理中…" else "復元する", color = tint)
         }
     }

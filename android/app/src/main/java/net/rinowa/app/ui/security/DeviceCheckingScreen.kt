@@ -54,6 +54,10 @@ internal fun DeviceCheckingScreen(onRetry: () -> Unit, onSignOut: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (showText) {
+            if (!slow) {
+                net.rinowa.app.ui.auth.BusySpinner(colors.accent, size = 24.dp)
+                Spacer(Modifier.height(16.dp))
+            }
             Text(
                 stringResource(
                     if (slow) R.string.device_checking_slow else R.string.device_checking

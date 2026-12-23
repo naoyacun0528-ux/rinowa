@@ -1,3 +1,4 @@
+import { BusyButton } from "./BusyButton";
 import { friendlyMessage } from "./errorText";
 import { feedbackAuthorHash, feedbackVoteHash } from "./feedbackIdentity";
 import { DeviceSettings } from "./DeviceSettings";
@@ -189,6 +190,7 @@ export function Account({
   const [name, setName] = useState(profile?.displayName || ""),
     [status, setStatus] = useState(profile?.statusMessage || ""),
     [busy, setBusy] = useState(false),
+    [leaving, setLeaving] = useState(false),
     [secret, setSecret] = useState(""),
     [secretAgain, setSecretAgain] = useState("");
   const [settings, setSettings] = useState({
@@ -277,6 +279,7 @@ export function Account({
       onError(friendlyMessage(e));
     } finally {
       setBusy(false);
+      setLeaving(false);
     }
   }
   async function saveProfile() {
@@ -496,10 +499,14 @@ export function Account({
               {accountPageTitles[value]} <span>›</span>
             </button>
           ))}
-          <button
+          <BusyButton
             className="row-button danger"
+            busy={leaving}
+            busyLabel="サインアウトしています…"
+            disabled={busy}
             onClick={() =>
               action(async () => {
+                setLeaving(true);
                 // 通知の解除や保存の失敗で、サインアウトを止めない。
                 await disableNotifications(
                   user.uid,
@@ -512,7 +519,7 @@ export function Account({
             }
           >
             サインアウト
-          </button>
+          </BusyButton>
           <small className="app-version">Web {__APP_VERSION__}</small>
         </>
       ) : page === "profile" ? (

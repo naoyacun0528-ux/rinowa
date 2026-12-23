@@ -2,6 +2,7 @@ import { friendlyMessage } from "./errorText";
 import { useUpdateBlocker } from './appCache';
 import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { BusyButton } from './BusyButton';
 import { auth } from './firebase';
 import type { WebCrypto } from './crypto';
 import { observeDestination, completeBackupSetup, type BackupDestination } from './backupDestination';
@@ -63,11 +64,11 @@ export function BackupSetup({ user, engine, onSkip }: { user: User; engine: WebC
       <p className="password-hint">{BACKUP_PASSWORD_HINT}</p>
       <label className="field-label">パスワード<input className="field" type="password" autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} disabled={busy}/></label>
       <label className="field-label">パスワード（確認）<input className="field" type="password" autoComplete="new-password" value={again} onChange={event => setAgain(event.target.value)} disabled={busy}/></label>
-      <button className="primary wide setup-primary" disabled={busy || !listed || !validBackupPassword(password) || password !== again} onClick={() => void save()}>{busy ? '保存しています…' : !listed ? '保存先を確認しています…' : '保存して始める'}</button>
+      <BusyButton className="primary wide setup-primary" busy={busy || !listed} busyLabel={busy ? '保存しています…' : '保存先を確認しています…'} disabled={!validBackupPassword(password) || password !== again} onClick={() => void save()}>保存して始める</BusyButton>
       {error && <button className="text-button setup-secondary" disabled={busy || !ready} onClick={() => void connect()}>Googleドライブに接続し直す</button>}
     </> : <>
       <p>データが消えたときに復元できるよう、Googleドライブに保存します。</p>
-      <button className="primary wide setup-primary" disabled={busy || !ready} onClick={() => void connect()}>{busy ? '接続しています…' : !ready ? '接続を準備しています…' : 'Googleドライブに連携'}</button>
+      <BusyButton className="primary wide setup-primary" busy={busy || (!ready && !error)} busyLabel={busy ? '接続しています…' : '接続を準備しています…'} disabled={!ready} onClick={() => void connect()}>Googleドライブに連携</BusyButton>
     </>}
     {error && <p role="alert">{error}</p>}
     <button className="text-button setup-secondary" disabled={busy} onClick={onSkip}>今はバックアップしない</button>

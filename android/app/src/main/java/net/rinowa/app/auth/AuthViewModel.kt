@@ -29,6 +29,8 @@ data class AuthForm(
     val password: String = "",
     val passwordAgain: String = "",
     val busy: Boolean = false,
+    /** 動いているのが外部のログインなら、その相手。押したボタンだけに処理中の印を出すため。 */
+    val busyWith: AuthProvider? = null,
 ) {
     // 6文字は Firebase 側の最小値。ここで見るのは、明らかな間違いを往復せずに
     // 捕まえるためで、サーバーの規則を二重に持つためではない。
@@ -146,7 +148,7 @@ class AuthViewModel(
         viewModelScope.launch { loginOptions = AccountMailClient.options() }
     }
 
-    suspend fun signInWithProvider(activity: Activity, provider: AuthProvider): Boolean = attempt {
+    suspend fun signInWithProvider(activity: Activity, provider: AuthProvider): Boolean = attempt(provider) {
         repository.signInWithProvider(activity, provider.firebaseId)
     }
 
@@ -177,7 +179,7 @@ class AuthViewModel(
     }
 
     /** @param activityContext Activity。Credential Manager がシートを出すのに要る。 */
-    suspend fun signInWithGoogle(activityContext: Activity): Boolean = attempt {
+    suspend fun signInWithGoogle(activityContext: Activity): Boolean = attempt(AuthProvider.Google) {
         google
             .requestIdToken(activityContext)
             .fold(
@@ -392,16 +394,16 @@ class AuthViewModel(
             else -> null
         }
 
-    private suspend fun attempt(block: suspend () -> Result<Unit>): Boolean {
+    private suspend fun attempt(with: AuthProvider? = null, block: suspend () -> Result<Unit>): Boolean {
         if (form.busy) return false
-        form = form.copy(busy = true)
+        form = form.copy(busy = true, busyWith = with)
         notice = null
         // 途中で画面が作り直されると block は取り消される。戻し忘れると、二度とログインできなくなる。
         val result =
             try {
                 block()
             } finally {
-                form = form.copy(busy = false)
+                form = form.copy(busy = false, busyWith = null)
             }
         return result.fold(
             onSuccess = { true },

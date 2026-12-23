@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { User } from 'firebase/auth';
+import { BusyButton } from './BusyButton';
 import { availableDeletionMethods } from './accountReauthentication';
 
 export function AccountDeletion({ user, busy, driveEmail, onDelete }: { user: User; busy: boolean; driveEmail: string | null; onDelete: (method: string, password: string, eraseDrive: boolean) => void }) {
@@ -22,6 +23,6 @@ export function AccountDeletion({ user, busy, driveEmail, onDelete }: { user: Us
       <label className="row-button"><input type="radio" name="drive-backup" disabled={busy} checked={eraseDrive} onChange={() => setEraseDrive(true)}/>バックアップも削除する（削除できなかったときは、アカウントも削除しません）</label>
     </>}
     <label className="row-button"><input type="checkbox" disabled={busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/>削除することを確認しました</label>
-    <button className="primary wide danger" disabled={busy || !confirmed || !name || (method === 'password' && !password)} onClick={() => onDelete(method, password, !!driveEmail && eraseDrive)}>{busy ? '削除しています…' : method === 'password' ? 'アカウントを削除' : `${name}で本人確認して削除`}</button>
+    <BusyButton className="primary wide danger" busy={busy} busyLabel="削除しています…" disabled={!confirmed || !name || (method === 'password' && !password)} onClick={() => onDelete(method, password, !!driveEmail && eraseDrive)}>{method === 'password' ? 'アカウントを削除' : `${name}で本人確認して削除`}</BusyButton>
   </>;
 }

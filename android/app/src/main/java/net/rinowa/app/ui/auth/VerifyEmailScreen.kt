@@ -99,6 +99,7 @@ fun VerifyEmailScreen(viewModel: AuthViewModel, pending: AuthState.NeedsVerifica
 
         QuietButton(
             enabled = !form.busy,
+            busy = form.busy,
             onClick = {
                 scope.launch {
                     viewModel.resendVerification()
@@ -106,7 +107,7 @@ fun VerifyEmailScreen(viewModel: AuthViewModel, pending: AuthState.NeedsVerifica
                 }
             },
         ) { color ->
-            QuietButtonLabel("確認メールを再送する", color)
+            QuietButtonLabel(if (form.busy) "送っています" else "確認メールを再送する", color)
         }
 
         Spacer(Modifier.weight(1f))

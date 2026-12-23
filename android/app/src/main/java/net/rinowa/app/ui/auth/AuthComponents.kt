@@ -4,13 +4,18 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -38,14 +44,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import net.rinowa.app.R
 import net.rinowa.app.core.designsystem.RinowaDimens
 import net.rinowa.app.core.designsystem.RinowaMotion
 import net.rinowa.app.core.designsystem.RinowaTheme
@@ -121,6 +136,8 @@ internal fun PrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tint: Color? = null,
+    /** この操作が動いている間。回る印を出し、色は落とさない。落とすと、ただ押せないボタンに見える。 */
+    busy: Boolean = false,
     label: @Composable (Color) -> Unit,
 ) {
     val colors = RinowaTheme.colors
@@ -136,7 +153,7 @@ internal fun PrimaryButton(
         // 0.30 は実機で測った値で、明るい背景では*有効*に見えた（温かい紙の上に
         // 濃いオレンジの30%は、まだ自信たっぷりのボタンに見える）。暗い方では
         // 見えなくなっていて、両方で見る必要があるのはまさにそのため。
-        targetValue = if (enabled) 1f else 0.18f,
+        targetValue = if (enabled || busy) 1f else 0.18f,
         animationSpec = RinowaMotion.commitSpring(),
         label = "primaryFill",
     )
@@ -163,8 +180,8 @@ internal fun PrimaryButton(
                 ),
                 shape = RoundedCornerShape(16.dp),
             )
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
+            .pointerInput(enabled && !busy) {
+                if (!enabled || busy) return@pointerInput
                 detectTapGestures(
                     onPress = {
                         pressed = true
@@ -176,7 +193,8 @@ internal fun PrimaryButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        label(lerp(colors.textTertiary, colors.onAccent, fill))
+        val ink = lerp(colors.textTertiary, colors.onAccent, fill)
+        BusyRow(busy, ink) { label(ink) }
     }
 }
 
@@ -222,6 +240,38 @@ internal fun <T> SwapContent(
     ) { value -> content(value) }
 }
 
+/** 文字の前に、処理中の印を置く。 */
+@Composable
+private fun BusyRow(busy: Boolean, color: Color, content: @Composable () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        AnimatedVisibility(visible = busy) {
+            BusySpinner(color, Modifier.padding(end = 10.dp))
+        }
+        content()
+    }
+}
+
+/** 処理中の印。時間で回すので、画面の書き換えの速さが変わっても回る速さは同じ。 */
+@Composable
+internal fun BusySpinner(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) {
+    val turn by
+        rememberInfiniteTransition(label = "busy")
+            .animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
+                label = "busyTurn",
+            )
+    val description = stringResource(R.string.busy)
+    Canvas(modifier.size(size).semantics { contentDescription = description }) {
+        val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+        val inset = stroke.width / 2
+        val area = Size(this.size.width - stroke.width, this.size.height - stroke.width)
+        drawArc(color.copy(alpha = 0.28f), 0f, 360f, false, Offset(inset, inset), area, style = stroke)
+        drawArc(color, turn - 90f, 90f, false, Offset(inset, inset), area, style = stroke)
+    }
+}
+
 /** [PrimaryButton] の中の文字。ボタンが自分のラベルを動かせるように分けてある。 */
 @Composable
 internal fun PrimaryButtonLabel(text: String, color: Color) {
@@ -238,6 +288,8 @@ internal fun QuietButton(
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** [PrimaryButton] と同じ。 */
+    busy: Boolean = false,
     label: @Composable (Color) -> Unit,
 ) {
     val colors = RinowaTheme.colors
@@ -246,11 +298,12 @@ internal fun QuietButton(
         modifier = modifier
             .height(RinowaDimens.touchTarget)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled && !busy, onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        label(if (enabled) colors.accent else colors.textTertiary)
+        val ink = if (enabled || busy) colors.accent else colors.textTertiary
+        BusyRow(busy, ink) { label(ink) }
     }
 }
 

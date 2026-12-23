@@ -27,7 +27,7 @@ export async function dismissSetup(page) {
 }
 /** 2台目からの端末は、メールの認証コードを入れるまでアプリに入れない。 */
 export async function passDeviceCheck(page) {
-  await page.getByRole('heading', { name: '新しい端末の確認' }).waitFor({ timeout: 30000 });
+  await page.getByRole('heading', { name: '端末の確認' }).waitFor({ timeout: 30000 });
   await page.getByRole('button', { name: '認証コードをメールで送る' }).click();
   await page.getByLabel('認証コード').fill('000000');
   await page.getByRole('button', { name: '確認してログイン' }).click();

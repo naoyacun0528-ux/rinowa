@@ -143,7 +143,7 @@ private fun ResetRequestBody(viewModel: AuthViewModel, onSend: () -> Unit) {
 
         Spacer(Modifier.height(20.dp))
 
-        PrimaryButton(enabled = canSend, onClick = onSend) { color ->
+        PrimaryButton(enabled = canSend, onClick = onSend, busy = busy) { color ->
             PrimaryButtonLabel(if (busy) "送信しています" else "再設定メールを送る", color)
         }
 

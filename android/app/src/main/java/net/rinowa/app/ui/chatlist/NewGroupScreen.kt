@@ -194,6 +194,7 @@ fun NewGroupScreen(
             NoticeBanner(text = notice, isError = true)
             Spacer(Modifier.height(12.dp))
             PrimaryButton(
+                busy = busy,
                 enabled = !busy && selected.isNotEmpty() && title.isNotBlank(),
                 onClick = ::create,
             ) { color ->

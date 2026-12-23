@@ -3,6 +3,7 @@ import { useUpdateBlocker } from './appCache';
 import { useEffect, useState, type ReactNode } from 'react';
 import { enableNotifications } from './notifications';
 import { BrandMark } from './BrandMark';
+import { BusyButton } from './BusyButton';
 import { StartupSplash } from './StartupSplash';
 import { homeScreen, iphoneBrowser, availableInstallPrompt, clearInstallPrompt, type InstallPrompt } from './browserSupport';
 import { InstallGuide, installTitle, useHomeScreen } from './InstallGuide';
@@ -53,12 +54,12 @@ export function GettingStarted({ uid, backup, backupReady, onCompleted, onSignOu
       }}>{installTitle()}</button>}
       <button className="text-button setup-secondary" disabled={busy} onClick={() => next(needsHomeScreen ? 2 : 1)}>{needsHomeScreen ? '通知なしでブラウザを使う' : '追加せずにブラウザで使う'}</button></> : <>
         <p>メッセージが届いたらお知らせします。次の画面で「許可」を押してください。</p>
-        <button className="primary wide setup-primary" disabled={busy} onClick={async () => {
+        <BusyButton className="primary wide setup-primary" busy={busy} busyLabel="通知を設定しています…" onClick={async () => {
           setBusy(true);
           try { await enableNotifications(uid); next(2); }
           catch (error) { setMessage(friendlyMessage(error, '通知を設定できませんでした')); }
           finally { setBusy(false); }
-        }}>{busy ? '通知を設定しています…' : '通知をオンにする'}</button>
+        }}>通知をオンにする</BusyButton>
         <button className="text-button setup-secondary" disabled={busy} onClick={() => next(2)}>通知を使わずに続ける</button>
       </>}
     </> : <>{backup(() => next(3))}</>}

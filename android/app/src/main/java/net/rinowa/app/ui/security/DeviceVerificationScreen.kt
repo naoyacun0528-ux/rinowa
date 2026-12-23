@@ -85,7 +85,9 @@ internal fun DeviceVerificationScreen(
     val trust by engine.trust.collectAsStateWithLifecycle()
     var sent by remember(engine) { mutableStateOf(false) }
     var code by remember(engine) { mutableStateOf("") }
-    var busy by remember(engine) { mutableStateOf(false) }
+    // いま動いている操作。押したボタンだけに、処理中の印を出す。
+    var running by remember(engine) { mutableStateOf<Running?>(null) }
+    val busy = running != null
     var message by remember(engine) { mutableStateOf<String?>(null) }
     var wait by remember(engine) { mutableIntStateOf(0) }
 
@@ -98,20 +100,20 @@ internal fun DeviceVerificationScreen(
     LaunchedEffect(trust) { if (!again && trust == DeviceTrust.Trusted) onTrusted() }
 
     fun retry() {
-        busy = true
+        running = Running.Retry
         message = null
         scope.launch {
             try {
                 engine.ensureTrusted()
             } finally {
-                busy = false
+                running = null
             }
         }
     }
 
     fun send() {
         keyboard?.hide()
-        busy = true
+        running = Running.Send
         message = null
         scope.launch {
             try {
@@ -122,14 +124,14 @@ internal fun DeviceVerificationScreen(
             } catch (failure: Exception) {
                 message = failureText(failure)
             } finally {
-                busy = false
+                running = null
             }
         }
     }
 
     fun confirm() {
         keyboard?.hide()
-        busy = true
+        running = Running.Confirm
         message = null
         scope.launch {
             try {
@@ -144,7 +146,7 @@ internal fun DeviceVerificationScreen(
             } catch (failure: Exception) {
                 message = failureText(failure)
             } finally {
-                busy = false
+                running = null
             }
         }
     }
@@ -177,8 +179,8 @@ internal fun DeviceVerificationScreen(
                     color = colors.textSecondary,
                 )
                 Spacer(Modifier.height(24.dp))
-                PrimaryButton(enabled = !busy, onClick = ::retry) { color ->
-                    PrimaryButtonLabel("もう一度試す", color)
+                PrimaryButton(enabled = !busy, onClick = ::retry, busy = running == Running.Retry) { color ->
+                    PrimaryButtonLabel(if (running == Running.Retry) "接続しています" else "もう一度試す", color)
                 }
             }
             !sent -> {
@@ -191,8 +193,8 @@ internal fun DeviceVerificationScreen(
                     color = colors.textSecondary,
                 )
                 Spacer(Modifier.height(24.dp))
-                PrimaryButton(enabled = !busy, onClick = ::send) { color ->
-                    PrimaryButtonLabel(if (busy) "送っています" else "認証コードをメールで送る", color)
+                PrimaryButton(enabled = !busy, onClick = ::send, busy = running == Running.Send) { color ->
+                    PrimaryButtonLabel(if (running == Running.Send) "送っています" else "認証コードをメールで送る", color)
                 }
             }
             else -> {
@@ -215,12 +217,12 @@ internal fun DeviceVerificationScreen(
                     keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
                 )
                 Spacer(Modifier.height(20.dp))
-                PrimaryButton(enabled = !busy && code.length == 6, onClick = ::confirm) { color ->
-                    PrimaryButtonLabel(if (busy) "確認しています" else if (again) "確認する" else "確認してログイン", color)
+                PrimaryButton(enabled = !busy && code.length == 6, onClick = ::confirm, busy = running == Running.Confirm) { color ->
+                    PrimaryButtonLabel(if (running == Running.Confirm) "確認しています" else if (again) "確認する" else "確認してログイン", color)
                 }
                 Spacer(Modifier.height(4.dp))
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    QuietButton(enabled = !busy && wait == 0, onClick = ::send) { color ->
+                    QuietButton(enabled = !busy && wait == 0, onClick = ::send, busy = running == Running.Send) { color ->
                         QuietButtonLabel(
                             if (wait > 0) "コードを再送する（${wait}秒後）" else "コードを再送する",
                             color,
@@ -244,4 +246,10 @@ internal fun DeviceVerificationScreen(
         Spacer(Modifier.height(24.dp))
         Spacer(Modifier.navigationBarsPadding())
     }
+}
+
+private enum class Running {
+    Retry,
+    Send,
+    Confirm,
 }

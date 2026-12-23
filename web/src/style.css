@@ -2127,12 +2127,58 @@ svg.welcome-mark {
   border-width: 3px;
 }
 
+/* 処理中のボタン。色を落とさない。落とすと、ただ押せないボタンに見える。 */
+button[aria-busy="true"]:disabled {
+  opacity: 1;
+  cursor: progress;
+}
+
+.button-spinner {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 1.1em;
+  height: 1.1em;
+  margin-right: .6em;
+  vertical-align: -.2em;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  animation: thread-sync-spin .9s linear infinite;
+}
+
+.google-button .button-spinner {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
+/* 起動がすぐ終わるときは出さない。アイコンの位置は動かさない。 */
+.startup-spinner {
+  position: absolute;
+  top: calc(50% + 62px);
+  left: calc(50% - 11px);
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--outline);
+  border-top-color: var(--accent);
+  opacity: 0;
+  animation: thread-sync-spin .9s linear infinite, startup-spinner-in .3s 1s forwards;
+}
+
+@keyframes startup-spinner-in {
+  to { opacity: 1; }
+}
+
 @keyframes thread-sync-spin {
   to { transform: rotate(360deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .thread-sync-spinner { animation-duration: 2.4s; }
+  .thread-sync-spinner, .button-spinner { animation-duration: 2.4s; }
+  .startup-spinner { animation-duration: 2.4s, .01s; }
 }
 
 .pending-message {

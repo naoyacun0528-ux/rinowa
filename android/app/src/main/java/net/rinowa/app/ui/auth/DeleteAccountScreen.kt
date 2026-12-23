@@ -237,6 +237,7 @@ fun DeleteAccountScreen(
             PrimaryButton(
                 enabled = ready,
                 tint = colors.danger,
+                busy = busy,
                 onClick = {
                     haptics.perform(HapticToken.Warning)
                     confirming = true

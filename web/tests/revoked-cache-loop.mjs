@@ -31,7 +31,7 @@ try {
 
   // 別の端末から取り消された。開いている端末は再読み込みして、メールの確認に戻る。
   await setRevoked(true);
-  await page.getByRole('heading', { name: '新しい端末の確認' }).waitFor({ timeout: 30000 });
+  await page.getByRole('heading', { name: '端末の確認' }).waitFor({ timeout: 30000 });
   // 確認し直した（サーバーの記録は、取り消しが外れた）。この間、画面は記録を見ていないので、ブラウザには古い「取り消し済み」が残る。
   await setRevoked(false);
   const before = loads;

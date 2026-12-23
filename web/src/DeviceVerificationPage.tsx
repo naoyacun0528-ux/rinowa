@@ -1,3 +1,4 @@
+import { BusyButton } from "./BusyButton";
 import { useEffect, useState } from "react";
 import type { WebCrypto } from "./crypto";
 import { DeviceVerificationError } from "./deviceVerification";
@@ -40,7 +41,9 @@ export function DeviceVerificationPage({
   const [failed, setFailed] = useState(engine.trustState === "failed");
   const [sent, setSent] = useState(false);
   const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
+  // いま動いている操作。押したボタンだけに、処理中の印を出す。
+  const [running, setRunning] = useState<"" | "retry" | "send" | "confirm">("");
+  const busy = running !== "";
   const [message, setMessage] = useState("");
   const [wait, setWait] = useState(0);
   useEffect(() => {
@@ -50,15 +53,15 @@ export function DeviceVerificationPage({
   }, [wait]);
 
   const retry = () => {
-    setBusy(true);
+    setRunning("retry");
     void engine.ensureTrusted().finally(() => {
-      setBusy(false);
+      setRunning("");
       if (engine.trustState === "trusted") onTrusted();
       else setFailed(engine.trustState === "failed");
     });
   };
   const send = () => {
-    setBusy(true);
+    setRunning("send");
     setMessage("");
     void engine
       .sendDeviceCode()
@@ -67,10 +70,10 @@ export function DeviceVerificationPage({
         setWait(seconds);
       })
       .catch((error) => setMessage(failure(error)))
-      .finally(() => setBusy(false));
+      .finally(() => setRunning(""));
   };
   const confirm = () => {
-    setBusy(true);
+    setRunning("confirm");
     setMessage("");
     void engine
       .submitDeviceCode(code)
@@ -88,30 +91,30 @@ export function DeviceVerificationPage({
         setFailed(engine.trustState === "failed");
         setMessage(failure(error));
       })
-      .finally(() => setBusy(false));
+      .finally(() => setRunning(""));
   };
 
   return (
     <div className={again ? "" : "auth-page"}>
       <div className={again ? "" : "auth-card"}>
-        <h1>{again ? "この端末の確認" : "新しい端末の確認"}</h1>
+        <h1>{again ? "この端末の確認" : "端末の確認"}</h1>
         {failed ? (
           <>
             <p role="alert">端末の確認に接続できませんでした。</p>
-            <button className="primary wide" disabled={busy} onClick={retry}>
+            <BusyButton className="primary wide" busy={running === "retry"} busyLabel="接続しています…" disabled={busy} onClick={retry}>
               もう一度試す
-            </button>
+            </BusyButton>
           </>
         ) : !sent ? (
           <>
             <p>
               {again
                 ? "この端末の確認情報が古くなっています。登録メールアドレスに届く認証コードで確認し直すと、端末の一覧と取り消しが使えるようになります。"
-                : "この端末では初めてのログインです。安全のため、登録メールアドレスに届く認証コードを確認します。"}
+                : "この端末が本人のものかを確かめます。登録メールアドレスに届く認証コードを入力してください。前から使っている端末でも、一度だけお願いすることがあります。"}
             </p>
-            <button className="primary wide" disabled={busy} onClick={send}>
+            <BusyButton className="primary wide" busy={running === "send"} busyLabel="送っています…" disabled={busy} onClick={send}>
               認証コードをメールで送る
-            </button>
+            </BusyButton>
           </>
         ) : (
           <>
@@ -132,20 +135,24 @@ export function DeviceVerificationPage({
                 }
               />
             </label>
-            <button
+            <BusyButton
               className="primary wide"
+              busy={running === "confirm"}
+              busyLabel="確認しています…"
               disabled={busy || code.length !== 6}
               onClick={confirm}
             >
               {again ? "確認する" : "確認してログイン"}
-            </button>
-            <button
+            </BusyButton>
+            <BusyButton
               className="row-button"
+              busy={running === "send"}
+              busyLabel="送っています…"
               disabled={busy || wait > 0}
               onClick={send}
             >
               {wait > 0 ? `コードを再送する（${wait}秒後）` : "コードを再送する"}
-            </button>
+            </BusyButton>
           </>
         )}
         {message && <p role="alert">{message}</p>}
