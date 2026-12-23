@@ -19,27 +19,36 @@ export function useMessageScroll(conversation: string | undefined) {
       setShowLatest(element.scrollHeight - element.scrollTop - element.clientHeight >= 80);
     };
     const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(pin); };
+    const atBottom = () => element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+    // 上へ動かし始めた直後は、まだ下の近くにいる。そこで追いかけを再開すると、描き直しのたびに引き戻される。
+    // 下の近くで止まったことが分かってから再開する。
+    let settle = 0;
+    const byHand = () => {
+      userScrollUntil = performance.now() + 500;
+      clearTimeout(settle);
+      settle = window.setTimeout(() => { if (!pointerDown && atBottom()) followMessages.current = true; }, 500);
+    };
     const scroll = () => {
-      const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+      const nearBottom = atBottom();
       // 配置のやり直し・画像の読み込み・自分で下に合わせる動きは、人のスクロールではない。
       if (pointerDown || performance.now() < userScrollUntil) {
-        if (nearBottom) followMessages.current = true;
-        else if (element.scrollTop < previousTop - 1) followMessages.current = false;
-        userScrollUntil = performance.now() + 500; // 指を離したあとの慣性も含める。
+        if (element.scrollTop < previousTop - 1) followMessages.current = false;
+        else if (nearBottom && element.scrollTop > previousTop + 1) followMessages.current = true;
+        byHand(); // 指を離したあとの慣性も含める。
       }
       previousTop = element.scrollTop;
       setShowLatest(!nearBottom);
     };
     const wheel = (event: WheelEvent) => {
-      userScrollUntil = performance.now() + 500;
+      byHand();
       if (event.deltaY < 0) followMessages.current = false;
     };
     const start = () => { pointerDown = true; };
-    const end = () => { if (pointerDown) userScrollUntil = performance.now() + 500; pointerDown = false; };
+    const end = () => { const held = pointerDown; pointerDown = false; if (held) byHand(); };
     const key = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLElement && event.target.closest('input,textarea,[contenteditable="true"]')) return;
       if (['ArrowUp', 'PageUp', 'Home', 'ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) {
-        userScrollUntil = performance.now() + 500;
+        byHand();
         if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || event.key === ' ' && event.shiftKey) followMessages.current = false;
       }
     };
@@ -55,7 +64,7 @@ export function useMessageScroll(conversation: string | undefined) {
     element.addEventListener('keydown', key);
     observe(); pin();
     return () => {
-      cancelAnimationFrame(frame); resize.disconnect(); mutation.disconnect();
+      cancelAnimationFrame(frame); clearTimeout(settle); resize.disconnect(); mutation.disconnect();
       element.removeEventListener('scroll', scroll); element.removeEventListener('wheel', wheel);
       element.removeEventListener('pointerdown', start); window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end); element.removeEventListener('keydown', key);

@@ -78,7 +78,19 @@ try {
     const el = document.querySelector('.messages'); return el.scrollHeight - el.scrollTop - el.clientHeight < 3;
   });
   assert.equal(await receiver.getByRole('button', { name: '最新のメッセージへ' }).count(), 0);
+  // 古い行が上に足されるとスクロールの位置がずれるので、全部並んでから動かす。
+  await receiver.getByRole('main').getByText('Navigation message 00', { exact: true }).waitFor({ state: 'attached' });
   await receiver.locator('.messages').hover();
+  // ゆっくりさかのぼっている途中で画面が描き直されても、下へ引き戻さない。
+  const bottom = await receiver.locator('.messages').evaluate(el => el.scrollTop);
+  for (let i = 0; i < 6; i++) {
+    await receiver.mouse.wheel(0, -20);
+    await receiver.waitForTimeout(60);
+    await receiver.locator('.messages').evaluate(el => { const node = document.createComment('redraw'); el.append(node); node.remove(); });
+    await receiver.waitForTimeout(60);
+  }
+  const moved = bottom - await receiver.locator('.messages').evaluate(el => el.scrollTop);
+  assert.ok(moved > 100, `scrolling up slowly was pulled back to the bottom (moved ${moved}px)`);
   await receiver.mouse.wheel(0, -10000);
   await receiver.waitForFunction(() => document.querySelector('.messages').scrollTop < 3);
   await receiver.getByRole('button', { name: '最新のメッセージへ' }).waitFor();
