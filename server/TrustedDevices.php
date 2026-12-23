@@ -119,13 +119,13 @@ final class TrustedDevices
         string $uid,
         string $device,
         string $curve,
+        string $ed25519,
         int $now,
         string $label = '',
         string $platform = '',
-        string $ed25519 = '',
     ): string {
-        return $this->withAccountLock($uid, function () use ($uid, $device, $curve, $now, $label, $platform, $ed25519): string {
-            return $this->writeTrust($uid, $device, $curve, $now, $label, $platform, $ed25519);
+        return $this->withAccountLock($uid, function () use ($uid, $device, $curve, $ed25519, $now, $label, $platform): string {
+            return $this->writeTrust($uid, $device, $curve, $ed25519, $now, $label, $platform);
         });
     }
 
@@ -133,27 +133,44 @@ final class TrustedDevices
         string $uid,
         string $device,
         string $curve,
+        string $ed25519,
         int $now,
         string $label,
         string $platform,
-        string $ed25519,
     ): string {
         $secret = bin2hex(random_bytes(32));
         $fields = [
             'curve25519' => ['stringValue' => $curve],
             'curvePattern' => ['stringValue' => self::curvePattern($curve)],
+            'ed25519' => ['stringValue' => $ed25519],
+            'ed25519Pattern' => ['stringValue' => self::curvePattern($ed25519)],
             'secretHash' => ['stringValue' => self::secretHash($uid, $device, $secret)],
             'verifiedAt' => ['timestampValue' => gmdate('Y-m-d\TH:i:s\Z', $now)],
             'revoked' => ['booleanValue' => false],
         ];
-        if ($ed25519 !== '') {
-            $fields['ed25519'] = ['stringValue' => $ed25519];
-            $fields['ed25519Pattern'] = ['stringValue' => self::curvePattern($ed25519)];
-        }
         if ($label !== '') $fields['label'] = ['stringValue' => $label];
         if ($platform !== '') $fields['platform'] = ['stringValue' => $platform];
         $this->patch($uid, $device, $fields);
         return $secret;
+    }
+
+    public function signingKeyKnown(string $uid, string $device): bool
+    {
+        return isset($this->record($uid, $device)['ed25519']);
+    }
+
+    /** 署名の鍵の記録が無い端末に、いま公開している鍵を書き足す（tools/trust-existing-devices.php 用）。合言葉は変えない。 */
+    public function pinSigningKey(string $uid, string $device, string $ed25519): bool
+    {
+        return $this->withAccountLock($uid, function () use ($uid, $device, $ed25519): bool {
+            $stored = $this->record($uid, $device);
+            if ($stored === null || isset($stored['ed25519'])) return false;
+            $this->patch($uid, $device, [
+                'ed25519' => ['stringValue' => $ed25519],
+                'ed25519Pattern' => ['stringValue' => self::curvePattern($ed25519)],
+            ]);
+            return true;
+        });
     }
 
     /** 名前が変わっていれば書き直す（移行で記録した端末には名前が無いため）。 */
@@ -284,24 +301,24 @@ final class TrustedDevices
         string $uid,
         string $device,
         string $curve,
+        string $ed25519,
         int $now,
         string $label = '',
         string $platform = '',
-        string $ed25519 = '',
     ): array {
         // 最初の端末の自動確認は、同一アカウントへの同時2要求で2台とも通る競合を防ぐため直列化する。
-        return $this->withAccountLock($uid, function () use ($uid, $device, $curve, $now, $label, $platform, $ed25519): array {
+        return $this->withAccountLock($uid, function () use ($uid, $device, $curve, $ed25519, $now, $label, $platform): array {
             $stored = $this->record($uid, $device);
             $known = $stored === null || ($stored['revoked']['booleanValue'] ?? false) === true ? null : ($stored['curve25519']['stringValue'] ?? null);
             if (is_string($known) && $known !== '') {
                 if (!hash_equals($known, $curve)) return ['verified' => false, 'secret' => ''];
-                $knownEd = $stored['ed25519']['stringValue'] ?? '';
-                if ($knownEd !== '' && $ed25519 !== '' && !hash_equals($knownEd, $ed25519)) return ['verified' => false, 'secret' => ''];
+                // 署名の鍵の記録が無い端末も通さない。ここで書き足すと、パスワードだけを知る人の鍵を記録してしまう。
+                if (!hash_equals($stored['ed25519']['stringValue'] ?? '', $ed25519)) return ['verified' => false, 'secret' => ''];
                 $this->describe($uid, $device, $stored, $label, $platform);
                 return ['verified' => true, 'secret' => ''];
             }
             if ($this->hasAny($uid)) return ['verified' => false, 'secret' => ''];
-            $secret = $this->writeTrust($uid, $device, $curve, $now, $label, $platform, $ed25519);
+            $secret = $this->writeTrust($uid, $device, $curve, $ed25519, $now, $label, $platform);
             return ['verified' => true, 'secret' => $secret];
         });
     }
@@ -310,12 +327,12 @@ final class TrustedDevices
         string $uid,
         string $device,
         string $curve,
+        string $ed25519,
         int $now,
         string $label = '',
         string $platform = '',
-        string $ed25519 = '',
     ): bool {
-        return $this->checkWithSecret($uid, $device, $curve, $now, $label, $platform, $ed25519)['verified'];
+        return $this->checkWithSecret($uid, $device, $curve, $ed25519, $now, $label, $platform)['verified'];
     }
 
     /**

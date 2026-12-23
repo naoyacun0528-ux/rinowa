@@ -158,6 +158,9 @@ private constructor(
 
     /** 見張っている利用者が、いま公開している端末。 */
     private val published = java.util.concurrent.ConcurrentHashMap<UserId, Set<String>>()
+
+    /** [published] が、サーバーの確かめた最新だと分かっている人。端末の控えから出ただけの一覧は古いことがある。 */
+    private val confirmed: MutableSet<UserId> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val watches = LinkedHashMap<UserId, AutoCloseable>()
 
     /**
@@ -180,11 +183,13 @@ private constructor(
                                 val before = published.put(user, devices)
                                 if (before != null && before != devices) devicesChanged()
                             }
+                            if (fromCache) confirmed.remove(user) else confirmed.add(user)
                         },
                         failed = {
                             // 切れた見張りは二度と動かない。外しておけば、次に送るときに見張り直す。
                             synchronized(watches) { watches.remove(user) }
                             published.remove(user)
+                            confirmed.remove(user)
                             devicesChanged()
                         },
                     )
@@ -193,6 +198,7 @@ private constructor(
                 val oldest = watches.keys.first()
                 watches.remove(oldest)?.close()
                 published.remove(oldest)
+                confirmed.remove(oldest)
             }
         }
     }
@@ -204,9 +210,14 @@ private constructor(
         preparedRooms.clear()
     }
 
-    /** エンジンの知っている端末が、相手がいま公開しているものと食い違っていないか。見張っていなければ真。 */
+    /**
+     * エンジンの知っている端末が、相手がいま公開しているものと同じか。分からなければ偽。
+     *
+     * 分からないまま封をすると、相手が新しくログインした端末には、その1通の鍵が渡らない。
+     */
     private suspend fun devicesUpToDate(user: UserId): Boolean {
-        val current = published[user] ?: return true
+        if (user !in confirmed) return false
+        val current = published[user] ?: return false
         return sdk { machine.getUserDevices(CryptoIds.matrixUser(user), 10u).map { it.deviceId }.toSet() } == current
     }
 
@@ -358,7 +369,12 @@ private constructor(
      */
     private suspend fun ensurePublished() {
         if (identityPublished || trust.value != DeviceTrust.Trusted) return
-        if (!transport.hasDeviceKeys(me, deviceId)) {
+        val slot = "${me.value}:fallback:$deviceId"
+        val (keys, fallback) = transport.publishedKeys(me, deviceId)
+        if (fallback != null) recreated.edit().putString(slot, fallback).apply()
+        // 取り消しで一緒に消える。エンジンは次の入れ替え（週1回）まで出し直さないので、控えから戻す。
+        val missing = if (fallback == null) recreated.getString(slot, null) else null
+        if (keys == null) {
             val user = CryptoIds.matrixUser(me)
             val signature =
                 sdk { machine.sign(DeviceKeys.unsigned(user, deviceId, identityCurve, identityEd25519)) }
@@ -368,8 +384,9 @@ private constructor(
                 me,
                 deviceId,
                 DeviceKeys.signed(user, deviceId, identityCurve, identityEd25519, signature),
+                missing,
             )
-        }
+        } else if (missing != null) transport.publishDeviceKeys(me, deviceId, null, missing)
         identityPublished = true
     }
 
@@ -392,9 +409,12 @@ private constructor(
 
                 when (request) {
                     is Request.KeysUpload -> {
-                        if (JSONObject(request.body).has("device_keys")) identityPublished = true
-                        else ensurePublished()
+                        val body = JSONObject(request.body)
+                        if (body.has("device_keys")) identityPublished = true else ensurePublished()
                         val reply = net.rinowa.app.data.StartupClock.span("UPLOAD_KEYS") { transport.uploadKeys(me, deviceId, request.body) }
+                        body.optJSONObject("fallback_keys")?.takeIf { it.length() > 0 }?.let {
+                            recreated.edit().putString("${me.value}:fallback:$deviceId", it.toString()).apply()
+                        }
                         val count = JSONObject(reply).getJSONObject("one_time_key_counts").getInt(CryptoTransport.SIGNED_CURVE)
                         lastCounts = mapOf(CryptoTransport.SIGNED_CURVE to count)
                         mark(request.requestId, RequestType.KEYS_UPLOAD, reply)
@@ -479,10 +499,32 @@ private constructor(
         return lastCounts
     }
 
+    /**
+     * 封筒を作った端末の鍵を、送り主が公開しているか。確かめられなければ null。
+     *
+     * Rules が保証するのは「送り主のアカウントが置いた」ところまで。パスワードだけを知っている人も、
+     * 確認していない端末で封筒を作り、本人の名前で置ける。エンジンが付ける印では、本物と見分けられない
+     * （cross-signing を使っていないので、本物の端末も「署名なし」になる）。
+     * 鍵を公開できるのはメールで確認した端末だけなので、公開されている鍵と見比べる。
+     */
+    private suspend fun publishedBySender(user: UserId, curve: String): Boolean? {
+        if (curve.isEmpty()) return false
+        val known =
+            // swallow-ok: 一度も調べていない相手は、空ではなく例外になる。下でサーバーに聞く。
+            net.rinowa.app
+                .cancellableResult { sdk { machine.getUserDevices(CryptoIds.matrixUser(user), 0u) } }
+                .getOrDefault(emptyList())
+        if (known.any { it.keys["curve25519:${it.deviceId}"] == curve }) return true
+        return net.rinowa.app
+            .cancellableResult { curve in transport.publishedCurves(user) }
+            .onFailure { CryptoProblems.record("toDevice/sender", it) }
+            .getOrNull()
+    }
+
     suspend fun receive(): Unit = receivingLock.withLock {
         withContext(Dispatchers.IO) {
             check(!closed) { "crypto_closed" }
-            val events = net.rinowa.app.data.StartupClock.span("DRAIN_TO_DEVICE") { transport.drainToDevice(me, identityCurve, deviceId) }
+            val events = net.rinowa.app.data.StartupClock.span("DRAIN_TO_DEVICE") { transport.drainToDevice(me, identityCurve, deviceId, ::publishedBySender) }
 
             // 在庫の数を伝える。受信箱が空でもここは通す。
             //
@@ -763,6 +805,10 @@ private constructor(
                     val others = members.filter { it != me }
                     if (others.isEmpty()) return@cancellableResult null
                     if (others.any { reachableDevices(it) == 0 }) return@cancellableResult null
+                    // 会話を開いた直後は、見張りの最初の返事がまだ来ていない。普通はすぐ来るので、少しだけ待つ。
+                    kotlinx.coroutines.withTimeoutOrNull(FIRST_LIST_WAIT_MS) {
+                        while (!confirmed.containsAll(members)) kotlinx.coroutines.delay(25)
+                    }
                     if (members.any { !devicesUpToDate(it) }) return@cancellableResult null
                     val setupStart = System.nanoTime()
                     // 配る鍵があれば、ここでは配れない（通信が要る）。要求は残るので、通常の道がもう一度受け取る。
@@ -958,6 +1004,7 @@ private constructor(
                     decrypted.shieldState?.code !in
                         setOf(
                             uniffi.matrix_sdk_common.ShieldStateCode.MISMATCHED_SENDER,
+                            uniffi.matrix_sdk_common.ShieldStateCode.UNKNOWN_DEVICE,
                             uniffi.matrix_sdk_common.ShieldStateCode.VERIFICATION_VIOLATION,
                         )
                 ) {
@@ -1017,6 +1064,9 @@ private constructor(
 
         /** 同時に見張る利用者の数。長く開いていない会話の相手から外す。 */
         private const val MAX_WATCHES = 200
+
+        /** 端末の一覧の、サーバーからの最初の返事を待つ上限。過ぎたら、一覧を取り直す普通の道で送る。 */
+        private const val FIRST_LIST_WAIT_MS = 1_500L
 
         /** この時間ロックが取れなければ、手元の情報だけで先に封じる。 */
         private const val LOCK_WAIT_BEFORE_LOCAL_MS = 400L

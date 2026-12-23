@@ -91,10 +91,10 @@ public struct YosegiMessage: Equatable {
     }
 
     public struct Reaction: Equatable {
-        public let memberIndex: Int
+        public let memberId: String
         public let palette: Int
-        public init(memberIndex: Int, palette: Int) {
-            self.memberIndex = memberIndex; self.palette = palette
+        public init(memberId: String, palette: Int) {
+            self.memberId = memberId; self.palette = palette
         }
     }
 }
@@ -238,7 +238,12 @@ public enum Yosegi {
                 var inner = Writer()
                 inner.varint(UInt64(m.reactions.count))
                 for r in m.reactions {
-                    inner.byte(UInt8(truncatingIfNeeded: r.memberIndex))
+                    if let idx = context.member(r.memberId), idx < 0xFF {
+                        inner.byte(UInt8(idx))
+                    } else {
+                        inner.byte(0xFF)
+                        inner.raw(try packId(r.memberId, width: 21))
+                    }
                     inner.byte(UInt8(truncatingIfNeeded: r.palette))
                 }
                 w.tag(4, 5); w.varint(UInt64(inner.bytes.count)); w.raw(inner.bytes)

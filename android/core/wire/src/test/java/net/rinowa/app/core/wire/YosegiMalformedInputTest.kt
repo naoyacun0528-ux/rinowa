@@ -125,6 +125,23 @@ class YosegiMalformedInputTest {
     }
 
     @Test
+    fun `a time difference that overflows is refused instead of wrapping around`() {
+        val frame =
+            Yosegi.encode(
+                listOf(
+                    WireMessage("aB3xQ9zL0pRt7YmK2vNa", context.memberIds[0], 1L, text = "a"),
+                    WireMessage("aB3xQ9zL0pRt7YmK2vNb", context.memberIds[0], 2L, text = "b"),
+                ),
+                context,
+            )
+        assertEquals(2, Yosegi.decode(frame, context).size)
+        // 基準の時刻を、正の範囲のいちばん上に差し替える。次の「+1」で桁があふれる。
+        val top = ByteArray(8) { 0xFF.toByte() } + byteArrayOf(0x7F)
+        val forged = frame.copyOfRange(0, 2) + top + frame.copyOfRange(3, frame.size)
+        assertThrows(YosegiError::class.java) { Yosegi.decode(forged, context) }
+    }
+
+    @Test
     fun `a declared message count is checked before anything is allocated for it`() {
         // 3バイトのヘッダで2^35件を宣言する。信じた復号器はメモリ爆弾になる
         // （相手は6バイト送り、こちらは延々と確保する）。

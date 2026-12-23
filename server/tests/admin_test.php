@@ -54,7 +54,7 @@ final class FakeFirebase
                 if (!preg_match('~^/' . $collection . '/[^/]+$~', $key)) continue;
                 $match = $collection === 'conversations'
                     ? in_array($uid, $fields['memberIds'], true)
-                    : ($fields['uid'] ?? '') === $uid;
+                    : ($fields[$query['where']['fieldFilter']['field']['fieldPath']] ?? '') === $uid;
                 if (!$match) continue;
                 $selected = [];
                 if (isset($fields['acceptedBy'])) $selected['acceptedBy'] = ['arrayValue' => []];
@@ -120,6 +120,8 @@ $fake->documents = [
     '/users/friend/settings/app' => [],
     '/inviteCodes/AAAA' => ['uid' => 'guest'],
     '/inviteCodes/BBBB' => ['uid' => 'friend'],
+    '/stickers/s1' => ['ownerId' => 'guest'],
+    '/stickers/s2' => ['ownerId' => 'friend'],
     '/conversations/new' => ['memberIds' => ['guest', 'friend'], 'acceptedBy' => ['guest', 'friend']],
     '/conversations/old' => ['memberIds' => ['guest', 'friend']],
     '/conversations/other' => ['memberIds' => ['friend', 'third'], 'acceptedBy' => ['friend']],
@@ -166,6 +168,7 @@ check(!isset($fake->users['guest']), '削除するとログイン情報が消え
 $left = array_values(array_filter(array_keys($fake->documents), static fn(string $key): bool => str_starts_with($key, '/users/guest')));
 check($left === [], '本人のデータは、端末鍵やワンタイム鍵まで残らない');
 check(!isset($fake->documents['/inviteCodes/AAAA']) && isset($fake->documents['/inviteCodes/BBBB']), '消える招待コードは本人のものだけ');
+check(!isset($fake->documents['/stickers/s1']) && isset($fake->documents['/stickers/s2']), '消えるスタンプは本人のものだけ');
 check($fake->documents['/conversations/new']['memberIds'] === ['friend'] && $fake->documents['/conversations/new']['acceptedBy'] === ['friend'], '会話から抜ける');
 check(!array_key_exists('acceptedBy', $fake->documents['/conversations/old']), 'acceptedBy の無い古い会話に、空の項目を作らない');
 check($fake->documents['/conversations/other']['memberIds'] === ['friend', 'third'], '関係ない会話には触れない');

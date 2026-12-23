@@ -422,7 +422,7 @@ await check('a device cannot mark itself verified', () =>
 
 await testEnv.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(ctx.firestore(), 'users', ALICE, 'trustedDevices', 'DEV1'), {
-    curve25519: 'abc+def/ghi', curvePattern: 'abc\\+def\\\\?/ghi', verifiedAt: Timestamp.fromMillis(5),
+    curve25519: 'abc+def/ghi', curvePattern: 'abc\\+def\\\\?/ghi', ed25519: 'zzz', ed25519Pattern: 'zzz', verifiedAt: Timestamp.fromMillis(5),
   });
 });
 
@@ -1030,6 +1030,16 @@ await check('pinned ed25519 in trustedDevices rejects substituted signing key', 
     deviceId: 'DEV_PIN',
     json: deviceJson('abc+def/ghi', { device: 'DEV_PIN', ed: 'attackerEdKey' }),
     updatedAt: serverTimestamp(),
+  }));
+});
+
+await check('a trusted record without a pinned signing key cannot publish', async () => {
+  await testEnv.withSecurityRulesDisabled((ctx) =>
+    setDoc(doc(ctx.firestore(), 'users', ALICE, 'trustedDevices', 'DEV_OLD'), {
+      curve25519: 'abc+def/ghi', curvePattern: 'abc\\+def\\\\?/ghi', verifiedAt: Timestamp.fromMillis(5), revoked: false,
+    }));
+  await assertFails(setDoc(doc(alice, 'users', ALICE, 'cryptoDevices', 'DEV_OLD'), {
+    deviceId: 'DEV_OLD', json: deviceJson('abc+def/ghi', { device: 'DEV_OLD' }), updatedAt: serverTimestamp(),
   }));
 });
 

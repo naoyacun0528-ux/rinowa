@@ -73,10 +73,7 @@ $auth = static function (string $method, string $action, array $request): array 
     return [(int) $status, is_array($decoded) ? $decoded : []];
 };
 
-$forgetLocal = static function (string $uid): void {
-    $store = new DriveSessionStore('/home/rinowa/rinowa-secrets/drive-sessions', '/home/rinowa/rinowa-secrets/drive-session.key');
-    $store->withRecord($uid, static function (array $record, callable $save): void { $save([]); });
-};
+$forgetLocal = static function (string $uid): void { DriveSessionStore::live()->disconnect($uid); };
 
 $accounts = new AdminAccounts($firestore, $auth, FIRESTORE, $forgetLocal);
 

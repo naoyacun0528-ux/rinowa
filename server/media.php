@@ -41,7 +41,8 @@ if (!is_string($offsetText) || !ctype_digit($offsetText) || strlen($offsetText) 
 $offset = (int)$offsetText;
 $final = ($_GET['final'] ?? '') === '1';
 $conversation = $_SERVER['HTTP_X_RINOWA_CONVERSATION'] ?? null;
-if ($conversation !== null && (!is_string($conversation) || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $conversation))) fail(400, 'bad_conversation');
+// 会話を付けない写真は、ログインした人なら誰でも取れてしまう。新しく上げるものには必ず付けさせる。
+if (!is_string($conversation) || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $conversation)) fail(400, 'bad_conversation');
 
 if (!mediaValidId($id)) fail(400, 'bad_id');
 if ($class !== 'perm' && $class !== 'orig') fail(400, 'bad_class');
@@ -62,12 +63,10 @@ $lock = mediaObjectLock($id, $class);
 try {
     clearstatcache(true, $destination);
     if (is_file($destination)) {
-        if ($conversation !== null) {
-            if (!mediaConversationMember($conversation, $uid)) fail(403, 'not_a_member');
-            $binding = mediaBindOwned($id, $class, $uid, $conversation);
-            if ($binding === 'not_owner') fail(403, 'not_owner');
-            if ($binding === 'conflict') fail(409, 'binding_conflict');
-        }
+        if (!mediaConversationMember($conversation, $uid)) fail(403, 'not_a_member');
+        $binding = mediaBindOwned($id, $class, $uid, $conversation);
+        if ($binding === 'not_owner') fail(403, 'not_owner');
+        if ($binding === 'conflict') fail(409, 'binding_conflict');
         if ($class === 'orig') @touch($destination);
         echo json_encode(['stored' => true, 'duplicate' => true]); exit;
     }
@@ -77,7 +76,7 @@ try {
     $ownerMeta = $part . '.json';
     $ownerRecord = is_file($ownerMeta) ? json_decode((string)file_get_contents($ownerMeta), true) : null;
     if ($ownerRecord && (($ownerRecord['uid'] ?? '') !== $uid || ($ownerRecord['conversation'] ?? null) !== $conversation)) fail(403, 'upload_binding_mismatch');
-    if (!$ownerRecord && $conversation !== null && !mediaConversationMember($conversation, $uid)) fail(403, 'not_a_member');
+    if (!$ownerRecord && !mediaConversationMember($conversation, $uid)) fail(403, 'not_a_member');
     if ($offset !== $have) {
         http_response_code(409); echo json_encode(['error' => 'offset_mismatch', 'expected' => $have]); exit;
     }

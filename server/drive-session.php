@@ -14,22 +14,9 @@ $input = boundedJson();
 if (isset($input['accountId']) && (!is_string($input['accountId']) || strlen($input['accountId']) > 256)) fail(400, 'bad_request');
 $config = json_decode((string) file_get_contents('/home/rinowa/rinowa-secrets/drive-oauth.json'), true); if (!is_array($config)) fail(503, 'service_unavailable');
 try {
-    $store = new DriveSessionStore('/home/rinowa/rinowa-secrets/drive-sessions', '/home/rinowa/rinowa-secrets/drive-session.key');
+    $store = DriveSessionStore::live();
+    if (($input['kind'] ?? '') === 'disconnect') { $store->disconnect($uid); echo json_encode(['ok' => true]); exit; }
     $result = $store->withRecord($uid, function (array $record, callable $save) use ($input, $config): array {
-    if (($input['kind'] ?? '') === 'disconnect') {
-        // 控えを消すだけではGoogle側で使えるままになるため、先に失効を確認する。
-        if (!empty($record['refreshToken'])) {
-            $ch = curl_init('https://oauth2.googleapis.com/revoke');
-            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true,
-                CURLOPT_POSTFIELDS => http_build_query(['token' => $record['refreshToken']]), CURLOPT_TIMEOUT => 15]);
-            $reply = json_decode((string) curl_exec($ch), true);
-            $status = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-            unset($ch);
-            if ($status !== 200 && ($reply['error'] ?? '') !== 'invalid_token') fail(503, 'revoke_failed');
-        }
-        $save([]);
-        return ['ok' => true];
-    }
     $exchange = ($input['kind'] ?? '') === 'connect';
     if (!$exchange && ($input['kind'] ?? '') !== 'refresh') fail(400, 'bad_request');
     if (!$exchange && empty($record['refreshToken'])) return ['connected' => false];

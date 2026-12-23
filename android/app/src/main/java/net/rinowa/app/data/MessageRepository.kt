@@ -19,14 +19,13 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import java.util.Date
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,6 +64,7 @@ class MessageRepository(
     private val sendScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val notifyPeers: suspend (OutgoingMessage) -> Unit = {},
     private val signedIn: (UserId) -> Boolean = { true },
+    private val connected: () -> Boolean = { true },
     /** 送信待ちが増えた。アプリが閉じられても続きができるように、外で手配する。 */
     private val onQueued: (UserId) -> Unit = {},
 ) {
@@ -766,9 +766,11 @@ class MessageRepository(
                     ?: error("not_ready_to_seal")
             }
 
-        override fun write(item: OutgoingMessage): Deferred<Unit> {
+        override fun connected() = connected.invoke()
+
+        override suspend fun write(item: OutgoingMessage) {
             val opened = checkNotNull(MessageEnvelope.openWithReply(item.envelope))
-            // Firestore が送信待ちの書き込みを流す前に、手元の復号済みの写しを置いておく。
+            // サーバーから同じ1件が返ってくる前に、手元の復号済みの写しを置いておく。
             remember(
                 item.owner,
                 cacheKey(item.conversation, item.owner, item.id),
@@ -776,21 +778,35 @@ class MessageRepository(
             )
             // メッセージと一覧の1行を、1回の書き込みにまとめる。別々だと、間で切れたときに
             // 「届いているのに一覧だけ古い」になる。
-            val task =
-                db.batch()
-                    .set(
-                        messages(item.conversation).document(item.id.value),
-                        messagePayload(item.owner, opened.content, item.sealed, opened.reply),
-                    )
-                    .set(
-                        db.collection(RinowaDb.Conversations.COLLECTION).document(item.conversation.value),
-                        lastMessageSummary(item.owner, opened.content, item.sealed),
-                        SetOptions.merge(),
-                    )
-                    .commit()
-            return sendScope.async {
-                EntryTiming.measure(EntryTiming.Stage.SEND_WRITE) { task.await() }
-                Unit
+            //
+            // batch ではなくトランザクションを使う。batch は圏外だと端末の中に積まれ、何時間もあとに
+            // 電波が戻ったとき、本人の知らないうちに送られてしまう。
+            try {
+                EntryTiming.measure(EntryTiming.Stage.SEND_WRITE) {
+                    kotlinx.coroutines.withTimeoutOrNull(WRITE_TIMEOUT_MS) {
+                        db.runTransaction { tx ->
+                                tx.set(
+                                    messages(item.conversation).document(item.id.value),
+                                    messagePayload(item.owner, opened.content, item.sealed, opened.reply),
+                                )
+                                tx.set(
+                                    db.collection(RinowaDb.Conversations.COLLECTION)
+                                        .document(item.conversation.value),
+                                    lastMessageSummary(item.owner, opened.content, item.sealed),
+                                    SetOptions.merge(),
+                                )
+                                true
+                            }
+                            .await()
+                    } ?: throw java.io.IOException("write_timeout")
+                }
+            } catch (failure: FirebaseFirestoreException) {
+                when (failure.code) {
+                    FirebaseFirestoreException.Code.PERMISSION_DENIED,
+                    FirebaseFirestoreException.Code.INVALID_ARGUMENT,
+                    FirebaseFirestoreException.Code.NOT_FOUND -> throw SendQueue.Refused(failure)
+                    else -> throw failure
+                }
             }
         }
 
@@ -832,6 +848,15 @@ class MessageRepository(
         members: List<UserId>,
     ): Result<Boolean> = cancellableResult {
         val document = messages(conversationId).document(messageId.value)
+        // 既読の位置は先に1回でまとめて読む。取り消しの中で1人ずつ読むと、人数の多いグループで時間切れになる。
+        // この間に読んだ人は、本人の端末が自分で印を足す。
+        val reads =
+            document.parent.parent!!
+                .collection("reads")
+                .get(com.google.firebase.firestore.Source.SERVER)
+                .await()
+                .documents
+                .associate { it.id to (it.getTimestamp("lastReadAt")?.toDate()?.time ?: 0L) }
         db.runTransaction { tx ->
                 val message = tx.get(document)
                 if (message.contains("retractedAt"))
@@ -841,16 +866,7 @@ class MessageRepository(
                     message.getTimestamp("sentAt")?.toDate()?.time ?: error("Message not confirmed")
                 val seen =
                     members
-                        .filter { it != me }
-                        .filter { member ->
-                            val read =
-                                tx.get(
-                                    document.parent.parent!!
-                                        .collection("reads")
-                                        .document(member.value)
-                                )
-                            (read.getTimestamp("lastReadAt")?.toDate()?.time ?: 0L) >= sentAt
-                        }
+                        .filter { it != me && (reads[it.value] ?: 0L) >= sentAt }
                         .map { it.value }
                 tx.update(
                     document,
@@ -907,6 +923,9 @@ class MessageRepository(
         }
 
     companion object {
+        /** 1回の書き込みを待つ上限。過ぎたら、届いていないかを確かめてからやり直す。 */
+        private const val WRITE_TIMEOUT_MS = 20_000L
+
         /** 本文を置けないときに一覧が出すもの。 */
         const val LOCKED_PREVIEW = "🔒 メッセージ"
 

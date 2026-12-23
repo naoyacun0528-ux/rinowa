@@ -17,6 +17,7 @@ import net.rinowa.app.core.model.MessageText
 import net.rinowa.app.core.model.ReplyPreview
 import net.rinowa.app.core.model.StickerId
 import net.rinowa.app.core.model.UserId
+import net.rinowa.app.core.model.storedMedia
 import net.rinowa.app.core.model.UserProfile
 import net.rinowa.app.core.model.previewText
 import net.rinowa.app.data.LocalStickerStore
@@ -626,7 +627,16 @@ class ChatViewModel(
                     me = me,
                     members = conversation.memberIds,
                 )
-                .onSuccess(onDone)
+                .onSuccess { leftMark ->
+                    // 画面を閉じても、消し終わるまで続ける。
+                    services.background.launch {
+                        for (media in message.content.storedMedia())
+                            services.mediaStore?.delete(media.value)?.onFailure {
+                                net.rinowa.app.crypto.CryptoProblems.record("retract/media", it)
+                            }
+                    }
+                    onDone(leftMark)
+                }
         }
     }
 

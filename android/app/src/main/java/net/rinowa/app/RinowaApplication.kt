@@ -383,6 +383,9 @@ class RinowaApplication : Application() {
                             )
                             ?.getOrThrow()
                     },
+                    connected = {
+                        net.rinowa.app.data.LinkClassifier.current(this) != net.rinowa.app.data.LinkClass.Offline
+                    },
                     signedIn = { FirebaseAuth.getInstance().currentUser?.uid == it.value },
                     onQueued = { owner ->
                         appScope.launch(Dispatchers.IO) {
@@ -418,6 +421,16 @@ class RinowaApplication : Application() {
                                 threadCache.forgetWarm(UserId(uid))
                                 restoredHistory.forget(UserId(uid))
                                 net.rinowa.app.backup.AutomaticBackup(this).disable(UserId(uid))
+                                // 開いた写真と動画は、誰のものかの区別なく平文で置いてある。次に使う人に残さない。
+                                // 本人がまたログインすれば、取り直せる。
+                                appScope.launch(Dispatchers.IO) {
+                                    net.rinowa.app
+                                        .cancellableResult {
+                                            services?.media?.eraseLocalCache()
+                                            services?.photos?.forgetCache()
+                                        }
+                                        .onFailure { CryptoProblems.record("sign-out/media", it) }
+                                }
                             },
                             onDeleted = { uid -> eraseDeletedAccount(UserId(uid)) },
                             onDeleting = { uid ->

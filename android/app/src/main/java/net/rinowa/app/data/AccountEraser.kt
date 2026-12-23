@@ -77,12 +77,16 @@ internal class AccountEraser(
     }
 
     private fun eraseLegacy(owner: UserId) {
+        // 取り直せる控えなので、ほかの人が使い始めていても消してよい。残すと、前の人の写真が平文で残る。
+        services()?.media?.eraseLocalCache()
+        services()?.photos?.forgetCache()
+        // Firestore の控えは、使っている最中には消せない。印を外しておけば、次の起動の最初に空になる。
+        // rename-ok: 0.23.15で新しく作った記録で、旧名が存在しない。
+        context.getSharedPreferences("rinowa.firestore", Context.MODE_PRIVATE).edit().remove("cacheEpoch").commit()
         // UIDを持たない旧形式は、別の利用者が使っている間は消去しない。
         if (FirebaseAuth.getInstance().currentUser?.uid.let { it != null && it != owner.value })
             return
         services()?.messageCache?.erase()
-        services()?.media?.eraseLocalCache()
-        services()?.photos?.forgetCache()
         AccountCleanupPlan.erasePlaintextCaches(context.filesDir, context.cacheDir)
         for (name in AccountCleanupPlan.legacyPreferences) {
             // rename-ok: 新旧のアカウント非依存の設定名を両方消去する。

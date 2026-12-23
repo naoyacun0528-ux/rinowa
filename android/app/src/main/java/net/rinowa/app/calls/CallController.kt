@@ -210,6 +210,7 @@ class CallController(
                                 CallState.Ended,
                                 CallEndReason.Missed,
                             )
+                            signaling.clearSignals(conversationId, callId, me)
                         }
                         teardown()
                     }
@@ -796,6 +797,8 @@ class CallController(
                         if (record.endReason == CallEndReason.Declined) failure = "相手が応答しませんでした"
                         pendingOutcome = outcomeOf(record.endReason, connected = connectedAtMs != null)
                         teardown()
+                        // 自分の分は自分しか消せない。接続先のアドレスなので、終わった通話に残さない。
+                        scope.launch { signaling.clearSignals(conversationId, callId, me) }
                     }
                     else -> Unit
                 }
@@ -865,6 +868,7 @@ class CallController(
                     CallState.Ended,
                     CallEndReason.Failed,
                 )
+                signaling.clearSignals(record.conversationId, record.id, me)
             }
         }
         teardown()

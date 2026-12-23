@@ -88,7 +88,7 @@ try {
   await denied(setDoc(doc(alice, 'users/alice/cryptoDevices/DEVICE'), device));
   await denied(setDoc(doc(alice, 'users/alice/trustedDevices/DEVICE'), { curve25519: curve, curvePattern: '.*', verifiedAt: serverTimestamp() }));
   await env.withSecurityRulesDisabled(async admin => setDoc(doc(admin.firestore(), 'users/alice/trustedDevices/DEVICE'), {
-    curve25519: curve, curvePattern: 'abc\\+def\\\\?/ghi', verifiedAt: Timestamp.fromMillis(5),
+    curve25519: curve, curvePattern: 'abc\\+def\\\\?/ghi', ed25519: 'zzz', ed25519Pattern: 'zzz', verifiedAt: Timestamp.fromMillis(5),
   }));
   await allowed(getDoc(doc(alice, 'users/alice/trustedDevices/DEVICE')));
   await denied(getDocs(collection(alice, 'users/alice/trustedDevices')));

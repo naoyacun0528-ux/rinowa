@@ -124,6 +124,40 @@ class MediaStoreClient(private val auth: FirebaseAuth) {
                 .getOrDefault(false)
         }
 
+    /**
+     * 取り消したメッセージの写真・動画を、サーバーからも消す。消せるのは上げた本人だけ（サーバーが見る）。
+     *
+     * 残っていると、封筒を先に受け取っていた相手は、取り消したあとでも開けてしまう。
+     */
+    suspend fun delete(id: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            net.rinowa.app.cancellableResult {
+                var wait = 1_000L
+                while (true) {
+                    val failure =
+                        net.rinowa.app
+                            .cancellableResult {
+                                val connection = open(DELETE + "?id=" + id + "&class=both", idToken())
+                                try {
+                                    connection.requestMethod = "POST"
+                                    connection.doOutput = true
+                                    connection.setFixedLengthStreamingMode(0)
+                                    connection.outputStream.close()
+                                    val status = connection.responseCode
+                                    if (status != HttpURLConnection.HTTP_OK)
+                                        throw IOException("media_delete returned " + status)
+                                } finally {
+                                    connection.disconnect()
+                                }
+                            }
+                            .exceptionOrNull() ?: break
+                    if (wait > 8_000L) throw failure
+                    kotlinx.coroutines.delay(wait)
+                    wait *= 2
+                }
+            }
+        }
+
     /** オブジェクト全体を [destination] へ取得する。 */
     suspend fun download(
         id: String,
@@ -169,8 +203,10 @@ class MediaStoreClient(private val auth: FirebaseAuth) {
      * 飛ばした部分はそもそも取りに行かない。
      */
     fun channel(id: String, size: Long, original: Boolean = false): SeekableByteChannel {
-        val token: String by lazy { kotlinx.coroutines.runBlocking { idToken() } }
-        return RangeChannel(size) { from, to -> range(id, klass(original), token, from, to) }
+        // 証明は1時間で切れる。毎回もらえば、長く止めたあとの再生でも通る（期限内なら手元の控えが返る）。
+        return RangeChannel(size) { from, to ->
+            range(id, klass(original), kotlinx.coroutines.runBlocking { idToken() }, from, to)
+        }
     }
 
     internal suspend fun idToken(): String =
@@ -262,6 +298,7 @@ class MediaStoreClient(private val auth: FirebaseAuth) {
     private companion object {
         const val ENDPOINT = "https://rinowa.net/api/media.php"
         const val DOWNLOAD = "https://rinowa.net/api/media_get.php"
+        const val DELETE = "https://rinowa.net/api/media_delete.php"
         const val CLASS_PERMANENT = "perm"
         const val CLASS_ORIGINAL = "orig"
 

@@ -6,6 +6,32 @@ final class DriveSessionStore
 {
     public function __construct(private string $directory, private string $keyPath) {}
 
+    public static function live(): self
+    {
+        return new self('/home/rinowa/rinowa-secrets/drive-sessions', '/home/rinowa/rinowa-secrets/drive-session.key');
+    }
+
+    /** 接続を切る。控えを消すだけでは Google 側で使えるままになるので、先に失効させる。 */
+    public function disconnect(string $uid, ?callable $revoke = null): void
+    {
+        $revoke ??= self::revokeAtGoogle(...);
+        $this->withRecord($uid, static function (array $record, callable $save) use ($revoke): void {
+            if ($record !== [] && !$revoke($record['refreshToken'])) throw new RuntimeException('revoke_failed');
+            $save([]);
+        });
+    }
+
+    private static function revokeAtGoogle(string $token): bool
+    {
+        $ch = curl_init('https://oauth2.googleapis.com/revoke');
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => http_build_query(['token' => $token]), CURLOPT_TIMEOUT => 15]);
+        $reply = json_decode((string) curl_exec($ch), true);
+        $status = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        unset($ch);
+        return $status === 200 || ($reply['error'] ?? '') === 'invalid_token';
+    }
+
     /** 同じ利用者の更新を直列化。データ本体のrenameと独立したロックを使う。 */
     public function withRecord(string $uid, callable $operation): mixed
     {

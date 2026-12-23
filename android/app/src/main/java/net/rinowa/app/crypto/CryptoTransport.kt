@@ -9,6 +9,18 @@ import kotlinx.coroutines.tasks.await
 import org.json.JSONObject
 
 /**
+ * 相手がサーバーに置いた JSON。形は Rules でも縛りきれないので、壊れていれば「無い」とみなす。
+ * 1台の壊れた鍵のために、グループの全員へ送れなくなってはいけない。
+ */
+// swallow-ok: 読めない鍵は、無い鍵と同じに扱う。
+internal fun peerJson(text: String?): JSONObject? = runCatching { JSONObject(text.orEmpty()) }.getOrNull()
+
+private val CLAIMABLE = Regex("signed_curve25519:[A-Za-z0-9+/=_-]+")
+
+/** 鍵の名前として通る形か。違う形のものを1つでも混ぜると、エンジンは返事を丸ごと断る。 */
+internal fun claimable(id: String): Boolean = CLAIMABLE.matches(id)
+
+/**
  * 鍵の郵便。
  *
  * 暗号エンジンは通信手段を持たない状態機械で、「これを送って、返事を教えろ」としか言わない。 どこへ送るかを決めるのはこのクラスだけ。暗号処理は一切せず、firestore.rules に
@@ -103,23 +115,24 @@ class CryptoTransport(
             .toString()
     }
 
-    /** サーバーに、この端末の公開鍵があるか。端末内の控えでは答えない。 */
-    suspend fun hasDeviceKeys(me: UserId, deviceId: String): Boolean =
-        cryptoDevices(me)
-            .document(deviceId)
-            .get(com.google.firebase.firestore.Source.SERVER)
-            .await()
-            .getString(FIELD_JSON) != null
+    /** サーバーにある、この端末の公開鍵の束と fallback key。無いものは null。端末内の控えでは答えない。 */
+    suspend fun publishedKeys(me: UserId, deviceId: String): Pair<String?, String?> {
+        val row =
+            cryptoDevices(me).document(deviceId).get(com.google.firebase.firestore.Source.SERVER).await()
+        return row.getString(FIELD_JSON) to row.getString(FIELD_FALLBACK)
+    }
 
-    suspend fun publishDeviceKeys(me: UserId, deviceId: String, json: String) {
+    /** null の項目には触れない。 */
+    suspend fun publishDeviceKeys(me: UserId, deviceId: String, json: String?, fallback: String?) {
         cryptoDevices(me)
             .document(deviceId)
             .set(
-                mapOf(
-                    FIELD_DEVICE_ID to deviceId,
-                    FIELD_JSON to json,
-                    FIELD_UPDATED_AT to FieldValue.serverTimestamp(),
-                ),
+                buildMap {
+                    put(FIELD_DEVICE_ID, deviceId)
+                    json?.let { put(FIELD_JSON, it) }
+                    fallback?.let { put(FIELD_FALLBACK, it) }
+                    put(FIELD_UPDATED_AT, FieldValue.serverTimestamp())
+                },
                 com.google.firebase.firestore.SetOptions.merge(),
             )
             .await()
@@ -175,6 +188,17 @@ class CryptoTransport(
         return fresh ?: cached
     }
 
+    /** [user] の端末がいま公開している身元の鍵（curve25519）。サーバーに聞く。 */
+    suspend fun publishedCurves(user: UserId): Set<String> =
+        cryptoDevices(user)
+            .get(com.google.firebase.firestore.Source.SERVER)
+            .await()
+            .documents
+            .mapNotNull { row ->
+                peerJson(row.getString(FIELD_JSON))?.optJSONObject("keys")?.optString("curve25519:${row.id}")
+            }
+            .filterTo(mutableSetOf()) { it.isNotEmpty() }
+
     /** 指定した人たちが公開しているものを、エンジンが期待する形で返す。 */
     suspend fun queryKeys(users: List<String>): String {
         val deviceKeys = JSONObject()
@@ -191,8 +215,7 @@ class CryptoTransport(
                     }
                     .getOrNull() ?: continue
             for (document in snapshot.documents) {
-                val json = document.getString(FIELD_JSON) ?: continue
-                perDevice.put(document.id, JSONObject(json))
+                perDevice.put(document.id, peerJson(document.getString(FIELD_JSON)) ?: continue)
             }
             if (perDevice.length() > 0) deviceKeys.put(matrixUser, perDevice)
         }
@@ -240,7 +263,7 @@ class CryptoTransport(
                 if (key != null) {
                     taken++
                     noSession.remove(slot(user, deviceId))
-                    perDevice.put(deviceId, JSONObject().put(key.first, JSONObject(key.second)))
+                    perDevice.put(deviceId, JSONObject().put(key.first, key.second))
                     continue
                 }
                 noSession.add(slot(user, deviceId))
@@ -276,7 +299,7 @@ class CryptoTransport(
     fun canReach(user: UserId, deviceId: String): Boolean = slot(user, deviceId) !in noSession
 
     /** 1台分を、上限の時間つきで取る。在庫も fallback key も無ければ null、取れなければ失敗。 */
-    private suspend fun claimOne(user: UserId, deviceId: String): Result<Pair<String, String>?> {
+    private suspend fun claimOne(user: UserId, deviceId: String): Result<Pair<String, JSONObject>?> {
         if (System.currentTimeMillis() < (claimRetryAt[slot(user, deviceId)] ?: 0L)) return Result.success(null)
         return runCatching {
             net.rinowa.app.data.StartupClock.span("CLAIM_ONE") {
@@ -297,10 +320,12 @@ class CryptoTransport(
      *
      * 端末を指定するのが要。利用者ごとの1つの束から取っていたときは、2台持ちの 相手に対して別の端末の鍵を渡していた。セッションは張れず、症状は 「ときどき届かない」だった。
      */
-    private suspend fun takeOneKey(user: UserId, deviceId: String): Pair<String, String>? {
+    private suspend fun takeOneKey(user: UserId, deviceId: String): Pair<String, JSONObject>? {
         val candidates = oneTimeKeys(user, deviceId).limit(CLAIM_CANDIDATES).get().await()
         for (candidate in candidates.documents) {
             val reference = candidate.reference
+            val id = candidate.id.restoredFromFirestore()
+            if (!claimable(id)) continue
             val result = runCatching {
                 // 試行は2回まで。標準の5回だと、サーバーが断り続けるとき（無料枠の上限など）に何秒も待つ。
                 db.runTransaction(
@@ -325,7 +350,8 @@ class CryptoTransport(
                     throw it
                 }
                 .getOrNull()
-            if (result != null) return candidate.id.restoredFromFirestore() to result
+            // 壊れた鍵は、もう消してある。次の候補へ。
+            peerJson(result)?.let { return id to it }
         }
         return fallbackKey(user, deviceId)
     }
@@ -336,13 +362,12 @@ class CryptoTransport(
      * ワンタイム鍵は他人が消せる（取る側が消す作りのため）。これが無いと、全部消された端末には
      * 誰も新しくセッションを張れない。こちらは端末の文書にあり、書き換えも削除も本人しかできない。
      */
-    private suspend fun fallbackKey(user: UserId, deviceId: String): Pair<String, String>? {
-        val published =
-            cryptoDevices(user).document(deviceId).get().await().getString(FIELD_FALLBACK)
+    private suspend fun fallbackKey(user: UserId, deviceId: String): Pair<String, JSONObject>? {
+        val keys =
+            peerJson(cryptoDevices(user).document(deviceId).get().await().getString(FIELD_FALLBACK))
                 ?: return null
-        val keys = JSONObject(published)
-        val id = keys.keys().asSequence().firstOrNull() ?: return null
-        return id to keys.getJSONObject(id).toString()
+        val id = keys.keys().asSequence().firstOrNull(::claimable) ?: return null
+        return keys.optJSONObject(id)?.let { id to it }
     }
 
     // ---------------------------------------------------------------- to-device
@@ -394,6 +419,8 @@ class CryptoTransport(
         me: UserId,
         ownCurve25519: String? = null,
         ownDeviceId: String? = null,
+        /** この鍵の端末を、送り主が公開しているか。確かめられなければ null。[CryptoEngine] を参照。 */
+        published: suspend (UserId, String) -> Boolean?,
     ): String {
         if (ownDeviceId == null || ownCurve25519 == null) return EMPTY_EVENTS
         val letters =
@@ -411,6 +438,7 @@ class CryptoTransport(
         drained.clear()
         val present = mutableListOf<String>()
         val unreadable = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+        val senders = mutableMapOf<Pair<String, String>, Boolean?>()
         for (document in letters) {
             val sender = document.getString(FIELD_SENDER_ID)
             val type = document.getString(FIELD_EVENT_TYPE)
@@ -422,6 +450,14 @@ class CryptoTransport(
                     type != "m.room.encrypted" ||
                     content?.optJSONObject("ciphertext")?.has(ownCurve25519) != true
             ) {
+                unreadable += document.reference
+                continue
+            }
+            val from = sender to content.optString("sender_key")
+            if (from !in senders) senders[from] = published(UserId(sender), from.second)
+            // null は、通信が切れて確かめられなかったとき。捨てずに残し、次の回に見直す。
+            val genuine = senders[from] ?: continue
+            if (!genuine) {
                 unreadable += document.reference
                 continue
             }

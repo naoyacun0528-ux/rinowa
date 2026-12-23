@@ -343,3 +343,11 @@ data class Conversation(
      */
     val acceptedByMe: Boolean = true,
 )
+
+/** この中身のためにサーバーに置いてある写真・動画。元の写真も含む。 */
+fun MessageContent.storedMedia(): List<MediaId> =
+    when (this) {
+        is MessageContent.Image -> listOfNotNull(mediaId, originalId)
+        is MessageContent.Video -> listOf(mediaId)
+        else -> emptyList()
+    }.filter { it.isWellFormed }

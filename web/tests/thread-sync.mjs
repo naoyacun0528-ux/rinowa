@@ -47,6 +47,7 @@ try {
   // いま送った1通を探して、鍵IDだけを存在しないものに替える。「鍵がまだ来ていない」と同じ状態になる。
   const get = async url => (await fetch(url, { headers: admin })).json();
   let target = null;
+  const me = await a.evaluate(async () => (await import('/app/src/firebase.ts')).auth.currentUser.uid);
   // 前の試験が作った会話も並ぶので、最後のページまで見る。
   const rooms = [];
   let page = { nextPageToken: '' };
@@ -55,6 +56,8 @@ try {
     rooms.push(...(page.documents || []));
   } while (page.nextPageToken);
   for (const room of rooms) {
+    // 並べて動いているほかの試験の会話には触らない。
+    if (!room.fields.memberIds?.arrayValue?.values?.some(value => value.stringValue === me)) continue;
     const id = room.name.split('/').pop();
     for (const row of (await get(`${store}/conversations/${id}/messages`)).documents || [])
       if (row.fields.kind?.stringValue === 'enc' && (!target || row.createTime > target.createTime)) target = row;

@@ -101,7 +101,8 @@ final class AdminAccounts
         if (!hash_equals(mb_strtolower($expected), mb_strtolower(trim($confirm)))) throw new DomainException('confirm_mismatch');
 
         $this->leaveConversations($uid);
-        $this->deleteInviteCodes($uid);
+        $this->deleteOwned('inviteCodes', 'uid', $uid);
+        $this->deleteOwned('stickers', 'ownerId', $uid);
         (new TrustedDevices($this->firestore, $this->base))->eraseAllDevices($uid);
         $root = $this->base . '/users/' . rawurlencode($uid);
         foreach (['settings', 'stickerLibrary', 'toDevice', 'public'] as $collection) $this->emptyCollection($root . '/' . $collection);
@@ -141,13 +142,14 @@ final class AdminAccounts
         foreach (array_chunk($writes, 200) as $chunk) $this->commit($chunk);
     }
 
-    private function deleteInviteCodes(string $uid): void
+    /** 一番上のコレクションのうち、持ち主がこの人のもの。 */
+    private function deleteOwned(string $collection, string $owner, string $uid): void
     {
         $rows = $this->query([
-            'from' => [['collectionId' => 'inviteCodes']],
+            'from' => [['collectionId' => $collection]],
             'select' => ['fields' => [['fieldPath' => '__name__']]],
             'where' => ['fieldFilter' => [
-                'field' => ['fieldPath' => 'uid'], 'op' => 'EQUAL', 'value' => ['stringValue' => $uid],
+                'field' => ['fieldPath' => $owner], 'op' => 'EQUAL', 'value' => ['stringValue' => $uid],
             ]],
         ]);
         $writes = array_map(static fn(array $document): array => ['delete' => $document['name']], $rows);

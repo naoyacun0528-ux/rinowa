@@ -11,7 +11,7 @@ $kind = $input['kind'] ?? '';
 $directory = '/home/rinowa/rinowa-secrets/mail-state';
 if (!is_dir($directory) && !mkdir($directory, 0700, true)) fail(503, 'mail_unavailable');
 if ($kind === 'confirm') {
-    $rate = $directory . '/' . hash('sha256', $_SERVER['REMOTE_ADDR'] ?? '') . '.rate';
+    $rate = $directory . '/' . hash('sha256', requestClientIp($_SERVER, mediaPolicy()['trusted_proxy_cidrs'] ?? [])) . '.rate';
     $guard = fopen($rate, 'c+'); if ($guard === false || !flock($guard, LOCK_EX)) fail(503, 'service_unavailable');
     $window = json_decode((string) stream_get_contents($guard), true) ?: ['at' => time(), 'count' => 0];
     if ($window['at'] < time() - 60) $window = ['at' => time(), 'count' => 0];

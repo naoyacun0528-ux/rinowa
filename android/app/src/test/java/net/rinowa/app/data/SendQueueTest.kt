@@ -4,7 +4,6 @@ import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -24,10 +23,12 @@ class SendQueueTest {
 
     private class Disk : SendQueue.Store {
         @Volatile var rows = emptyList<OutgoingMessage>()
+        var broken = false
 
         override fun read(owner: UserId) = rows
 
         override fun write(owner: UserId, items: List<OutgoingMessage>) {
+            if (broken) throw IOException("no space")
             // 本物と同じく、文字にして読み戻せる形だけを残す。
             rows = if (items.isEmpty()) items else decodeOutbox(encodeOutbox(items), owner)
         }
@@ -40,21 +41,21 @@ class SendQueueTest {
         val states = CopyOnWriteArrayList<Pair<String, State>>()
         val server = CopyOnWriteArrayList<String>()
         var sealer: suspend (OutgoingMessage) -> String = { "sealed-${it.id.value}" }
-        var receipt: (OutgoingMessage) -> Deferred<Unit> = {
-            server += it.id.value
-            CompletableDeferred(Unit)
-        }
-        var login = true
-        var clock = 1_000_000L
+        var receipt: suspend (OutgoingMessage) -> Unit = { server += it.id.value }
+        @Volatile var login = true
+        @Volatile var online = true
+        @Volatile var clock = 1_000_000L
         val queue =
             SendQueue(CoroutineScope(Dispatchers.Default + job), disk, this, { states += it.id.value to it.state }) { clock }
 
         override suspend fun seal(item: OutgoingMessage) = sealer(item)
 
-        override fun write(item: OutgoingMessage): Deferred<Unit> {
+        override suspend fun write(item: OutgoingMessage) {
             written += item.id.value
-            return receipt(item)
+            receipt(item)
         }
+
+        override fun connected() = online
 
         override suspend fun arrived(item: OutgoingMessage) = item.id.value in server
 
@@ -111,7 +112,7 @@ class SendQueueTest {
     fun aMessageLeftBehindByADeadProcessIsFinishedOnce() = runBlocking {
         val disk = Disk()
         val first = Harness(disk)
-        first.receipt = { CompletableDeferred() } // 返事が来ないまま、アプリが終わる。
+        first.receipt = { CompletableDeferred<Unit>().await() } // 返事が来ないまま、アプリが終わる。
         first.queue.send(message("m"))
         until { disk.rows.singleOrNull()?.handedOver == true }
         first.job.cancel()
@@ -131,7 +132,7 @@ class SendQueueTest {
         val h = Harness()
         h.receipt = {
             h.server += it.id.value
-            CompletableDeferred<Unit>().apply { completeExceptionally(IOException("permission_denied")) }
+            throw SendQueue.Refused(IOException("permission_denied"))
         }
         h.queue.send(message("m"))
         h.settled()
@@ -168,11 +169,76 @@ class SendQueueTest {
     @Test
     fun aRefusedMessageStaysAsUnsent() = runBlocking {
         val h = Harness()
-        h.receipt = { CompletableDeferred<Unit>().apply { completeExceptionally(IOException("permission_denied")) } }
+        h.receipt = { throw SendQueue.Refused(IOException("permission_denied")) }
         h.queue.send(message("m"))
         h.settled()
         assertEquals(State.Failed, h.disk.rows.single().state)
         assertEquals(emptyList<String>(), h.notified.toList())
+        h.job.cancel()
+    }
+
+    @Test
+    fun aFailedWriteIsFinishedBeforeTheNextOneStarts() = runBlocking {
+        val h = Harness()
+        var tries = 0
+        h.receipt = {
+            if (it.id.value == "a1" && ++tries < 2) throw IOException("synthetic")
+            h.server += it.id.value
+        }
+        listOf(message("a1"), message("a2")).forEach(h.queue::send)
+        h.settled()
+        assertEquals(listOf("a1", "a2"), h.server.toList())
+        h.job.cancel()
+    }
+
+    @Test
+    fun nothingIsSealedOrHandedOverWhileOffline() = runBlocking {
+        val h = Harness()
+        var sealed = 0
+        h.sealer = { "x".also { sealed++ } }
+        h.online = false
+        h.queue.send(message("m"))
+        delay(700)
+        assertEquals(0, sealed)
+        assertEquals(false, h.disk.rows.single().handedOver)
+        h.online = true
+        h.settled()
+        assertEquals(listOf("m"), h.server.toList())
+        h.job.cancel()
+    }
+
+    @Test
+    fun aMessageThatStayedOfflineTooLongWaitsForThePerson() = runBlocking {
+        val h = Harness()
+        h.online = false
+        h.queue.send(message("m"))
+        h.clock += SendQueue.RESUME_WITHIN_MS + 1
+        h.settled()
+        h.online = true
+        delay(700)
+        assertEquals(State.Failed, h.disk.rows.single().state)
+        assertEquals(emptyList<String>(), h.written.toList())
+        h.job.cancel()
+    }
+
+    @Test
+    fun aFullDiskDoesNotStopSending() = runBlocking {
+        val disk = Disk().apply { broken = true }
+        val h = Harness(disk)
+        h.queue.send(message("m"))
+        h.settled()
+        assertEquals(listOf("m"), h.server.toList())
+        assertEquals(State.Sent, h.states.last().second)
+        h.job.cancel()
+    }
+
+    @Test
+    fun theOrderOfWritingSurvivesTheFile() = runBlocking {
+        val disk = Disk().apply { rows = listOf(message("1", writtenAt = 1_000_000L), message("3", writtenAt = 1_000_002L), message("2", writtenAt = 1_000_001L)) }
+        val h = Harness(disk)
+        h.queue.resume(me)
+        h.settled()
+        assertEquals(listOf("1", "2", "3"), h.server.toList())
         h.job.cancel()
     }
 }

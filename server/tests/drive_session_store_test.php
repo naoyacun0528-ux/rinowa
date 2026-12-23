@@ -39,7 +39,12 @@ try {
     $before = file_get_contents($path);
     rejects(fn() => $store->withRecord('owner', function ($old, $save) { $save(['refreshToken' => 'invalid']); }), 'invalid_schema');
     must(file_get_contents($path) === $before, 'failed_write_keeps_previous');
-    $store->withRecord('owner', function ($read, $save) { $save([]); });
+    rejects(fn() => $store->disconnect('owner', fn() => false), 'revoke_failure_is_reported');
+    must(is_file($path), 'revoke_failure_keeps_record');
+    $revoked = [];
+    $store->disconnect('owner', function ($token) use (&$revoked) { $revoked[] = $token; return true; });
+    must($revoked === ['synthetic-refresh-token'], 'revoked_at_google');
+    $store->disconnect('owner', fn() => throw new RuntimeException('nothing_to_revoke'));
     must(!is_file($path), 'disconnect_erased');
     file_put_contents($root . '/keys/master', 'broken');
     rejects(fn() => $store->withRecord('other', fn() => null), 'no_key_reset');

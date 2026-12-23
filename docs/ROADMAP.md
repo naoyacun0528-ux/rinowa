@@ -1,12 +1,12 @@
 # ROADMAP
 
-<!-- docs-current: android=0.30.1 web=3.8.1 -->
+<!-- docs-current: android=0.31.0 web=3.9.0 -->
 
 2026-12-16更新。全体の現在地と資料の入口は [CURRENT_STATUS.md](CURRENT_STATUS.md)、版ごとの確認は [STATE.md](STATE.md)。[整理前の記録](archive/ROADMAP_BEFORE_2026_10_08.md)は履歴として保管し、現行の作業指示には使わない。
 
 ## 現在地
 
-Android 0.30.1 / Web 3.8.1 配布済み（[全体監査](AUDIT_2026_12_22.md)）。0.26.0 / 3.4.0 で管理者ページ（使用量・利用停止・削除）、3.4.1 でサーバーの堅牢化と Rules の締め直し。公式アカウントは[構想のみ](OFFICIAL_ACCOUNT.md)。2026-12-16 に CORE-X / `rinowa.net` / `net.rinowa.app` へ移行した（機能は 0.24.1 / 3.2.16 と同じ）。監査A〜G全167項目の判断は[AUDIT_REMEDIATION](AUDIT_REMEDIATION_2026_10_09.md)を参照。通常チャット・グループ・E2EE・写真/動画・スタンプ・通話・通知・登録・バックアップを実装。
+Android 0.31.0 / Web 3.9.0 配布済み（[全体監査](AUDIT_2026_12_22.md)、[外部監査](AUDIT_2026_12_23.md)）。0.26.0 / 3.4.0 で管理者ページ（使用量・利用停止・削除）、3.4.1 でサーバーの堅牢化と Rules の締め直し。公式アカウントは[構想のみ](OFFICIAL_ACCOUNT.md)。2026-12-16 に CORE-X / `rinowa.net` / `net.rinowa.app` へ移行した（機能は 0.24.1 / 3.2.16 と同じ）。監査A〜G全167項目の判断は[AUDIT_REMEDIATION](AUDIT_REMEDIATION_2026_10_09.md)を参照。通常チャット・グループ・E2EE・写真/動画・スタンプ・通話・通知・登録・バックアップを実装。
 
 We2の履歴キャッシュ保存→再起動後再表示は0.22.7で実機確認済み。既読キャッシュとWeb送信・通知保留の修正を実装し合成試験で確認。iOSの長時間中断や実通知での解消は未確認。続く依頼で画面共有・音声/ビデオ切り替え・Web着信音も実装。
 

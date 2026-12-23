@@ -1,6 +1,6 @@
 # 監査の追加修正と検証範囲
 
-<!-- docs-current: android=0.30.1 web=3.8.1 -->
+<!-- docs-current: android=0.31.0 web=3.9.0 -->
 
 作成日: 2026-10-10。更新日: 2026-10-11。対象: Android **0.23.7** / Web **3.2.9** / 共通PHP・Rules。
 

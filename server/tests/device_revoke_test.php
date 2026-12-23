@@ -18,6 +18,7 @@ try {
     copy($source . '/DeviceVerification.php', $root . '/DeviceVerification.php');
     copy($source . '/RequestHeaders.php', $root . '/RequestHeaders.php');
     copy($source . '/MailRecipientQuota.php', $root . '/MailRecipientQuota.php');
+    file_put_contents($root . '/DriveSessionStore.php', '<?php final class DriveSessionStore { static function live(): self { return new self(); } function disconnect(string $uid): void { file_put_contents(__DIR__ . "/drive.log", $uid); } }');
     // Firestore への接続だけを、ファイルに保存する作り物に差し替える。
     $trusted = file_get_contents($source . '/TrustedDevices.php');
     $trusted = str_replace('return new self($http, FIRESTORE);', 'return new self(new FileFirestore(getenv("FAKE_STORE")), "https://store.example/docs");', $trusted, $replaced);
@@ -95,20 +96,22 @@ PHP);
     };
     $documents = static fn(): array => json_decode(file_get_contents($store), true);
 
-    $phone = str_repeat('A', 43); $tablet = str_repeat('B', 43); $stranger = str_repeat('C', 43);
+    $phone = str_repeat('A', 43); $tablet = str_repeat('B', 43); $stranger = str_repeat('C', 43); $sign = str_repeat('S', 43);
     // 1台目は最初の端末として確認済みになり、自動発行の合言葉を得る。2台目はメールの確認を済ませた状態を作る。
-    [$status, $reply] = $call('u1', ['kind' => 'status', 'device' => 'PHONE', 'curve25519' => $phone, 'label' => 'Pixel 8', 'platform' => 'android']);
+    [$status, $reply] = $call('u1', ['kind' => 'status', 'device' => 'PHONE', 'curve25519' => $phone, 'ed25519' => $sign, 'label' => 'Pixel 8', 'platform' => 'android']);
     check($status === 200 && $reply['verified'] === true && is_string($reply['secret'] ?? null) && strlen($reply['secret']) === 64, '最初の端末は確認済みになり合言葉を受け取る');
     $phoneSecret = $reply['secret'];
+    [$status] = $call('u1', ['kind' => 'status', 'device' => 'PHONE', 'curve25519' => $phone]);
+    check($status === 400, '署名の鍵を付けない問い合わせは断る');
     $tabletSecret = str_repeat('1', 64);
     $rows = $documents();
-    $rows['/users/u1/trustedDevices/TABLET'] = ['fields' => ['curve25519' => ['stringValue' => $tablet], 'secretHash' => ['stringValue' => hash('sha256', 'rinowa-device-secret-v1:u1:TABLET:' . $tabletSecret)], 'revoked' => ['booleanValue' => false], 'verifiedAt' => ['timestampValue' => '2030-01-01T00:00:00Z']]];
+    $rows['/users/u1/trustedDevices/TABLET'] = ['fields' => ['curve25519' => ['stringValue' => $tablet], 'ed25519' => ['stringValue' => $sign], 'secretHash' => ['stringValue' => hash('sha256', 'rinowa-device-secret-v1:u1:TABLET:' . $tabletSecret)], 'revoked' => ['booleanValue' => false], 'verifiedAt' => ['timestampValue' => '2030-01-01T00:00:00Z']]];
     $rows['/users/u1/cryptoDevices/PHONE'] = ['fields' => ['json' => ['stringValue' => '{}']]];
     $rows['/users/u1/cryptoDevices/TABLET'] = ['fields' => ['json' => ['stringValue' => '{}']]];
     $rows['/users/u1/cryptoDevices/TABLET/oneTimeKeys/k1'] = ['fields' => []];
     $rows['/users/u1/devices/push-phone'] = ['fields' => ['fcmToken' => ['stringValue' => 'tok']]];
     file_put_contents($store, json_encode($rows));
-    [, $reply] = $call('u1', ['kind' => 'status', 'device' => 'TABLET', 'curve25519' => $tablet, 'label' => 'Safari (iPad)', 'platform' => 'web']);
+    [, $reply] = $call('u1', ['kind' => 'status', 'device' => 'TABLET', 'curve25519' => $tablet, 'ed25519' => $sign, 'label' => 'Safari (iPad)', 'platform' => 'web']);
     check($reply['verified'] === true && !isset($reply['secret']), '確認済みの2台目は通り名前が付く（合言葉は再発行しない）');
 
     // 一覧
@@ -143,7 +146,7 @@ PHP);
     $rows = $documents();
     check($rows['/users/u1/trustedDevices/TABLET']['fields']['revoked']['booleanValue'] === true, '失効の印が付く');
     check(!isset($rows['/users/u1/cryptoDevices/TABLET']) && !isset($rows['/users/u1/cryptoDevices/TABLET/oneTimeKeys/k1']), '取り消した端末の公開鍵とワンタイム鍵が消える');
-    [, $reply] = $call('u1', ['kind' => 'status', 'device' => 'TABLET', 'curve25519' => $tablet]);
+    [, $reply] = $call('u1', ['kind' => 'status', 'device' => 'TABLET', 'curve25519' => $tablet, 'ed25519' => $sign]);
     check($reply['verified'] === false, '取り消された端末は、次の起動でメールの確認が要る');
     [$status] = $call('u1', ['kind' => 'list', 'device' => 'TABLET', 'curve25519' => $tablet, 'secret' => $tabletSecret]);
     check($status === 403, '取り消された端末は、元の合言葉でもほかの端末を取り消せない');
@@ -161,6 +164,7 @@ PHP);
     check($status === 403, '合言葉無しでは退会削除を呼べない');
     [$status, $reply] = $call('u1', ['kind' => 'erase-account-devices', 'device' => 'PHONE', 'curve25519' => $phone, 'secret' => $phoneSecret]);
     check($status === 200 && $reply['erased'] === true && !isset($documents()['/users/u1/cryptoDevices/PHONE']) && !isset($documents()['/users/u1/trustedDevices/PHONE']), '退会時に端末鍵と信頼記録をサーバー経由で一括削除できる');
+    check(file_get_contents($root . '/drive.log') === 'u1', '退会時に Google ドライブの接続も切る');
     echo "PASS device revoke: list, revoke, push-unregister and account erase require per-device secret\n";
 } finally {
     $remove = function (string $path) use (&$remove): void {

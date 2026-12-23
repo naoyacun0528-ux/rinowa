@@ -192,6 +192,8 @@ object Yosegi {
             val zig = r.varint()
             val delta = if (zig % 2 == 0L) zig / 2 else -(zig + 1) / 2
             val timestampMs = previous + delta
+            // 足して桁があふれると、時刻が負に回り込む。
+            if ((previous xor timestampMs) and (delta xor timestampMs) < 0) throw YosegiError("timestamp overflow")
             previous = timestampMs
 
             val statusOrdinal = r.u8()

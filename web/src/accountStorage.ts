@@ -236,6 +236,9 @@ export async function eraseAccountStorage(uid: string) {
       ].includes(key);
       const ledger =
         key.startsWith(`rinowa-web-mailbox:${uid}:`) ||
+        key.startsWith(`rinowa-fallback:${uid}:`) ||
+        key.startsWith(`rinowa-history-done:${uid}:`) ||
+        key.startsWith(`rinowa-history-sent:${uid}:`) ||
         key.startsWith(`rinowa-device-trusted:${uid}:`);
       let viewed = false;
       try {

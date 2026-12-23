@@ -9,11 +9,10 @@ export async function retractMessage(db: Firestore, conversationId: string, mess
     if (message.data()?.retractedAt) return;
     const sentAt = message.data()?.sentAt?.toMillis?.();
     if (!sentAt) throw Error('Message not confirmed');
-    const seenBy: string[] = [];
-    for (const member of members.filter(id => id !== owner)) {
-      const receipt = await tx.get(doc(db, 'conversations', conversationId, 'reads', member));
-      if ((receipt.data()?.lastReadAt?.toMillis?.() || 0) >= sentAt) seenBy.push(member);
-    }
+    const others = members.filter(id => id !== owner);
+    // 1人ずつ待つと、人数の多いグループで時間切れになる。
+    const receipts = await Promise.all(others.map(member => tx.get(doc(db, 'conversations', conversationId, 'reads', member))));
+    const seenBy = others.filter((_, index) => (receipts[index].data()?.lastReadAt?.toMillis?.() || 0) >= sentAt);
     tx.update(reference, {
     retractedAt: serverTimestamp(),
     retractedSeenBy: seenBy,

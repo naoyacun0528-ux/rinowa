@@ -77,6 +77,24 @@ export async function uploadMedia(
   }
   return { id, k: base64(key), n: plain.length, sn: sealed.length };
 }
+/**
+ * 取り消したメッセージの写真・動画を、サーバーからも消す。消せるのは上げた本人だけ（サーバーが見る）。
+ * 残っていると、封筒を先に受け取っていた相手は、取り消したあとでも開けてしまう。
+ */
+export async function deleteMedia(content: { id?: string; oid?: string } | undefined) {
+  const ids = [content?.id, content?.oid].filter((id): id is string => /^[a-f0-9]{64}$/.test(id || ""));
+  for (const id of new Set(ids))
+    for (let attempt = 0; ; attempt++) {
+      const response = await fetch(`/api/media_delete.php?id=${id}&class=both`, {
+        method: "POST",
+        headers: await authorization(),
+        signal: AbortSignal.timeout(20000),
+      }).catch(() => null);
+      if (response?.ok) break;
+      if (attempt >= 3) throw new Error("メッセージは取り消しましたが、写真・動画をサーバーから消せませんでした");
+      await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt));
+    }
+}
 const fetchingMedia = new Map<string, Promise<Uint8Array<ArrayBuffer>>>();
 export async function fetchMedia(
   id: string,

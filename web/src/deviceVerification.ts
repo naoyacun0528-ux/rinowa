@@ -91,21 +91,19 @@ function randomSecretHex() {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function emulatorTrust(uid: string, device: string, curve: string, ed25519 = "") {
+async function emulatorTrust(uid: string, device: string, curve: string, ed25519: string) {
   const secret = randomSecretHex();
   const fields: Record<string, { stringValue?: string; timestampValue?: string; booleanValue?: boolean }> = {
     curve25519: { stringValue: curve },
     curvePattern: { stringValue: curvePattern(curve) },
+    ed25519: { stringValue: ed25519 },
+    ed25519Pattern: { stringValue: curvePattern(ed25519) },
     secretHash: { stringValue: await secretHashHex(uid, device, secret) },
     verifiedAt: { timestampValue: new Date().toISOString() },
     revoked: { booleanValue: false },
     label: { stringValue: deviceLabel() },
     platform: { stringValue: "web" },
   };
-  if (ed25519) {
-    fields.ed25519 = { stringValue: ed25519 };
-    fields.ed25519Pattern = { stringValue: curvePattern(ed25519) };
-  }
   const mask = Object.keys(fields)
     .map((field) => `updateMask.fieldPaths=${field}`)
     .join("&");
@@ -120,13 +118,13 @@ async function emulatorTrust(uid: string, device: string, curve: string, ed25519
   return secret;
 }
 
-async function emulatorStatus(uid: string, device: string, curve: string, ed25519 = ""): Promise<StatusResult> {
+async function emulatorStatus(uid: string, device: string, curve: string, ed25519: string): Promise<StatusResult> {
   const stored = await emulatorRequest(`users/${uid}/trustedDevices/${device}`);
   if (stored.status === 200) {
     const ok =
       stored.body.fields?.revoked?.booleanValue !== true &&
       stored.body.fields?.curve25519?.stringValue === curve &&
-      (!ed25519 || !stored.body.fields?.ed25519?.stringValue || stored.body.fields.ed25519.stringValue === ed25519);
+      stored.body.fields?.ed25519?.stringValue === ed25519;
     return { verified: ok };
   }
   const any = await emulatorRequest(`users/${uid}/trustedDevices?pageSize=1`);
@@ -290,14 +288,14 @@ export async function checkDeviceStatus(
   user: User,
   device: string,
   curve25519: string,
-  ed25519 = "",
+  ed25519: string,
 ): Promise<StatusResult> {
   if (emulated()) return emulatorStatus(user.uid, device, curve25519, ed25519);
   const reply = await call<{ verified: boolean; secret?: string }>(user, {
     kind: "status",
     device,
     curve25519,
-    ...(ed25519 ? { ed25519 } : {}),
+    ed25519,
     label: deviceLabel(),
     platform: "web",
   });
@@ -308,7 +306,7 @@ export async function deviceStatus(
   user: User,
   device: string,
   curve25519: string,
-  ed25519 = "",
+  ed25519: string,
 ) {
   return (await checkDeviceStatus(user, device, curve25519, ed25519)).verified;
 }
@@ -333,7 +331,7 @@ export async function verifyDeviceCode(
   device: string,
   curve25519: string,
   code: string,
-  ed25519 = "",
+  ed25519: string,
 ): Promise<VerifyResult> {
   if (emulated()) {
     if (code !== EMULATOR_CODE) return { verified: false, reason: "wrong" };
@@ -344,7 +342,7 @@ export async function verifyDeviceCode(
     kind: "verify",
     device,
     curve25519,
-    ...(ed25519 ? { ed25519 } : {}),
+    ed25519,
     code,
     label: deviceLabel(),
     platform: "web",

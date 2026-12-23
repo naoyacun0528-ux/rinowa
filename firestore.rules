@@ -126,7 +126,8 @@ service cloud.firestore {
         && deviceKeysShape(
              device,
              get(trustedPath(owner, device)).data.curvePattern,
-             get(trustedPath(owner, device)).data.get('ed25519Pattern', '(?:[A-Za-z0-9+=]|\\\\?/)+'),
+             // 署名の鍵も、確認したときのものに固定する。無い記録（古い移行分）は通さない。
+             get(trustedPath(owner, device)).data.ed25519Pattern,
              json);
     }
 

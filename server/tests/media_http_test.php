@@ -49,6 +49,8 @@ $server = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $root],
 checkHttp(is_resource($server), 'server_start'); fclose($pipes[0]);
 function handleHttp(string $path, string $method = 'GET', string $body = '', string $owner = 'test-one', array $headers = []) {
     global $base;
+    // 上げるときは必ず会話を付ける。付けない場合を試すときは、空のヘッダーを渡す。
+    if (str_starts_with($path, 'media.php') && !preg_grep('/^X-Rinowa-Conversation:/', $headers)) $headers[] = 'X-Rinowa-Conversation: synthetic-room';
     $curl = curl_init($base . $path);
     curl_setopt_array($curl, [CURLOPT_CUSTOMREQUEST=>$method, CURLOPT_RETURNTRANSFER=>true,
         CURLOPT_HTTPHEADER=>array_merge(['Authorization: Bearer '.$owner], $headers), CURLOPT_TIMEOUT=>10]);
@@ -65,6 +67,7 @@ try {
     for ($i=0; $i<50; $i++) { if (requestHttp('media_get.php')[0] === 400) { $ready=true; break; } usleep(100000); }
     checkHttp($ready, 'server_readiness');
     $content = 'fixture-ciphertext'; $id = hash('sha256', $content);
+    checkHttp(requestHttp('media.php?id='.$id.'&offset=0', 'POST', substr($content,0,4), 'test-one', ['X-Rinowa-Conversation:'])[0] === 400, 'conversation_required');
     checkHttp(requestHttp('media.php?id='.$id.'&offset=0', 'POST', substr($content,0,4))[0] === 200, 'first_chunk');
     checkHttp(requestHttp('media.php?id='.$id.'&offset=4', 'POST', '', 'test-two')[0] === 403, 'owner_hijack');
     checkHttp(requestHttp('media.php?id='.$id.'&offset=0', 'POST', 'x')[0] === 409, 'stale_offset');
@@ -149,6 +152,7 @@ try {
     checkHttp(requestHttp('media_bind.php', 'POST', json_encode(['conversation'=>'synthetic-room','objects'=>[['id'=>$boundId,'class'=>'perm'],['id'=>'invalid','class'=>'perm']]]))[0] === 400, 'whole_request_validated');
     checkHttp(requestHttp('media_bind.php', 'POST', str_repeat('x',8193))[0] === 413, 'migration_body_limit');
     // 予約のあとでファイルを開けなかったときは、予約した容量を返す。
+    file_put_contents($root.'/members.json', json_encode(['test-one','test-two','test-three']));
     $blockedId = hash('sha256', 'zz');
     mkdir($root.'/storage/parts/'.$blockedId.'.perm.part', 0700, true);
     checkHttp(requestHttp('media.php?id='.$blockedId.'&offset=0', 'POST', 'zz', 'test-three')[0] === 500, 'unopenable_part_fails');

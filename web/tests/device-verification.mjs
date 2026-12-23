@@ -30,7 +30,7 @@ async function load(emulator) {
 }
 const user = { uid: 'u1', getIdToken: async () => 'id-token' };
 const original = globalThis.fetch;
-const curve = 'A'.repeat(43);
+const curve = 'A'.repeat(43), sign = 'S'.repeat(43);
 function respond(handler) {
   const calls = [];
   globalThis.fetch = async (url, init) => { calls.push({ url: String(url), init, body: init?.body ? JSON.parse(init.body) : null }); return handler(calls.at(-1)); };
@@ -41,12 +41,12 @@ const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(b
 try {
   const live = await load(false);
   let calls = respond(() => json({ verified: true }));
-  assert.equal(await live.deviceStatus(user, 'DEV', curve), true);
+  assert.equal(await live.deviceStatus(user, 'DEV', curve, sign), true);
   assert.equal(calls[0].url, '/api/device-verify.php');
   assert.equal(calls[0].init.headers.Authorization, 'Bearer id-token');
   assert.equal(calls[0].init.headers['X-Requested-With'], 'XmlHttpRequest');
   assert.equal(calls[0].init.headers['X-Firebase-AppCheck'], 'test');
-  assert.deepEqual(calls[0].body, { kind: 'status', device: 'DEV', curve25519: curve, label: 'ブラウザ', platform: 'web' });
+  assert.deepEqual(calls[0].body, { kind: 'status', device: 'DEV', curve25519: curve, ed25519: sign, label: 'ブラウザ', platform: 'web' });
   console.log('PASS 確認済みかを、ログインの証明つきで問い合わせる');
 
   calls = respond(() => json({ ok: true, retryAfter: 60 }));
@@ -56,10 +56,10 @@ try {
   console.log('PASS コードの送信を頼み、次に送れるまでの秒数を受け取る');
 
   calls = respond(() => json({ verified: false, reason: 'expired' }));
-  assert.deepEqual(await live.verifyDeviceCode(user, 'DEV', curve, '123456'), { verified: false, reason: 'expired' });
-  assert.deepEqual(calls[0].body, { kind: 'verify', device: 'DEV', curve25519: curve, code: '123456', label: 'ブラウザ', platform: 'web' });
+  assert.deepEqual(await live.verifyDeviceCode(user, 'DEV', curve, '123456', sign), { verified: false, reason: 'expired' });
+  assert.deepEqual(calls[0].body, { kind: 'verify', device: 'DEV', curve25519: curve, code: '123456', ed25519: sign, label: 'ブラウザ', platform: 'web' });
   respond(() => json({ verified: true }));
-  assert.deepEqual(await live.verifyDeviceCode(user, 'DEV', curve, '123456'), { verified: true });
+  assert.deepEqual(await live.verifyDeviceCode(user, 'DEV', curve, '123456', sign), { verified: true });
   console.log('PASS コードの結果を、理由つきで受け取る');
 
   respond(() => json({ error: 'mail_limit' }, 429, { 'Retry-After': '120' }));
@@ -68,7 +68,7 @@ try {
   assert.equal(limited.status, 429);
   assert.equal(limited.retryAfter, 120);
   respond(() => json({ error: 'service_unavailable' }, 503));
-  assert.ok(await live.deviceStatus(user, 'DEV', curve).then(() => false, error => error.status === 503), '確認できなければ失敗を返す');
+  assert.ok(await live.deviceStatus(user, 'DEV', curve, sign).then(() => false, error => error.status === 503), '確認できなければ失敗を返す');
   console.log('PASS 回数制限は待ち時間つきのエラーになり、確認できないときは失敗として返す');
 
   const secret = 'a'.repeat(64);
@@ -117,23 +117,23 @@ try {
     }
     return documents.has(path) ? json(documents.get(path)) : new Response('{}', { status: 404 });
   });
-  const firstStatus = await emulator.checkDeviceStatus(user, 'DEV1', curve);
+  const firstStatus = await emulator.checkDeviceStatus(user, 'DEV1', curve, sign);
   assert.equal(firstStatus.verified, true, 'アカウントで最初の端末は確認なしで通る');
   assert.match(firstStatus.secret ?? '', /^[0-9a-f]{64}$/, '最初の端末へ64桁の合言葉を自動発行する');
   const dev1Secret = firstStatus.secret;
   assert.equal(patches.length, 1);
   assert.match(patches[0].url, /updateMask\.fieldPaths=curvePattern/);
   assert.match(patches[0].url, /updateMask\.fieldPaths=secretHash/);
-  assert.equal(await emulator.deviceStatus(user, 'DEV2', curve), false, '2台目は確認が要る');
+  assert.equal(await emulator.deviceStatus(user, 'DEV2', curve, sign), false, '2台目は確認が要る');
   assert.equal(patches.length, 1, '通らなかった端末は記録しない');
-  assert.equal(await emulator.deviceStatus(user, 'DEV1', curve), true);
-  assert.equal(await emulator.deviceStatus(user, 'DEV1', 'B'.repeat(43)), false, '同じIDで公開鍵が違えば通らない');
+  assert.equal(await emulator.deviceStatus(user, 'DEV1', curve, sign), true);
+  assert.equal(await emulator.deviceStatus(user, 'DEV1', 'B'.repeat(43), sign), false, '同じIDで公開鍵が違えば通らない');
   // 合言葉無しの list/revoke はエミュレータでも 403
   assert.equal(await emulator.listDevices(user, 'DEV1', curve, '').then(() => 0, error => error.status), 403, '合言葉無しの端末一覧は403');
   assert.equal((await emulator.listDevices(user, 'DEV1', curve, dev1Secret)).length, 1, '合言葉が一致すれば一覧を取得できる');
-  assert.deepEqual(await emulator.verifyDeviceCode(user, 'DEV2', curve, '111111'), { verified: false, reason: 'wrong' });
+  assert.deepEqual(await emulator.verifyDeviceCode(user, 'DEV2', curve, '111111', sign), { verified: false, reason: 'wrong' });
   assert.equal(patches.length, 1, '違うコードでは記録しない');
-  const dev2Verified = await emulator.verifyDeviceCode(user, 'DEV2', 'a+b/c'.padEnd(43, 'x'), '000000');
+  const dev2Verified = await emulator.verifyDeviceCode(user, 'DEV2', 'a+b/c'.padEnd(43, 'x'), '000000', sign);
   assert.equal(dev2Verified.verified, true);
   assert.match(dev2Verified.secret ?? '', /^[0-9a-f]{64}$/, 'メール確認後にも合言葉を発行する');
   assert.equal(patches.length, 2);

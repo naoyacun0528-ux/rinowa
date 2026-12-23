@@ -30,6 +30,7 @@ import {
   getDocFromServer,
   getDocs,
   getDocsFromCache,
+  getDocsFromServer,
   limit,
   query,
   runTransaction,
@@ -75,6 +76,21 @@ const firebaseUser = (id: string) => id.match(/^@([^:]+):lowan\.local$/)?.[1];
 const keyId = (id: string) => id.replaceAll("/", "~");
 const originalKeyId = (id: string) => id.replaceAll("~", "/");
 const settings = () => new DecryptionSettings(TrustRequirement.Untrusted);
+
+/**
+ * 相手がサーバーに置いた JSON。形は Rules でも縛りきれないので、壊れていれば「無い」とみなす。
+ * 1台の壊れた鍵のために、グループの全員へ送れなくなってはいけない。
+ */
+function peerObject(json: unknown): Record<string, unknown> | null {
+  try {
+    const value = typeof json === "string" ? JSON.parse(json) : null;
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+/** 鍵の名前。違う形のものを1つでも混ぜると、暗号の部品は返事を丸ごと断る。 */
+const claimable = (id: string) => /^signed_curve25519:[A-Za-z0-9+/=_-]+$/.test(id);
 
 type Outgoing = {
   id: string;
@@ -466,8 +482,10 @@ export class WebCrypto {
   private async ensurePublished() {
     if (this.identityPublished || this.trustState !== "trusted") return;
     const reference = doc(this.devices(this.uid), this.device);
-    const row = await within(10000, getDocFromServer(reference));
-    if (typeof row.data()?.json !== "string") {
+    const row = (await within(10000, getDocFromServer(reference))).data();
+    if (typeof row?.fallback === "string") this.rememberFallback(row.fallback);
+    const fallback = localStorage.getItem(this.fallbackSlot());
+    if (typeof row?.json !== "string") {
       const user = matrixUser(this.uid);
       const id = `ed25519:${this.device}`;
       const body = {
@@ -482,10 +500,31 @@ export class WebCrypto {
       const json = JSON.stringify({ ...body, signatures: { [user]: { [id]: signed[user][id] } }, user_id: user });
       await within(
         20000,
-        setDoc(reference, { deviceId: this.device, json, updatedAt: serverTimestamp() }, { merge: true }),
+        setDoc(
+          reference,
+          { deviceId: this.device, json, ...(fallback && { fallback }), updatedAt: serverTimestamp() },
+          { merge: true },
+        ),
       );
+    } else if (!row.fallback && fallback) {
+      await within(20000, setDoc(reference, { fallback, updatedAt: serverTimestamp() }, { merge: true }));
     }
     this.identityPublished = true;
+  }
+
+  /**
+   * いま公開している fallback key（公開してよい側）の控え。
+   * 取り消しで公開鍵と一緒に消えるが、暗号の部品は次の入れ替え（週1回）まで出し直さない。
+   */
+  private fallbackSlot() {
+    return `rinowa-fallback:${this.uid}:${this.device}`;
+  }
+  private rememberFallback(value: string) {
+    try {
+      localStorage.setItem(this.fallbackSlot(), value);
+    } catch {
+      /* 控えられなくても、次の入れ替えで公開し直される。 */
+    }
   }
 
   /** 退会が途中で止まったとき、この端末をまた使えるように戻す。 */
@@ -525,6 +564,7 @@ export class WebCrypto {
       });
     }
     await batch.commit();
+    if (fallback) this.rememberFallback(fallback);
     const count = await this.oneTimeCount(true);
     return JSON.stringify({
       one_time_key_counts: { signed_curve25519: count },
@@ -557,7 +597,8 @@ export class WebCrypto {
       const result = await this.devicesWithin(uid);
       const keys: Record<string, unknown> = {};
       result.forEach((item) => {
-        if (item.data().json) keys[item.id] = JSON.parse(item.data().json);
+        const published = peerObject(item.data().json);
+        if (published) keys[item.id] = published;
       });
       if (Object.keys(keys).length) deviceKeys[id] = keys;
     }
@@ -568,17 +609,23 @@ export class WebCrypto {
   private async claimOne(uid: string, device: string): Promise<Record<string, unknown> | null> {
     const candidates = await getDocs(query(this.oneTime(uid, device), limit(5)));
     for (const candidate of candidates.docs) {
-      const claimed = await runTransaction(db, async (tx) => {
-        const fresh = await tx.get(candidate.ref);
-        if (!fresh.exists() || !fresh.data().json) return null;
-        tx.delete(candidate.ref);
-        return JSON.parse(fresh.data().json);
-      });
-      if (claimed) return { [originalKeyId(candidate.id)]: claimed };
+      const id = originalKeyId(candidate.id);
+      if (!claimable(id)) continue;
+      // 読めるかどうかは、取り終えてから見る。中で投げると削除まで取り消され、壊れた鍵が残り続ける。
+      const claimed = peerObject(
+        await runTransaction(db, async (tx) => {
+          const fresh = await tx.get(candidate.ref);
+          if (!fresh.exists()) return null;
+          tx.delete(candidate.ref);
+          return fresh.data().json;
+        }),
+      );
+      if (claimed) return { [id]: claimed };
     }
     // ワンタイム鍵が尽きている（他人に全部消された場合も）。何度でも使える fallback key で始める。
-    const published = (await getDoc(doc(this.devices(uid), device))).data()?.fallback;
-    return typeof published === "string" ? JSON.parse(published) : null;
+    const published = peerObject((await getDoc(doc(this.devices(uid), device))).data()?.fallback);
+    const [id] = Object.keys(published || {}).filter(claimable);
+    return id ? { [id]: published![id] } : null;
   }
 
   private async claimKeys(body: string): Promise<string> {
@@ -738,6 +785,29 @@ export class WebCrypto {
     }
   }
 
+  /**
+   * 封筒を作った端末の鍵を、送り主が公開しているか。確かめられなければ null。
+   *
+   * Rules が保証するのは「送り主のアカウントが置いた」ところまで。パスワードだけを知っている人も、
+   * 確認していない端末で封筒を作り、本人の名前で置ける。暗号の部品が付ける印では、本物と見分けられない
+   * （cross-signing を使っていないので、本物の端末も「署名なし」になる）。
+   * 鍵を公開できるのはメールで確認した端末だけなので、公開されている鍵と見比べる。
+   */
+  private async publishedBySender(uid: string, curve: unknown): Promise<boolean | null> {
+    if (typeof curve !== "string") return false;
+    const known = await this.exclusive(() => this.machine.getUserDevices(new UserId(matrixUser(uid))));
+    if (known.devices().some((device) => device.curve25519Key?.toBase64() === curve)) return true;
+    try {
+      const rows = await within(10000, getDocsFromServer(this.devices(uid)));
+      return rows.docs.some((row) => {
+        const keys = peerObject(row.data().json)?.keys as Record<string, unknown> | undefined;
+        return keys?.[`curve25519:${row.id}`] === curve;
+      });
+    } catch {
+      return null;
+    }
+  }
+
   private async receiveLocked(): Promise<void> {
     void this.ensurePublished().catch(() => {});
     const letters = await this.mailbox();
@@ -745,9 +815,11 @@ export class WebCrypto {
     const addressed: QueryDocumentSnapshot<DocumentData>[] = [],
       unreadable: QueryDocumentSnapshot<DocumentData>[] = [],
       events: { sender: string; type: string; content: unknown }[] = [];
+    const senders = new Map<string, Promise<boolean | null>>();
+    let undecided = false;
     for (const item of letters) {
       const value = item.data();
-      let content: { ciphertext?: Record<string, unknown> } | null = null;
+      let content: { ciphertext?: Record<string, unknown>; sender_key?: unknown } | null = null;
       try {
         content = JSON.parse(value.body);
       } catch {
@@ -761,10 +833,24 @@ export class WebCrypto {
         unreadable.push(item);
         continue;
       }
+      const from = `${value.senderId} ${content.sender_key}`;
+      if (!senders.has(from))
+        senders.set(from, this.publishedBySender(value.senderId, content.sender_key));
+      const genuine = await senders.get(from)!;
+      if (genuine === null) {
+        // 通信が切れて確かめられない。捨てずに残し、つながってから見直す。
+        undecided = true;
+        continue;
+      }
+      if (!genuine) {
+        unreadable.push(item);
+        continue;
+      }
       addressed.push(item);
       events.push({ sender: matrixUser(value.senderId), type: value.eventType, content });
     }
-    // この端末の鍵では開けないと分かっている封筒。残すと受信箱が詰まる。
+    if (undecided) setTimeout(() => !this.closed && void this.receive().catch(() => {}), 10000);
+    // 開けない封筒と、送り主を確かめられなかった封筒。残すと受信箱が詰まる。
     if (unreadable.length) void this.deleteLetters(unreadable).catch(() => {});
     const count = await this.oneTimeCount(false);
     const absorb = (batch: typeof events) =>
@@ -976,6 +1062,7 @@ export class WebCrypto {
       try {
         if (
           shield.code === ShieldStateCode.MismatchedSender ||
+          shield.code === ShieldStateCode.UnknownDevice ||
           shield.code === ShieldStateCode.VerificationViolation
         ) {
           return { plaintext: null, problem: "invalid-message" };

@@ -91,10 +91,11 @@ class RinowaServices(
         val db = firestore ?: return Result.success(Unit)
         return net.rinowa.app
             .cancellableResult {
+                // エンジンが開けないと端末の記録を消せない。アカウントだけ先に消えると、もう誰にも消せなくなる。
                 val opened = engine(owner)
-                if (opened != null && !opened.canEraseAccountDevices())
+                if (opened == null || !opened.canEraseAccountDevices())
                     throw AuthException(AuthFailure.DeviceNotVerified)
-                AccountDataErasure(db).erase(owner) { opened?.eraseAccountDevices() }
+                AccountDataErasure(db).erase(owner) { opened.eraseAccountDevices() }
             }
             .onFailure { net.rinowa.app.crypto.CryptoProblems.record("account/erase-data", it) }
             .recoverCatching {

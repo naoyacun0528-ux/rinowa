@@ -4,7 +4,6 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -65,8 +64,13 @@ class SendQueue(
         /** 封をする。まだできなければ投げる（待ってやり直す）。 */
         suspend fun seal(item: OutgoingMessage): String
 
-        /** 書き込みを始める。返したものは、サーバーが受け取ったときに終わる。圏外の間は待ち続ける。 */
-        fun write(item: OutgoingMessage): Deferred<Unit>
+        /**
+         * サーバーに書き、受け取られたら返る。端末の中に積んで後回しにしてはいけない。
+         * やり直しても通らないなら [Refused] を投げる。
+         */
+        suspend fun write(item: OutgoingMessage)
+
+        fun connected(): Boolean
 
         /** この1件が、もうサーバーにあるか。 */
         suspend fun arrived(item: OutgoingMessage): Boolean
@@ -77,6 +81,9 @@ class SendQueue(
 
         fun report(where: String, failure: Throwable)
     }
+
+    /** この会話には書けない。やり直しても同じ。 */
+    class Refused(cause: Throwable) : Exception(cause)
 
     private val lanes = ConcurrentHashMap<ConversationId, Mutex>()
     private val active = ConcurrentHashMap.newKeySet<MessageId>()
@@ -105,48 +112,50 @@ class SendQueue(
         }
     }
 
-    /** 封をして、サーバーに預けるところまで。受け取りの返事は列の外で待ち、次の1件を止めない。 */
+    /**
+     * 封をして、サーバーが受け取るまで。会話の列はその間ずっと持つ。
+     *
+     * 先に手を放すと、1件目が書き直しになったときに2件目が先に届く。圏外の間は封もしない。
+     * 待っている間に相手が新しい端末を使い始めると、その端末では読めないものになる。
+     */
     private suspend fun handOver(item: OutgoingMessage) {
         if (item.handedOver && arrivedOrFalse(item)) return finish(item)
         var current = item
         var pause = FIRST_PAUSE_MS
-        while (current.sealed == null) {
+        while (true) {
             if (!port.signedIn(current.owner)) {
                 // ログアウトした。控えは残るので、次にログインしたときに続ける。
                 active.remove(current.id)
                 return
             }
+            if (now() - current.writtenAt > RESUME_WITHIN_MS)
+                return settle(current, OutgoingMessage.State.Failed)
+            if (!port.connected()) {
+                delay(OFFLINE_CHECK_MS)
+                pause = FIRST_PAUSE_MS
+                continue
+            }
             try {
-                current = current.copy(sealed = port.seal(current))
-                keep(current)
+                if (current.sealed == null) {
+                    current = current.copy(sealed = port.seal(current))
+                    keep(current)
+                }
+                if (!current.handedOver) {
+                    current = current.copy(handedOver = true)
+                    keep(current)
+                }
+                port.write(current)
+                return finish(current)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                port.report("send/seal", failure)
-                if (now() - current.writtenAt > RESUME_WITHIN_MS)
-                    return settle(current, OutgoingMessage.State.Failed)
+                // 届いていて、返事だけ失われたとき。同じ id の書き直しは断られる。
+                if (current.handedOver && arrivedOrFalse(current)) return finish(current)
+                port.report("send/deliver", failure)
+                if (failure is Refused) return settle(current, OutgoingMessage.State.Failed)
                 delay(pause)
                 pause = (pause * 2).coerceAtMost(LONGEST_PAUSE_MS)
             }
-        }
-        current = current.copy(handedOver = true)
-        keep(current)
-        val receipt = port.write(current)
-        scope.launch { awaitReceipt(current, receipt) }
-    }
-
-    private suspend fun awaitReceipt(item: OutgoingMessage, receipt: Deferred<Unit>) {
-        try {
-            receipt.await()
-            finish(item)
-        } catch (cancelled: CancellationException) {
-            active.remove(item.id)
-            throw cancelled
-        } catch (failure: Exception) {
-            // 前の回が届いていて、返事だけ失われたとき。同じ id の書き直しは断られる。
-            if (arrivedOrFalse(item)) return finish(item)
-            port.report("send/write", failure)
-            settle(item, OutgoingMessage.State.Failed)
         }
     }
 
@@ -160,9 +169,10 @@ class SendQueue(
             false
         }
 
+    /** 知らせるのは列の外で。通知のサーバーが遅くても、次の1件を止めない。 */
     private suspend fun finish(item: OutgoingMessage) {
         settle(item, OutgoingMessage.State.Sent)
-        announce(item)
+        scope.launch { announce(item) }
     }
 
     private suspend fun settle(item: OutgoingMessage, state: OutgoingMessage.State) {
@@ -201,10 +211,11 @@ class SendQueue(
      * 閉じている間に止まった分の続き。
      *
      * 書いてから時間の経ったものは勝手に送らない。何時間も前の話が、開き直したときに突然届くと困る。
-     * サーバーへの書き込みを始めていたものは、どちらにしても届くので続ける。
+     * 書き込みを始めていたものだけは、もう届いていないかを確かめる。
      */
     suspend fun resume(owner: UserId) {
-        for (item in disk.withLock { store.read(owner) }) {
+        // 控える仕事は並んで走るので、続けて書いたものは入れ替わって残ることがある。書いた順に戻す。
+        for (item in disk.withLock { store.read(owner) }.sortedBy { it.writtenAt }) {
             if (item.id in active) continue
             when (item.state) {
                 OutgoingMessage.State.Sent -> {
@@ -229,12 +240,20 @@ class SendQueue(
             else rows + item
         }
 
+    /** 控えを書き直す。空き容量が無いなどで書けなくても、送るほうは続ける。 */
     private suspend fun update(owner: UserId, change: (List<OutgoingMessage>) -> List<OutgoingMessage>) =
-        disk.withLock { store.write(owner, change(store.read(owner))) }
+        try {
+            disk.withLock { store.write(owner, change(store.read(owner))) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            port.report("send/keep", failure)
+        }
 
     companion object {
         /** 書いてからこの時間までは、自動で送り続ける。Web と同じ。 */
         const val RESUME_WITHIN_MS = 10 * 60_000L
+        private const val OFFLINE_CHECK_MS = 500L
         private const val FIRST_PAUSE_MS = 1_000L
         private const val LONGEST_PAUSE_MS = 30_000L
     }

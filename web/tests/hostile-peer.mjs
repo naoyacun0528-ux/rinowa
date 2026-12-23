@@ -39,4 +39,28 @@ try {
   await victim.page.waitForFunction(() => document.querySelectorAll('.chat-item').length >= 2, null, { timeout: 20000 });
   assert.deepEqual(errors, [], '画面のエラーを出さない');
   console.log('PASS malformed envelopes render as plain rows and never blank the app.');
+
+  // 参加者の1人が自分の公開鍵やワンタイム鍵を壊しても、グループのほかの人には届く。
+  const [sender, friend, badList, badKeys] = await Promise.all(['sender', 'friend', 'bad-list', 'bad-keys'].map(label => engineDevice(browser, `hostile-${label}`)));
+  await badList.page.evaluate(async () => {
+    const { fs, db, owner, engine } = window, ref = fs.doc(db, 'users', owner, 'cryptoDevices', engine.device);
+    const { json } = (await fs.getDoc(ref)).data();
+    // Rules の形の検査は通るが、JSON としては読めない。
+    await fs.updateDoc(ref, { json: json.replace(',"user_id"', ',"unsigned":{bad},"user_id"') });
+  });
+  await badKeys.page.evaluate(async () => {
+    const { fs, db, owner, engine } = window, ref = fs.doc(db, 'users', owner, 'cryptoDevices', engine.device);
+    const keys = fs.collection(ref, 'oneTimeKeys');
+    for (const row of (await fs.getDocs(keys)).docs) await fs.deleteDoc(row.ref);
+    await fs.setDoc(fs.doc(keys, 'signed_curve25519:AAAAAQ'), { json: '{' });
+    await fs.setDoc(fs.doc(keys, 'nonsense'), { json: '{"key":"x"}' });
+    await fs.updateDoc(ref, { fallback: '{"nonsense":5}' });
+  });
+  const group = `broken-${stamp}`, members = [sender, friend, badList, badKeys].map(one => one.uid);
+  for (const text of ['一通目', '二通目']) {
+    const sealed = await sender.page.evaluate(({ group, members, text }) => window.engine.encrypt(group, members, text), { group, members, text });
+    await friend.page.evaluate(() => window.engine.receive());
+    assert.equal(await friend.page.evaluate(({ group, sender, sealed }) => window.engine.decrypt(group, sender, sealed), { group, sender: sender.uid, sealed }), text);
+  }
+  console.log('PASS one member with broken keys does not stop the group.');
 } finally { clearTimeout(timer); await browser.close(); }

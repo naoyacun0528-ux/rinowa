@@ -379,7 +379,10 @@ export function Account({
       }
     }
     // 失敗しうる外部との手続きは、データに触る前に済ませる。
-    if (engine) await ensureErasable(engine);
+    // 暗号の準備が無いと端末の記録を消せない。アカウントだけ先に消えると、もう誰にも消せなくなる。
+    if (!engine)
+      throw new Error("暗号の準備が終わっていません。少し待ってから、もう一度お試しください。アカウントは削除されていません。");
+    await ensureErasable(engine);
     await disconnectDrive(user);
     await disableNotifications(user.uid);
     await saveBackupSettings(user.uid, null);
@@ -390,14 +393,14 @@ export function Account({
     } catch (error) {
       cancelAccountErasure(user.uid);
       // 端末の記録だけ先に消えていると、このあと誰からも届かない。登録し直しておく。
-      void engine?.restorePublished().catch(() => {});
+      void engine.restorePublished().catch(() => {});
       throw new Error(
         `アカウントの削除が途中で止まりました。もう一度お試しください。${friendlyMessage(error, "")}`,
       );
     }
     await retireAccount(user.uid);
     forgetDriveSession(user.uid);
-    await engine?.close();
+    await engine.close();
     await stopLocalFirestore();
     await eraseAccountStorage(user.uid);
     location.replace(import.meta.env.BASE_URL);

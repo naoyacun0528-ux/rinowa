@@ -31,7 +31,7 @@ import {
 import { auth, db } from "./firebase";
 import { WebCrypto } from "./crypto";
 import { type Envelope } from "./MessageBody";
-import { base64, imageBytes, uploadMedia } from "./media";
+import { base64, deleteMedia, imageBytes, uploadMedia } from "./media";
 import { Account } from "./Account";
 import { Safety } from "./Safety";
 import { Stickers } from "./Stickers";
@@ -927,6 +927,7 @@ function App() {
         user.uid,
         conversation.members,
       );
+      await deleteMedia(message.content);
     } catch (e) {
       setError(displayError(e));
     }

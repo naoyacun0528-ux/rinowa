@@ -7,7 +7,8 @@ import { chromium } from 'playwright-core';
 
 const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
 const timer = setTimeout(() => { console.error('revoked-return timeout'); void browser.close(); }, 150000);
-const published = async (uid, device) => (await (await fetch(`${store}/users/${uid}/cryptoDevices/${device}`, { headers: admin })).json()).fields?.json?.stringValue;
+const row = async (uid, device) => (await (await fetch(`${store}/users/${uid}/cryptoDevices/${device}`, { headers: admin })).json()).fields;
+const published = async (uid, device) => (await row(uid, device))?.json?.stringValue;
 const reopen = page => page.evaluate(async () => {
   await window.engine.close();
   const { WebCrypto } = await import('/app/src/crypto.ts');
@@ -20,6 +21,8 @@ try {
   const tablet = await anotherDevice(browser, phone.email);
   const original = await published(tablet.uid, tablet.device);
   assert(original, '最初は公開されている');
+  const fallback = (await row(tablet.uid, tablet.device)).fallback?.stringValue;
+  assert(fallback, 'fallback key も公開されている');
 
   assert(await phone.page.evaluate(device => window.engine.revokeDevice(device), tablet.device));
   assert.equal(await published(tablet.uid, tablet.device), undefined, '取り消すと公開鍵が消える');
@@ -32,6 +35,8 @@ try {
   assert(again, '確認し直した端末は、公開鍵を出し直す');
   const identity = json => JSON.stringify([JSON.parse(json).keys, JSON.parse(json).device_id, JSON.parse(json).user_id, JSON.parse(json).algorithms]);
   assert.equal(identity(again), identity(original), '身元は変えない');
+
+  assert.equal((await row(tablet.uid, tablet.device)).fallback?.stringValue, fallback, 'ワンタイム鍵が尽きたときの鍵も出し直す');
 
   const room = `revoked-${Date.now()}`, members = [phone.uid, peer.uid];
   const sealed = await peer.page.evaluate(({ room, members }) => window.engine.encrypt(room, members, 'after-return'), { room, members });

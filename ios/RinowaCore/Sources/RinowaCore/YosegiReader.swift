@@ -195,10 +195,19 @@ extension Yosegi {
                     var list: [YosegiMessage.Reaction] = []
                     list.reserveCapacity(Int(n))
                     for _ in 0..<Int(n) {
-                        let member = Int(try inner.byte())
+                        let index = Int(try inner.byte())
+                        let member: String
+                        if index == 0xFF {
+                            member = unpackId(try inner.take(21), length: 28)
+                        } else {
+                            guard index < context.memberIds.count else {
+                                throw YosegiError("反応した人の索引 \(index) が参加者数を超える")
+                            }
+                            member = context.memberIds[index]
+                        }
                         let palette = Int(try inner.byte())
                         guard palette < 6 else { throw YosegiError("色の索引 \(palette) は範囲外") }
-                        list.append(YosegiMessage.Reaction(memberIndex: member, palette: palette))
+                        list.append(YosegiMessage.Reaction(memberId: member, palette: palette))
                     }
                     m.reactions = list
                     r.offset = end
