@@ -25,9 +25,9 @@ const DEVICE_MARKS  = '/home/rinowa/rinowa-secrets/trusted-locks';
 
 /**
  * 端末の印の無い証明を断るか。
- * 切り替えの間だけ false にする。アプリが新しい証明を使い始めたのを見てから true にする。
+ * 切り替えの間だけ false にしていた。2026-12-23 に、本番で新しい証明が使われたのを見てから true にした。
  */
-const DEVICE_PROOF_REQUIRED = false;
+const DEVICE_PROOF_REQUIRED = true;
 
 function fail(int $status, string $code): never
 {
