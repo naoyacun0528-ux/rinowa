@@ -1,6 +1,7 @@
 package net.rinowa.app.update
 
 import android.content.Context
+import android.content.SharedPreferences
 
 /**
  * 更新についての、この端末の記録。利用者の設定と、最後に見つけた版。
@@ -34,6 +35,14 @@ class UpdateStore(context: Context) {
         val edit = prefs.edit()
         if (rawManifest == null) edit.remove(KEY_AVAILABLE) else edit.putString(KEY_AVAILABLE, rawManifest)
         edit.apply()
+    }
+
+    /** 見つけた版が変わるたびに呼ぶ。返した関数で止める。 */
+    fun onAvailableChanged(changed: () -> Unit): () -> Unit {
+        val listener =
+            SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == KEY_AVAILABLE) changed() }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
     /** 同じ版のことを何度も通知しないための記録。 */

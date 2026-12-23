@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import kotlinx.coroutines.flow.MutableSharedFlow
 import net.rinowa.app.notifications.ActiveConversation
 
 /**
@@ -32,15 +33,20 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_SUCCESS -> {
                 store.setFailure(null)
                 AppUpdater(context, store).cleanup()
+                UpdateNotifier.clear(context)
             }
             else -> {
                 // 理由の文面は端末や版で変わり、パスなどが入ることがある。覚えるのは「失敗した」という印だけ。
                 store.setFailure("install_failed")
+                failed.tryEmit("install_failed")
             }
         }
     }
 
     companion object {
         const val ACTION = "net.rinowa.app.UPDATE_INSTALL_RESULT"
+
+        /** 入らなかった・やめた。更新の画面が「入れています…」から戻るために聞く（入ったときはアプリごと終わる）。 */
+        val failed = MutableSharedFlow<String>(extraBufferCapacity = 1)
     }
 }

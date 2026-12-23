@@ -10,6 +10,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import net.rinowa.app.notifications.ActiveConversation
 
 /** 更新が進まなかった理由。画面にはこの種類だけを出す（通信の中身や例外の文面は残さない）。 */
 class UpdateFailure(val code: String) : Exception(code)
@@ -140,8 +141,8 @@ class AppUpdater(private val context: Context, private val store: UpdateStore = 
 
     /**
      * 確かめ済みの APK を、PackageInstaller に渡す。結果は [UpdateInstallReceiver] に届く。
-     * Android 12 以降で、このアプリが前回の入れ手の記録（installer of record）になっていて、
-     * アプリが前面に無いときは、確認の画面なしで入る。そうでなければ確認の画面が要る。
+     * Android 12 以降で、このアプリが前回の入れ手の記録（installer of record）になっていれば、確認の画面なしで入る。
+     * 渡す直前にも前面かを見る。押したあとにほかのアプリへ移った人へ、割り込まないため（[UpdatePolicy.mayInstall]）。
      */
     suspend fun install(file: File) {
         withContext(Dispatchers.IO) {
@@ -175,12 +176,13 @@ class AppUpdater(private val context: Context, private val store: UpdateStore = 
                             // 結果の情報は、インストーラが後から書き足す。変更できる形でなければ渡せない。
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                         )
+                    if (!ActiveConversation.isForeground()) throw UpdateFailure("left_app")
                     session.commit(result.intentSender)
                 }
             } catch (failure: Exception) {
                 // swallow-ok: 作りかけの入れ込みを捨てるだけ。失敗しても、ここでできることは無く、元の失敗を伝える。
                 runCatching { installer.abandonSession(id) }
-                throw UpdateFailure("install_denied")
+                throw failure as? UpdateFailure ?: UpdateFailure("install_denied")
             }
         }
     }

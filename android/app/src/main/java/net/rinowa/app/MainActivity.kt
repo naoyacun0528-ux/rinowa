@@ -37,6 +37,9 @@ class MainActivity : ComponentActivity() {
      */
     private var pendingConversationId by mutableStateOf<String?>(null)
 
+    /** 更新のお知らせから開かれた。1回読んだら消す。 */
+    private var pendingUpdate by mutableStateOf(false)
+
     /**
      * いま小さな浮き窓かどうか。
      *
@@ -68,6 +71,7 @@ class MainActivity : ComponentActivity() {
         pendingConversationId =
             if (savedInstanceState == null) intent.conversationId()
             else savedInstanceState.getString(PENDING_CONVERSATION)
+        pendingUpdate = savedInstanceState == null && intent.opensUpdate()
         handleHangUp(intent)
 
         // 浮き窓から消音したら浮き窓のボタンも変わる必要があり、通話を終えたら
@@ -84,6 +88,8 @@ class MainActivity : ComponentActivity() {
                     appScope = app.appScope,
                     openConversationId = pendingConversationId,
                     onConversationOpened = { pendingConversationId = null },
+                    openUpdate = pendingUpdate,
+                    onUpdateOpened = { pendingUpdate = false },
                 )
             }
         }
@@ -114,6 +120,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingConversationId = intent.conversationId()
+        pendingUpdate = intent.opensUpdate()
         handleHangUp(intent)
     }
 
@@ -283,6 +290,9 @@ class MainActivity : ComponentActivity() {
 }
 
 private const val PENDING_CONVERSATION = "pendingConversation"
+
+private fun Intent?.opensUpdate(): Boolean =
+    this?.getBooleanExtra(net.rinowa.app.update.UpdateNotifier.EXTRA_OPEN_UPDATE, false) == true
 
 private fun Intent?.conversationId(): String? =
     this?.getStringExtra(RinowaMessagingService.EXTRA_CONVERSATION_ID)?.takeIf { it.isNotBlank() }

@@ -122,13 +122,13 @@
     <string name="setup_notify_note">許可しなくても使えますが、開くまでメッセージに気づけません。あとから端末の設定でも変えられます。</string>
     <string name="setup_later">あとで</string>
     <string name="setup_update_title">アプリを、いつも新しく</string>
-    <string name="setup_update_body">新しい版が出たら、使っていないときに自動で入れます。そのために、この端末で許可が1つ必要です。</string>
-    <string name="setup_update_auto">自動で更新する</string>
+    <string name="setup_update_body">新しい版が出たら、裏で取っておいてお知らせします。入れるのは、あなたが押したときだけです。入れるために、この端末で許可が1つ必要です。</string>
+    <string name="setup_update_auto">新しい版を自動で取っておく</string>
     <string name="setup_update_auto_note">切ると、新しい版のお知らせだけ出します。</string>
     <string name="setup_update_allow">更新を入れる許可を出す</string>
     <string name="setup_update_allowed">更新を入れる許可は、出ています。</string>
-    <string name="setup_update_missing">許可が出ていないと、自動では入らず、お知らせだけになります。設定の画面で「このアプリからのインストールを許可」をオンにしてください。</string>
-    <string name="setup_update_off">自動更新は切れています。あとからアカウントの「アプリの更新」で変えられます。</string>
+    <string name="setup_update_missing">許可が出ていないと、更新を入れられません。設定の画面で「このアプリからのインストールを許可」をオンにしてください。</string>
+    <string name="setup_update_off">自動の取得は切れています。あとからアカウントの「アプリの更新」で変えられます。</string>
     <string name="setup_done_title">準備ができました</string>
     <string name="setup_done_body">Rinowa へようこそ。\nこれから、大切な人とのやり取りを、ゆっくり楽しんでください。</string>
     <string name="setup_done_start">はじめる</string>
@@ -190,7 +190,8 @@
     <string name="devices_title">ログイン中の端末</string>
     <string name="update_title">アプリの更新</string>
     <string name="update_available_title">Rinowa %1$s が使えます</string>
-    <string name="update_available_body">タップして、アプリの更新の画面を開きます。</string>
+    <string name="update_available_body">都合のよいときに、タップして更新してください。</string>
+    <string name="update_bar_action">更新</string>
     <string name="update_confirm_title">更新を入れる準備ができました</string>
     <string name="update_confirm_body">タップして、確認してください。</string>
     <string name="devices_intro">メールの認証コードで確認した端末です。心当たりのない端末や、手放した端末は取り消してください。「古い版の端末」は、名前を伝える前の版のアプリで確認した端末です。その端末で最新版を開くと名前が付きます。</string>

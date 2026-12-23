@@ -89,6 +89,9 @@ fun RinowaApp(
     /** 通知がタップされたときに入る。[onConversationOpened] で消す。 */
     openConversationId: String? = null,
     onConversationOpened: () -> Unit = {},
+    /** 更新のお知らせがタップされたとき。[onUpdateOpened] で消す。 */
+    openUpdate: Boolean = false,
+    onUpdateOpened: () -> Unit = {},
 ) {
     val (appearance, _) = net.rinowa.app.ui.auth.rememberAppearance()
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
@@ -208,6 +211,8 @@ fun RinowaApp(
                         user = null,
                         openConversationId = null,
                         onConversationOpened = {},
+                        openUpdate = false,
+                        onUpdateOpened = {},
                     )
                 } else {
                     AuthGate(
@@ -216,6 +221,8 @@ fun RinowaApp(
                         analytics = analytics,
                         openConversationId = openConversationId,
                         onConversationOpened = onConversationOpened,
+                        openUpdate = openUpdate,
+                        onUpdateOpened = onUpdateOpened,
                     )
                 }
             }
@@ -263,6 +270,8 @@ private fun AuthGate(
     analytics: Analytics,
     openConversationId: String?,
     onConversationOpened: () -> Unit,
+    openUpdate: Boolean,
+    onUpdateOpened: () -> Unit,
 ) {
     val viewModel: AuthViewModel =
         viewModel(
@@ -350,6 +359,8 @@ private fun AuthGate(
                             user = current.user,
                             openConversationId = openConversationId,
                             onConversationOpened = onConversationOpened,
+                            openUpdate = openUpdate,
+                            onUpdateOpened = onUpdateOpened,
                         )
                 }
             }
@@ -366,6 +377,8 @@ private fun MainNavigation(
     user: RinowaUser?,
     openConversationId: String?,
     onConversationOpened: () -> Unit,
+    openUpdate: Boolean,
+    onUpdateOpened: () -> Unit,
 ) {
     var screen by remember { mutableStateOf<Screen>(Screen.ChatList) }
     val notificationOwner = remember { Any() }
@@ -502,6 +515,11 @@ private fun MainNavigation(
         hapticsController.setPreferences(next)
         services?.settings?.putLocal(haptics = next)
     }
+    LaunchedEffect(openUpdate) {
+        if (!openUpdate) return@LaunchedEffect
+        screen = Screen.Update
+        onUpdateOpened()
+    }
     LaunchedEffect(openConversationId, conversations) {
         val target = openConversationId ?: return@LaunchedEffect
         // 一覧にまだ無い会話（読み足していない古い会話など）は、直接読んで開く。
@@ -569,6 +587,7 @@ private fun MainNavigation(
                     photos = services?.photos,
                     hasAccount = user != null,
                     onOpenAccount = { screen = Screen.Account },
+                    onOpenUpdate = { screen = Screen.Update },
                     onOpenSearch = {
                         searchSession.reset()
                         screen = Screen.Search

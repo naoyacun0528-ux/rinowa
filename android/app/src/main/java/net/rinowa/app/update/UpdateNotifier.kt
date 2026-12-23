@@ -20,6 +20,9 @@ object UpdateNotifier {
     private const val ID_AVAILABLE = 0x0EC2
     private const val ID_CONFIRM = 0x0EC3
 
+    /** この印の付いた intent で開かれたら、更新の画面を出す。画面を出すだけで、入れ始めはしない。 */
+    const val EXTRA_OPEN_UPDATE = "net.rinowa.app.OPEN_UPDATE"
+
     private fun ensureChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL) != null) return
@@ -29,12 +32,14 @@ object UpdateNotifier {
     private fun open(context: Context): PendingIntent =
         PendingIntent.getActivity(
             context,
-            0,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            ID_AVAILABLE,
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_OPEN_UPDATE, true)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    /** 新しい版がある。自動で入れられないとき（設定が切、従量制の回線、前面にいる、など）に1回だけ。 */
+    /** 新しい版がある。同じ版につき1回だけ。 */
     fun available(context: Context, manifest: UpdateManifest, store: UpdateStore) {
         if (store.notifiedVersion() >= manifest.versionCode) return
         if (

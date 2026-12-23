@@ -58,8 +58,8 @@ android {
         targetSdk = 37
         // 版の付け方: 修正や小さな追加は末尾を上げる（0.1.0 → 0.1.1）。
         // 大きな新機能は真ん中を上げる（0.1.x → 0.2.0）。outputs/README.md と合わせること。
-        versionCode = 164
-        versionName = "0.32.1"
+        versionCode = 165
+        versionName = "0.32.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "APP_CHECK_ENABLED", appCheckEnabled.toString())
         buildConfigField("boolean", "IN_APP_UPDATE", inAppUpdate.toString())

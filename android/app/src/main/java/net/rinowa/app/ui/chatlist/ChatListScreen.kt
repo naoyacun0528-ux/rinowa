@@ -84,6 +84,7 @@ fun ChatListScreen(
     hasAccount: Boolean = false,
     onOpenAccount: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
+    onOpenUpdate: () -> Unit = {},
 ) {
     val more by
         (viewModel?.pagination?.showMore ?: remember { MutableStateFlow(false) })
@@ -133,6 +134,13 @@ fun ChatListScreen(
                     if (count > 0) haptics.perform(HapticToken.Success)
                 }
             },
+        )
+
+        net.rinowa.app.ui.update.UpdateBar(
+            onOpen = {
+                haptics.perform(HapticToken.Navigation)
+                onOpenUpdate()
+            }
         )
 
         Box(Modifier.weight(1f).fillMaxWidth()) {

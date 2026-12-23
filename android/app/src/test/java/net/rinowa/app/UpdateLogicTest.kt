@@ -85,7 +85,7 @@ class UpdateLogicTest {
         assertFalse("古い版へは戻さない", UpdatePolicy.isNewer(manifest, 151))
         val on = UpdatePreferences()
         assertFalse(UpdatePolicy.mayDownload(manifest, on, conditions(current = 150)))
-        assertFalse(UpdatePolicy.mayInstall(manifest, on, conditions(current = 151), userRequested = true))
+        assertFalse(UpdatePolicy.mayInstall(manifest, conditions(current = 151, foreground = true)))
     }
 
     @Test
@@ -103,13 +103,22 @@ class UpdateLogicTest {
 
     @Test
     fun installingNeverInterruptsACallOrTheUser() {
-        val on = UpdatePreferences()
-        assertTrue("背面にいて自動なら入れる", UpdatePolicy.mayInstall(manifest, on, conditions(), userRequested = false))
-        assertFalse("前面にいるときは勝手に入れない", UpdatePolicy.mayInstall(manifest, on, conditions(foreground = true), false))
-        assertFalse("自動を切れば勝手に入れない", UpdatePolicy.mayInstall(manifest, UpdatePreferences(false, true), conditions(), false))
-        assertTrue("利用者が押したときは、前面でも入れる", UpdatePolicy.mayInstall(manifest, on, conditions(foreground = true), true))
-        assertFalse("通話中は、押されても入れない", UpdatePolicy.mayInstall(manifest, on, conditions(call = true), true))
-        assertFalse("通話中は、背面でも入れない", UpdatePolicy.mayInstall(manifest, on, conditions(call = true), false))
+        assertTrue("Rinowa を開いて押したときは入れる", UpdatePolicy.mayInstall(manifest, conditions(foreground = true)))
+        assertFalse("ほかのアプリを使っている間は入れない", UpdatePolicy.mayInstall(manifest, conditions(foreground = false)))
+        assertFalse("通話中は、押されても入れない", UpdatePolicy.mayInstall(manifest, conditions(foreground = true, call = true)))
+    }
+
+    /** 裏の仕事が入れ始めると、Play プロテクトの案内がほかのアプリの上に出る。 */
+    @Test
+    fun theBackgroundWorkerNeverInstalls() {
+        val source = File("src/main/java/net/rinowa/app/update/UpdateWorker.kt").readText()
+        assertFalse(Regex("""\.install\(""").containsMatchIn(source))
+        val updater = File("src/main/java/net/rinowa/app/update/AppUpdater.kt").readText()
+        assertTrue(
+            "渡す直前に、前面かを見る",
+            Regex("""if \(!ActiveConversation\.isForeground\(\)\) throw [^\n]+\n\s+session\.commit\(""")
+                .containsMatchIn(updater.replace("\r\n", "\n")),
+        )
     }
 
     @Test

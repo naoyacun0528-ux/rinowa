@@ -37,8 +37,8 @@ internal fun readUpdateConditions(context: Context): UpdateConditions {
 }
 
 /**
- * 裏で、新しい版を見に行く。見つけたら、設定と回線が許すかぎり取得し、背面にいるときに入れる。
- * 取得できなかった・入れられなかったときは、通知で知らせる（同じ版につき1回）。
+ * 裏で、新しい版を見に行く。見つけたら、設定と回線が許すかぎり取得し、静かな通知で知らせる（同じ版につき1回）。
+ * ここでは入れない。理由は [UpdatePolicy.mayInstall]。
  */
 class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
@@ -53,7 +53,11 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 // 通信できなかった。あとでもう一度。
                 return Result.retry()
             }
-        val manifest = (found as? AppUpdater.CheckResult.Available)?.manifest ?: return Result.success()
+        val manifest = (found as? AppUpdater.CheckResult.Available)?.manifest
+        if (manifest == null) {
+            UpdateNotifier.clear(context)
+            return Result.success()
+        }
 
         val preferences = store.preferences()
         val now = readUpdateConditions(context)
@@ -62,25 +66,14 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             UpdateNotifier.available(context, manifest, store)
             return Result.success()
         }
-        val file =
-            try {
-                updater.downloaded(manifest) ?: updater.download(manifest)
-            } catch (failure: UpdateFailure) {
-                store.setFailure(failure.code)
-                return if (failure.code == "network") Result.retry() else Result.success()
-            }
-        store.setFailure(null)
-        val ready = readUpdateConditions(context)
-        if (UpdatePolicy.mayInstall(manifest, preferences, ready, userRequested = false) && updater.canInstall()) {
-            try {
-                updater.install(file)
-            } catch (failure: UpdateFailure) {
-                store.setFailure(failure.code)
-                UpdateNotifier.available(context, manifest, store)
-            }
-        } else {
-            UpdateNotifier.available(context, manifest, store)
+        try {
+            updater.downloaded(manifest) ?: updater.download(manifest)
+        } catch (failure: UpdateFailure) {
+            store.setFailure(failure.code)
+            return if (failure.code == "network") Result.retry() else Result.success()
         }
+        store.setFailure(null)
+        UpdateNotifier.available(context, manifest, store)
         return Result.success()
     }
 }

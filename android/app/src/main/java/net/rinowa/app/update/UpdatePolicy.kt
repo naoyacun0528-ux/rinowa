@@ -2,7 +2,7 @@ package net.rinowa.app.update
 
 /** 更新について、利用者が決めていること（設定画面）。 */
 data class UpdatePreferences(
-    /** 新しい版を見つけたら、自動で取得して入れる。切れば、案内だけ出す。 */
+    /** 新しい版を見つけたら、裏で取っておく。入れるのは利用者が押したとき。切れば、案内だけ出す。 */
     val automatic: Boolean = true,
     /** 取得は Wi-Fi など従量制でない回線のときだけ。 */
     val unmeteredOnly: Boolean = true,
@@ -34,20 +34,11 @@ object UpdatePolicy {
             (!preferences.unmeteredOnly || now.unmetered)
 
     /**
-     * 取得済みの APK を、いま入れてよいか。
+     * 取得済みの APK を、いま入れてよいか。利用者が「更新する」を押したあとにだけ聞く。
      *
-     * 入れるとアプリのプロセスが終わる。使っている最中・通話中に切らない。確認なしで入る（Android 12 以降で条件が合うとき）のは
-     * 背面にあるときだけなので、前面にあるときは、利用者が選んだとき（[userRequested]）に限る。
+     * 入れ始めると、Play プロテクトの案内が前に出ることがある。Google 側の画面で、出るかどうかは先に分からない。
+     * 裏で入れると、ほかのアプリを使っている最中に割り込むので、Rinowa が前面にあるときに限る。通話中は切れるので入れない。
      */
-    fun mayInstall(
-        manifest: UpdateManifest,
-        preferences: UpdatePreferences,
-        now: UpdateConditions,
-        userRequested: Boolean,
-    ): Boolean {
-        if (!isNewer(manifest, now.currentVersionCode)) return false
-        if (now.callActive) return false
-        if (userRequested) return true
-        return preferences.automatic && !now.appInForeground
-    }
+    fun mayInstall(manifest: UpdateManifest, now: UpdateConditions): Boolean =
+        isNewer(manifest, now.currentVersionCode) && !now.callActive && now.appInForeground
 }

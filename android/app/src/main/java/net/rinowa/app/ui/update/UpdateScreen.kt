@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,7 +42,9 @@ import net.rinowa.app.ui.common.ScreenHeader
 import net.rinowa.app.ui.privacy.Switch
 import net.rinowa.app.update.AppUpdater
 import net.rinowa.app.update.UpdateFailure
+import net.rinowa.app.update.UpdateInstallReceiver
 import net.rinowa.app.update.UpdateManifest
+import net.rinowa.app.update.UpdateNotifier
 import net.rinowa.app.update.UpdatePolicy
 import net.rinowa.app.update.UpdateStore
 import net.rinowa.app.update.readUpdateConditions
@@ -67,6 +70,7 @@ private fun failureText(code: String): String =
         code == "hash_mismatch" || code == "size_mismatch" -> "ダウンロードしたファイルが案内と合いませんでした。もう一度お試しください。"
         code == "bad_apk" -> "ダウンロードしたファイルを、このアプリの更新として確認できませんでした。入れていません。"
         code == "install_denied" || code == "install_failed" -> "更新を入れられませんでした。もう一度お試しください。"
+        code == "left_app" -> "ほかの画面に移ったので、入れるのをやめました。もう一度「更新する」を押してください。"
         else -> "更新の確認に失敗しました。"
     }
 
@@ -89,6 +93,14 @@ fun UpdateScreen(onBack: () -> Unit) {
     var phase by remember { mutableStateOf<Phase>(Phase.Idle) }
     var message by remember { mutableStateOf<String?>(store.lastFailure()?.let(::failureText)) }
     var checkedAt by remember { mutableStateOf(store.lastCheckedAt()) }
+
+    LaunchedEffect(Unit) {
+        UpdateNotifier.clear(context)
+        UpdateInstallReceiver.failed.collect { code ->
+            message = failureText(code)
+            phase = Phase.Idle
+        }
+    }
 
     fun check() {
         if (phase != Phase.Idle) return
@@ -117,7 +129,7 @@ fun UpdateScreen(onBack: () -> Unit) {
             message = "更新を入れる許可が要ります。設定で「このアプリからのインストールを許可」にして、戻ってもう一度押してください。"
             return
         }
-        if (!UpdatePolicy.mayInstall(manifest, preferences, readUpdateConditions(context), userRequested = true)) {
+        if (!UpdatePolicy.mayInstall(manifest, readUpdateConditions(context))) {
             message = "通話中は更新できません。通話が終わってから、もう一度お試しください。"
             return
         }
@@ -131,12 +143,12 @@ fun UpdateScreen(onBack: () -> Unit) {
                 phase = Phase.Installing
                 store.setFailure(null)
                 updater.install(file)
-                // 確認の画面が出るか、そのまま入る。入ると、このアプリは終わって開き直される。
+                // ここから先は Android と Play プロテクト。入るとこのアプリは終わり、入らなければ failed に届く。
             } catch (failure: UpdateFailure) {
                 store.setFailure(failure.code)
                 message = failureText(failure.code)
+                phase = Phase.Idle
             }
-            phase = Phase.Idle
         }
     }
 
@@ -197,8 +209,8 @@ fun UpdateScreen(onBack: () -> Unit) {
 
             Spacer(Modifier.height(22.dp))
             ToggleRow(
-                title = "自動で更新する",
-                note = "新しい版を見つけたら、背面にいるときに取得して入れます。切ると、お知らせだけ出します。",
+                title = "新しい版を自動で取っておく",
+                note = "取り終えたらお知らせします。入れるのは「更新する」を押したときだけです。切ると、お知らせだけ出します。",
                 on = preferences.automatic,
             ) {
                 haptics.perform(HapticToken.SoftConfirm)
@@ -217,8 +229,8 @@ fun UpdateScreen(onBack: () -> Unit) {
             }
             Spacer(Modifier.height(18.dp))
             Text(
-                text = "更新は、このアプリと同じ署名のものだけが入ります。通話中・使っている最中には、勝手に入れません。" +
-                    "初めての更新では、Android の確認が出ることがあります。",
+                text = "更新は、このアプリと同じ署名のものだけが入ります。押さないかぎり、勝手には入れません。" +
+                    "押したあと、Android や Play プロテクトの確認が出ることがあります。",
                 style = type.labelSmall,
                 color = colors.textTertiary,
             )
