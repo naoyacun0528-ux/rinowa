@@ -135,15 +135,15 @@ class CallSignaling(private val db: FirebaseFirestore) {
     fun observeIncoming(
         conversationId: ConversationId,
         me: UserId,
-        onError: (String) -> Unit = {},
     ): Flow<CallRecord?> =
         calls(conversationId)
             .orderBy(FIELD_STARTED_AT, Query.Direction.DESCENDING)
             .limit(5)
             .snapshotFlow<CallRecord?> { snapshot, error ->
                 if (error != null) {
-                    onError("${error.code}: ${error.message.orEmpty()}")
-                    // 切れたまま放っておくと、開いている間ずっと着信が出ない。
+                    // 切れたまま放っておくと、開いている間ずっと着信が出ない。黙ってつなぎ直す。
+                    // 会話の数だけ見張っているので、画面に出すと、同じ知らせが何度も重なる。
+                    net.rinowa.app.crypto.CryptoProblems.record("calls/incoming", error)
                     close(error)
                     return@snapshotFlow
                 }

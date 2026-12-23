@@ -29,33 +29,37 @@ export async function within<T>(ms: number, task: Promise<T>): Promise<T> {
   }
 }
 
+/** これだけ続いた購読は、つながっていたとみなす。 */
+const STEADY_MS = 30000;
+
 /**
  * 切れた購読をつなぎ直す。
  *
  * Firestore は、エラーを一度返した購読を二度と動かさない。放っておくと、画面は開いているのに
  * 新着も鍵も届かなくなる。[start] は購読を始めて、止める関数を返す。
+ *
+ * 失敗の回数を戻すのは、しばらく続いたあとだけ。つなぎ直すと、サーバーに断られる前にまず保存分が返る。
+ * それを「つながった」と数えると、待ち時間が延びず、断られ続けていることを知らせることもできない。
  */
 export function keepListening(
-  start: (alive: () => void, failed: (error: Error) => void) => () => void,
+  start: (failed: (error: Error) => void) => () => void,
   onError: (error: Error, attempt: number) => void = () => {},
 ): () => void {
   let stop = () => {},
     timer: ReturnType<typeof setTimeout> | undefined,
     attempt = 0,
+    opened = 0,
     closed = false;
   const open = () => {
     if (closed) return;
-    stop = start(
-      () => {
-        attempt = 0;
-      },
-      (error) => {
-        if (closed) return;
-        attempt++;
-        onError(error, attempt);
-        timer = setTimeout(open, Math.min(60000, 1000 * 2 ** attempt));
-      },
-    );
+    opened = Date.now();
+    stop = start((error) => {
+      if (closed) return;
+      if (Date.now() - opened > STEADY_MS) attempt = 0;
+      attempt++;
+      onError(error, attempt);
+      timer = setTimeout(open, Math.min(60000, 1000 * 2 ** attempt));
+    });
   };
   open();
   return () => {

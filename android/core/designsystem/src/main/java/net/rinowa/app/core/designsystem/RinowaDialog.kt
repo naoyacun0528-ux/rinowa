@@ -47,7 +47,8 @@ fun RinowaConfirmDialog(
     confirmLabel: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
-    cancelLabel: String = "キャンセル",
+    /** null なら、確定の1つだけを出す。知らせて閉じるだけのとき。 */
+    cancelLabel: String? = "キャンセル",
     destructive: Boolean = false,
     onCancel: () -> Unit = onDismiss,
 ) {
@@ -82,13 +83,15 @@ fun RinowaConfirmDialog(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                DialogButton(
-                    label = cancelLabel,
-                    fill = null,
-                    contentColor = colors.textSecondary,
-                    onClick = onCancel,
-                )
-                Spacer(Modifier.width(8.dp))
+                if (cancelLabel != null) {
+                    DialogButton(
+                        label = cancelLabel,
+                        fill = null,
+                        contentColor = colors.textSecondary,
+                        onClick = onCancel,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
                 DialogButton(
                     label = confirmLabel,
                     fill = if (destructive) colors.danger else colors.accent,

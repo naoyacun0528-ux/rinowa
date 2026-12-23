@@ -147,6 +147,28 @@ class CursorPaginationTest {
         }
     }
 
+    /** つなぎ直すと、まず端末の控えが返る。それを「つながった」と数えると、断られ続けている間ボタンが点滅する。 */
+    @Test
+    fun aCachedPageAfterAFailureDoesNotPretendTheConnectionIsBack() = runBlocking {
+        val control = CursorPagination()
+        val source = Source()
+        var rows = emptyList<Int>()
+        val job = launch { source.flow(control).collect { rows = it.documents.map(Row::value) } }
+        try {
+            until { source.subscriptions.size == 1 }
+            source.subscriptions[0].fail()
+            control.loadMore()
+            until { source.subscriptions.size == 2 }
+            source.subscriptions[1].receive(CursorPage(listOf(Row(1)), true), null)
+            until { rows == listOf(1) }
+            assertTrue("控えが返っただけでは、失敗は消えない", control.error.value)
+            source.subscriptions[1].rows(1)
+            until { !control.error.value }
+        } finally {
+            job.cancelAndJoin()
+        }
+    }
+
     @Test
     fun firstPageFailureCanRetryAndShortPageStopsFurtherRequests() = runBlocking {
         val control = CursorPagination()

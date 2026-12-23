@@ -76,11 +76,7 @@ internal fun AppCallHost(services: RinowaServices, me: UserId, conversations: Li
             .forEach { id ->
                 watchJobs[id] = watchScope.launch {
                     signaling
-                        .observeIncoming(
-                            id,
-                            me,
-                            onError = { controller.reportFailure("着信を確認できません。接続をお確かめください") },
-                        )
+                        .observeIncoming(id, me)
                         .collect { rings[id.value] = it }
                 }
             }
@@ -158,7 +154,7 @@ internal fun AppCallHost(services: RinowaServices, me: UserId, conversations: Li
             title = stringResource(R.string.call_title),
             message = controller.failure.orEmpty(),
             confirmLabel = stringResource(R.string.action_close),
-            cancelLabel = stringResource(R.string.action_close),
+            cancelLabel = null,
             onConfirm = controller::dismissFailure,
             onDismiss = controller::dismissFailure,
         )

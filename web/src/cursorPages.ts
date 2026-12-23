@@ -18,15 +18,18 @@ export function observeCursorPages(base: Query<DocumentData>, timestamp: string,
   function attach(index: number) {
     const previous = slots[index]; previous?.stop();
     const token = ++generation;
-    const slot: Slot = { rows: previous?.rows || [], ready: false, failed: false, stop: () => {}, generation: token };
+    const slot: Slot = { rows: previous?.rows || [], ready: false, failed: previous?.failed ?? false, stop: () => {}, generation: token };
     slots[index] = slot;
     const cursor = index ? slots[index - 1].rows.at(-1) : undefined;
     const constraints = [orderBy(timestamp, 'desc'), orderBy(documentId(), 'desc')];
     const source = cursor ? query(base, ...constraints, startAfter(cursor), limit(size)) : query(base, ...constraints, limit(size));
-    slot.stop = onSnapshot(source, result => {
+    slot.stop = onSnapshot(source, { includeMetadataChanges: true }, result => {
       if (!alive || slots[index]?.generation !== token) return;
       const before = boundary(slot.rows.at(-1));
-      slot.rows = result.docs; slot.ready = true; slot.failed = false; attempts = 0;
+      slot.rows = result.docs; slot.ready = true;
+      // つながったと数えるのは、サーバーが答えたときだけ。つなぎ直すとまず保存分が返り、それで失敗を消すと、
+      // 断られ続けている間、再読み込みのボタンが点滅する。
+      if (!result.metadata.fromCache) { slot.failed = false; attempts = 0; }
       if (index + 1 < slots.length && before !== boundary(slot.rows.at(-1))) {
         if (slot.rows.length < size) { slots.splice(index + 1).forEach(tail => tail.stop()); }
         else {

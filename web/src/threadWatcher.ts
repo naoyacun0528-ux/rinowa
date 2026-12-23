@@ -118,11 +118,10 @@ export function watchThread({
   const report = (label: string) => (e: Error, attempt: number) => {
     if (alive && attempt > 1) setError(`${label}${displayError(e)}`);
   };
-  const unsubscribeReads = keepListening((connected, failed) => onSnapshot(
+  const unsubscribeReads = keepListening((failed) => onSnapshot(
     collection(reference, "reads"),
     { includeMetadataChanges: true },
     (result) => {
-      connected();
       if (!alive) return;
       const values = Object.fromEntries(
         result.docs.map((item) => [
@@ -365,12 +364,11 @@ export function watchThread({
   // 保存分から届いた結果が、サーバーの確かな結果に変わった知らせも受ける。受けないと、
   // まだ1通もない会話を開き直したとき、「空で確定した」と分からず、読み込み中のままになる。
   const unsubscribe = keepListening(
-    (connected, failed) =>
+    (failed) =>
       onSnapshot(
         messageQuery,
         { includeMetadataChanges: true },
         (result) => {
-          connected();
           acceptRows(result);
         },
         failed,

@@ -288,12 +288,11 @@ export class WebCrypto {
     void this.recheck?.then((verified) => {
       if (!verified && !this.closed) lost();
     });
-    const stop = keepListening((alive, failed) => onSnapshot(
+    const stop = keepListening((failed) => onSnapshot(
       doc(db, "users", this.uid, "trustedDevices", this.device),
       // 保存分から届いた状態が、サーバーの確かな状態に変わった知らせも受ける。
       { includeMetadataChanges: true },
       (snapshot) => {
-        alive();
         // ブラウザに残っていた古い「取り消し済み」は、いまの状態とは限らない。確認し直したあとでも
         // 最初にそれが届き、再読み込み → また古い保存分、を止まらなく繰り返していた。
         // 判断するのは、サーバーが確かめた状態だけ。
@@ -1161,11 +1160,10 @@ export class WebCrypto {
   async startHistorySync() {
     this.loadHistorySent();
     this.historyStops.push(
-      keepListening((alive, failed) =>
+      keepListening((failed) =>
         onSnapshot(
           query(this.inbox(this.uid), where("recipientDeviceId", "==", this.device)),
           () => {
-            alive();
             void this.receive().catch(() => {});
           },
           failed,
@@ -1194,14 +1192,13 @@ export class WebCrypto {
       }
     };
     this.historyStops.push(
-      keepListening((alive, failed) =>
+      keepListening((failed) =>
         onSnapshot(
           query(
             collection(db, "users", this.uid, "settings"),
             where("kind", "==", HISTORY_KIND),
           ),
           () => {
-            alive();
             void synchronize();
           },
           failed,
@@ -1211,11 +1208,10 @@ export class WebCrypto {
     // 依頼が、依頼した端末の公開鍵より先に届くことがある。
     // 定期のやり直しを待たず、その端末が見えたらすぐにやり直す。
     this.historyStops.push(
-      keepListening((alive, failed) =>
+      keepListening((failed) =>
         onSnapshot(
           this.devices(this.uid),
           () => {
-            alive();
             void synchronize();
           },
           failed,

@@ -53,8 +53,7 @@ export function useChatPreviews(uid: string | undefined, chats: { id: string; la
       }).catch(() => {});
       void hydrate();
       const messageQuery = (count: number) => query(collection(db, 'conversations', id, 'messages'), orderBy('sentAt', 'desc'), limit(count));
-      if (engine) stops.push(keepListening((connected, failed) => onSnapshot(messageQuery(1), result => {
-        connected();
+      if (engine) stops.push(keepListening((failed) => onSnapshot(messageQuery(1), result => {
         const token = ++selection;
         const parse = (item: typeof result.docs[number]) => { const data = item.data(); return { id: item.id, senderId: data.senderId, kind: data.kind, ciphertext: data.ciphertext, text: data.text, sentAt: data.sentAt?.toMillis?.() || 0, retracted: 'retractedAt' in data, retractedSeenBy: data.retractedSeenBy } as CachedMessage; };
         latest = result.docs.map(parse).find(visible);

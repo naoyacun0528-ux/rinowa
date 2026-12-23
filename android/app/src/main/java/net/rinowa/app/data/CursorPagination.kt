@@ -172,9 +172,13 @@ internal fun <T> cursorPages(
                                 return@callback
                             }
                             if (snapshot == null) return@callback
-                            failures.remove(index)
-                            attempts = 0
-                            control.error.value = failures.isNotEmpty()
+                            // つながったと数えるのは、サーバーが答えたときだけ。つなぎ直すと、まず端末の控えが返る。
+                            // それで失敗を消すと、断られ続けている間「再読み込み」が点滅し、待ち時間も延びない。
+                            if (!snapshot.fromCache) {
+                                failures.remove(index)
+                                attempts = 0
+                                control.error.value = failures.isNotEmpty()
+                            }
                             wanted = control.request.value.pages
                             val boundary = snapshot.documents.lastOrNull()?.let(boundary)
                             slot.rows = snapshot.documents

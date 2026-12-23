@@ -39,6 +39,16 @@ try {
   assert(await phone.page.evaluate(device => window.engine.revokeDevice(device), tablet.device));
   assert.equal(await read(tablet.page), 'permission-denied', '取り消したら、持っている証明でもすぐ止まる');
   assert.equal(await read(phone.page), '読める', 'ほかの端末は止まらない');
+  // 断られ続けている間、一覧の「再読み込み」が点滅しない。つなぎ直すたびに保存分が返るが、それは「つながった」ではない。
+  const states = await tablet.page.evaluate(async () => {
+    const { observeCursorPages } = await import('/app/src/cursorPages.ts'), { fs, db, owner } = window, seen = [];
+    const pages = observeCursorPages(fs.query(fs.collection(db, 'conversations'), fs.where('memberIds', 'array-contains', owner)), 'lastMessageAt', () => {}, value => seen.push(value.error), () => {});
+    await new Promise(resolve => setTimeout(resolve, 7500));
+    pages.close();
+    return seen;
+  });
+  assert(states.includes(true), '断られたことは分かる');
+  assert(!states.slice(states.indexOf(true)).includes(false), `一度出た失敗を、つなぎ直しのたびに消さない: ${states}`);
   assert.equal(await tablet.page.evaluate(() => window.engine.renewSession().then(() => '通った', () => '断られた')), '通った', '印はもう付いているので、付け直しはしない');
   console.log('PASS revoking a device cuts off the sign-in it already holds.');
 } finally { clearTimeout(timer); await browser.close(); }

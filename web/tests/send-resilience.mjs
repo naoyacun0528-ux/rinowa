@@ -29,6 +29,25 @@ async function load(entry, name) {
 }
 const original = { fetch: globalThis.fetch, window: globalThis.window, navigator: globalThis.navigator };
 try {
+  // ---- 断られ続ける購読は、だんだん間を空けてつなぎ直す
+  {
+    const { keepListening } = await load('src/resilience.ts', 'resilience');
+    const real = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, now: Date.now };
+    const waits = [], attempts = []; let now = 0, next = null, refuse;
+    globalThis.setTimeout = (run, ms) => { waits.push(ms); next = run; return 1; };
+    globalThis.clearTimeout = () => {};
+    Date.now = () => now;
+    try {
+      const stop = keepListening(failed => { refuse = failed; return () => {}; }, (_, attempt) => attempts.push(attempt));
+      for (let i = 0; i < 4; i++) { refuse(new Error('denied')); now += waits.at(-1); next(); }
+      assert.deepEqual(waits, [2000, 4000, 8000, 16000]);
+      assert.deepEqual(attempts, [1, 2, 3, 4], '続いていることを数えられる');
+      now += 60000; refuse(new Error('lost'));
+      assert.equal(waits.at(-1), 2000, 'しばらく続いたあとの切断は、すぐつなぎ直す');
+      stop();
+    } finally { Object.assign(globalThis, { setTimeout: real.setTimeout, clearTimeout: real.clearTimeout }); Date.now = real.now; }
+    console.log('PASS a refused listener backs off instead of hammering, and a long-lived one reconnects quickly.');
+  }
   // ---- 日本語にする
   const { friendlyMessage } = await load('src/errorText.ts', 'errorText');
   const abort = new DOMException('signal is aborted without reason', 'AbortError');
