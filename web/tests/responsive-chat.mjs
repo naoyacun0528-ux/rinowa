@@ -32,7 +32,7 @@ try {
       if (!auth.emulatorConfig) throw new Error('Use local emulators only');
       const { signInWithCredential, GoogleAuthProvider } = await import(deps.auth), { doc, setDoc, Bytes } = await import(deps.firestore);
       const { WebCrypto } = await import('/app/src/crypto.ts');
-      const user = (await signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true })))).user;
+      const user = (await (await import('/app/tests/verifiedDevice.mjs')).asVerifiedDevice(auth, signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true }))))).user;
       await setDoc(doc(db, 'users', user.uid), { displayName: index ? 'Sample receiver' : 'Sample sender', statusMessage: 'Synthetic profile', inviteCode: 'SYNTHETIC' });
       const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
       const ctx = canvas.getContext('2d'); ctx.fillStyle = index ? '#ce773b' : '#37795f'; ctx.fillRect(0, 0, 64, 64); ctx.fillStyle = 'white'; ctx.fillRect(18, 18, 28, 28);

@@ -1,5 +1,6 @@
 package net.rinowa.app.data
 
+import kotlinx.coroutines.tasks.await
 import net.rinowa.app.auth.AuthException
 import net.rinowa.app.auth.AuthFailure
 import net.rinowa.app.auth.AuthRepository
@@ -86,17 +87,45 @@ class RinowaServices(
         PushTokenRegistrar.unregister(ctx) { pushId -> remove(owner, pushId) }
     }
 
-    /** 退会。サーバーにあるデータと端末の記録を消す。 */
-    suspend fun eraseAccountData(owner: UserId): Result<Unit> {
-        val db = firestore ?: return Result.success(Unit)
-        return net.rinowa.app
+    /**
+     * 退会の本人確認の直後に呼ぶ。本人確認をすると、証明から端末の印が消える。
+     * その証明は最後の削除のために返し、印を付け直して続きをできるようにする。
+     */
+    suspend fun prepareDeletion(owner: UserId): Result<String> =
+        net.rinowa.app
             .cancellableResult {
+                val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+                val fresh = user?.getIdToken(false)?.await()?.token ?: throw AuthException(AuthFailure.Unknown)
                 // エンジンが開けないと端末の記録を消せない。アカウントだけ先に消えると、もう誰にも消せなくなる。
                 val opened = engine(owner)
                 if (opened == null || !opened.canEraseAccountDevices())
                     throw AuthException(AuthFailure.DeviceNotVerified)
-                AccountDataErasure(db).erase(owner) { opened.eraseAccountDevices() }
+                opened.renewSession()
+                fresh
             }
+            .onFailure { net.rinowa.app.crypto.CryptoProblems.record("account/prepare-deletion", it) }
+            .recoverCatching {
+                throw it as? AuthException ?: AuthException(AuthFailure.DataNotErased)
+            }
+
+    /** ログイン方法を足すと、証明から端末の印が消えることがある。付け直す。 */
+    suspend fun renewSession(owner: UserId) {
+        net.rinowa.app
+            .cancellableResult { engine(owner)?.renewSession() }
+            .onFailure { net.rinowa.app.crypto.CryptoProblems.record("account/renew-session", it) }
+    }
+
+    /** 端末の記録とアカウント本体を、サーバーで一緒に消す。[reauthenticated] は [prepareDeletion] の返したもの。 */
+    suspend fun deleteIdentity(owner: UserId, reauthenticated: String) {
+        val opened = engine(owner) ?: throw AuthException(AuthFailure.DeviceNotVerified)
+        opened.deleteAccount(reauthenticated)
+    }
+
+    /** 退会。サーバーにあるデータを消す。 */
+    suspend fun eraseAccountData(owner: UserId): Result<Unit> {
+        val db = firestore ?: return Result.success(Unit)
+        return net.rinowa.app
+            .cancellableResult { AccountDataErasure(db).erase(owner) }
             .onFailure { net.rinowa.app.crypto.CryptoProblems.record("account/erase-data", it) }
             .recoverCatching {
                 throw it as? AuthException ?: AuthException(AuthFailure.DataNotErased)

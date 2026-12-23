@@ -58,6 +58,7 @@ $input = boundedJson();
 // アカウント状態の照会は、下で会話の取得と同時に行う。60秒以内に有効と確かめていれば省く
 // （通知を約0.3秒遅らせないため）。
 $claims = verifyIdTokenClaims(bearerToken());
+requireDevice($claims);
 $senderUid = $claims['uid'];
 apiAuthorized('push', $senderUid);
 

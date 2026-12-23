@@ -20,6 +20,15 @@ const FIRESTORE     = 'https://firestore.googleapis.com/v1/projects/' . PROJECT_
 const TOKEN_CACHE    = '/home/rinowa/rinowa-secrets/.access_token';
 const CERT_CACHE     = '/home/rinowa/rinowa-secrets/.google_certs';
 
+/** 取り消した端末の目印の置き場所。書くのは TrustedDevices。 */
+const DEVICE_MARKS  = '/home/rinowa/rinowa-secrets/trusted-locks';
+
+/**
+ * 端末の印の無い証明を断るか。
+ * 切り替えの間だけ false にする。アプリが新しい証明を使い始めたのを見てから true にする。
+ */
+const DEVICE_PROOF_REQUIRED = false;
+
 function fail(int $status, string $code): never
 {
     http_response_code($status);
@@ -93,10 +102,13 @@ function httpPostJson(string $url, array $payload, array $headers): array
  *
  * 署名、発行者、対象、期限を見る。どれか1つでも飛ばすと検査は飾りになる。検証していない
  * JWT は呼び出し元が書いた文字列でしかなく、その uid は好きに打った値でしかない。
+ *
+ * [$anyDevice] は、まだ確認していない端末も使う窓口（登録のメールと、端末の確認そのもの）だけで true にする。
  */
-function verifyIdToken(string $jwt, bool $allowUnverified = false): string
+function verifyIdToken(string $jwt, bool $allowUnverified = false, bool $anyDevice = false): string
 {
     $claims = verifyIdTokenClaims($jwt, $allowUnverified);
+    if (!$anyDevice) requireDevice($claims);
     require_once __DIR__ . '/account_service.php';
     require_once __DIR__ . '/AccountTokenStatus.php';
     // 署名検証後のUIDでAuthenticationだけを照合する。会話本文にはアクセスしない。
@@ -121,6 +133,7 @@ function accountStatusCache(int $seconds = 60): AccountStatusCache
 function verifyIdTokenRecent(string $jwt, int $seconds = 60): string
 {
     $claims = verifyIdTokenClaims($jwt);
+    requireDevice($claims);
     require_once __DIR__ . '/account_service.php';
     $cache = accountStatusCache($seconds);
     if (!$cache->current($claims['uid'], $claims['authTime'], time(), static fn(): array => accountUser($claims['uid']))) {
@@ -129,11 +142,20 @@ function verifyIdTokenRecent(string $jwt, int $seconds = 60): string
     return $claims['uid'];
 }
 
+/** メールで確認済みの端末からの要求か。パスワードを知っているだけの人の証明には、端末の印が無い。 */
+function requireDevice(array $claims): void
+{
+    require_once __DIR__ . '/DeviceSession.php';
+    if (DeviceSession::accepted($claims, DEVICE_MARKS)) return;
+    // 印があるのに断るのは、取り消された端末。切り替えの間でも通さない。
+    if (DEVICE_PROOF_REQUIRED || $claims['provider'] === 'custom') fail(403, 'device_required');
+}
+
 /**
  * 署名・発行者・期限・ログイン方法だけを確かめる。アカウント状態の照会はしない。
  * 呼んだ側が、結果を使う前に必ずアカウント状態を確かめること。
  *
- * @return array{uid: string, authTime: int, provider: string}
+ * @return array{uid: string, authTime: int, provider: string, device: string}
  */
 function verifyIdTokenClaims(string $jwt, bool $allowUnverified = false): array
 {
@@ -175,9 +197,12 @@ function verifyIdTokenClaims(string $jwt, bool $allowUnverified = false): array
 
     $uid = $payload['sub'] ?? '';
     if (!is_string($uid) || $uid === '' || strlen($uid) > 128) fail(401, 'no_subject');
-    if (!in_array($payload['firebase']['sign_in_provider'] ?? '', ['password', 'google.com', 'apple.com', 'oidc.line'], true)) fail(403, 'unsupported_provider');
+    if (!in_array($payload['firebase']['sign_in_provider'] ?? '', ['password', 'google.com', 'apple.com', 'oidc.line', 'custom'], true)) fail(403, 'unsupported_provider');
     if (!$allowUnverified && ($payload['firebase']['sign_in_provider'] ?? '') === 'password' && ($payload['email_verified'] ?? false) !== true) fail(403, 'email_unverified');
-    return ['uid' => $uid, 'authTime' => $payload['auth_time'], 'provider' => $payload['firebase']['sign_in_provider']];
+    // カスタムトークンは、このサーバーが端末を確かめたときにしか作らない。印の無いものは、その経路ではない。
+    $device = $payload['firebase']['sign_in_provider'] === 'custom' ? ($payload['device'] ?? null) : '';
+    if (!is_string($device) || ($device === '' && $payload['firebase']['sign_in_provider'] === 'custom')) fail(403, 'unsupported_provider');
+    return ['uid' => $uid, 'authTime' => $payload['auth_time'], 'provider' => $payload['firebase']['sign_in_provider'], 'device' => $device];
 }
 
 /** Google はこれを入れ替える。要求ごとに取らず1時間キャッシュする。 */

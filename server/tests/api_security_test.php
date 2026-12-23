@@ -16,18 +16,24 @@ try {
     $auth = str_replace("'/home/rinowa/rinowa-secrets/.google_certs'", var_export($root . '/certs.json', true), file_get_contents($source . '/push_auth.php'));
     // Google への通信だけ、手元のファイルを読む形に差し替える。行った回数も数える。
     $auth = str_replace('httpGet(GOOGLE_CERTS)', '(file_put_contents(__DIR__."/fetches", "x", FILE_APPEND) ? file_get_contents(__DIR__."/remote.json") : null)', $auth);
+    // 切り替えの途中でも、試験は断るほうの設定で行う。端末の印の目印は、試験用の場所を見る。
+    $auth = preg_replace('/const DEVICE_PROOF_REQUIRED = \w+;/', 'const DEVICE_PROOF_REQUIRED = true;', $auth, 1, $required);
+    must($required === 1, 'device_proof_switch');
+    $auth = str_replace("'/home/rinowa/rinowa-secrets/trusted-locks'", var_export($root . '/marks', true), $auth);
+    mkdir($root . '/marks'); copy($source . '/DeviceSession.php', $root . '/DeviceSession.php');
     file_put_contents($root . '/auth.php', $auth);
     copy($source . '/AccountTokenStatus.php', $root . '/AccountTokenStatus.php');
     file_put_contents($root . '/account_service.php', '<?php function accountUser(string $uid):array { return ["localId"=>$uid==="deleted"?"":$uid,"disabled"=>$uid==="disabled","validSince"=>$uid==="revoked"?(string)(time()-10):"0"]; }');
-    file_put_contents($root . '/verify.php', '<?php require __DIR__."/auth.php"; register_shutdown_function(function(){echo "\\nstatus=".(http_response_code()?:200);}); echo verifyIdToken($argv[1], ($argv[2]??"")==="allow");');
+    file_put_contents($root . '/verify.php', '<?php require __DIR__."/auth.php"; register_shutdown_function(function(){echo "\\nstatus=".(http_response_code()?:200);}); echo verifyIdToken($argv[1], ($argv[2]??"")==="allow", ($argv[2]??"")!=="");');
+    // 名前だけの「確認していない端末も使う窓口」。端末の印を求める窓口は、$device で試す。
     $base = ['aud'=>'echo-cfe37', 'iss'=>'https://securetoken.google.com/echo-cfe37', 'iat'=>time(), 'exp'=>time()+3600, 'auth_time'=>time(), 'sub'=>'synthetic-owner', 'firebase'=>['sign_in_provider'=>'google.com']];
     $encode = static fn(array $value): string => rtrim(strtr(base64_encode(json_encode($value)), '+/', '-_'), '=');
-    $verify = function (array $claims, string $algorithm = 'RS256', bool $allow = false, bool $tamper = false, string $kid = 'synthetic') use ($key, $encode, $root): string {
+    $verify = function (array $claims, string $algorithm = 'RS256', bool $allow = false, bool $tamper = false, string $kid = 'synthetic', string $gate = 'any') use ($key, $encode, $root): string {
         $input = $encode(['alg'=>$algorithm, 'kid'=>$kid]) . '.' . $encode($claims);
         openssl_sign($input, $signature, $key, OPENSSL_ALGO_SHA256);
         if ($tamper) $signature[0] = chr(ord($signature[0]) ^ 1);
         $token = $input . '.' . rtrim(strtr(base64_encode($signature), '+/', '-_'), '=');
-        $process = proc_open([PHP_BINARY, $root . '/verify.php', $token, $allow ? 'allow' : ''], [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']], $pipes);
+        $process = proc_open([PHP_BINARY, $root . '/verify.php', $token, $allow ? 'allow' : $gate], [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']], $pipes);
         fclose($pipes[0]); $output = stream_get_contents($pipes[1]); fclose($pipes[1]); fclose($pipes[2]); proc_close($process); return $output;
     };
     must(str_contains($verify($base), 'synthetic-owner') && str_contains($verify($base), 'status=200'), 'valid_token');
@@ -41,6 +47,32 @@ try {
     must(str_contains($verify($unverified), 'status=403'), 'unverified_denied');
     must(str_contains($verify($unverified, 'RS256', true), 'status=200'), 'verification_mail_still_possible');
     echo "PASS real token signature, issuer/audience/time/subject/algorithm and verification gates\n";
+
+    // 端末の印。パスワードや Google で直接ログインした証明では、普通の窓口を通れない。
+    $device = array_replace($base, ['firebase'=>['sign_in_provider'=>'custom'], 'device'=>'DEV1']);
+    $gated = fn(array $claims): string => $verify($claims, 'RS256', false, false, 'synthetic', '');
+    must(str_contains($gated($base), 'device_required') && str_contains($gated($base), 'status=403'), 'plain_sign_in_denied');
+    must(str_contains($gated(array_replace($base, ['device'=>'DEV1'])), 'status=403'), 'claim_without_custom_provider_denied');
+    must(str_contains($gated($device), 'synthetic-owner') && str_contains($gated($device), 'status=200'), 'verified_device_accepted');
+    foreach ([[], ['device'=>''], ['device'=>5]] as $odd) {
+        $claims = $odd + $device; if ($odd === []) unset($claims['device']);
+        must(str_contains($gated($claims), 'status=403'), 'custom_without_device_denied');
+    }
+    require_once $source . '/DeviceSession.php';
+    touch(DeviceSession::revokedMark($root . '/marks', 'synthetic-owner', 'DEV1'));
+    must(str_contains($gated($device), 'device_required'), 'revoked_device_denied');
+    must(str_contains($gated(['device'=>'DEV2'] + $device), 'status=200'), 'other_device_unaffected');
+    echo "PASS device proof: plain sign-in, forged claim and revoked device are refused\n";
+
+    // 発行する証明の形。
+    function base64UrlEncode(string $input): string { return rtrim(strtr(base64_encode($input), '+/', '-_'), '='); }
+    openssl_pkey_export($key, $pem, null, getenv('OPENSSL_CONF') ? ['config'=>getenv('OPENSSL_CONF')] : null);
+    $minted = explode('.', DeviceSession::token('u1', 'DEV1', ['client_email'=>'svc@example.invalid', 'private_key'=>$pem], 1000));
+    $open = static fn(string $part): string => base64_decode(strtr($part, '-_', '+/'));
+    $body = json_decode($open($minted[1]), true);
+    must($body['uid'] === 'u1' && $body['claims'] === ['device'=>'DEV1'] && $body['iss'] === 'svc@example.invalid' && $body['sub'] === $body['iss'] && $body['exp'] === 1300, 'minted_claims');
+    must(openssl_verify($minted[0] . '.' . $minted[1], $open($minted[2]), $certificate, OPENSSL_ALGO_SHA256) === 1, 'minted_signature');
+    echo "PASS the session token carries only the account and the device\n";
 
     // 鍵の入れ替え。覚えている証明書に無い鍵IDでも、Google 側にあれば1回の取り直しで通る。
     $fetches = static fn(): int => is_file($root . '/fetches') ? strlen((string) file_get_contents($root . '/fetches')) : 0;
@@ -69,6 +101,7 @@ const FCM_ENDPOINT='https://unused.invalid'; const MAX_BODY_CHARS=200;
 function fail(int $status,string $code):never{http_response_code($status);echo json_encode(['error'=>$code]);exit;}
 function verifyIdToken(string $token):string{if(!in_array($token,['member','outsider','recipient'],true))fail(401,'bad_token');return $token;}
 function verifyIdTokenClaims(string $token):array{if(!in_array($token,['member','outsider','recipient','revoked'],true))fail(401,'bad_token');return ['uid'=>$token,'authTime'=>time()];}
+function requireDevice(array $claims):void{}
 function accountStatusCache(){return null;}
 function firestoreGetManyForAccount(array $claims,array $paths,string $token,$cache=null):array{if($claims['uid']==='revoked')fail(401,'session_revoked');$rows=[];foreach($paths as $path)$rows[$path]=firestoreGet($path,$token);return $rows;}
 function serviceAccessToken():string{return 'synthetic';}

@@ -86,7 +86,7 @@ try {
   const owner = await list.evaluate(async () => {
     const source = await (await fetch('/app/src/firebase.ts')).text(); const authPath = source.match(/"([^"\n]*firebase_auth\.js[^"\n]*)"/)[1]; const sdk = await import(authPath); const { auth } = await import('/app/src/firebase.ts');
     if (!auth.emulatorConfig) throw new Error('Local auth emulator required');
-    return (await sdk.signInWithCredential(auth, sdk.GoogleAuthProvider.credential(JSON.stringify({ sub: `pagination-${Date.now()}`, email: `pagination-${Date.now()}@example.test`, email_verified: true })))).user.uid;
+    return (await (await import('/app/tests/verifiedDevice.mjs')).asVerifiedDevice(auth, sdk.signInWithCredential(auth, sdk.GoogleAuthProvider.credential(JSON.stringify({ sub: `pagination-${Date.now()}`, email: `pagination-${Date.now()}@example.test`, email_verified: true }))))).user.uid;
   });
   const seed = async (ids) => {
     const writes = ids.map(i => ({ update: { name: `projects/echo-cfe37/databases/(default)/documents/conversations/synthetic-page-${owner}-${i}`, fields: { type: { stringValue: 'direct' }, memberIds: { arrayValue: { values: [{ stringValue: owner }, { stringValue: 'synthetic-peer' }] } }, acceptedBy: { arrayValue: { values: [{ stringValue: owner }] } }, lastMessageAt: { timestampValue: new Date(1700000000000 + i * 1000).toISOString() } } } }));

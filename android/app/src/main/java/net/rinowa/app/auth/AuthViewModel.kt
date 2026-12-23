@@ -92,10 +92,16 @@ class AuthViewModel(
     private val lookupDriveBackup: suspend () -> String? = { null },
     /** ドライブのバックアップをすべて消す。削除画面で本人が選んだときだけ呼ぶ。 */
     private val eraseDriveBackups: suspend () -> Result<Int> = { Result.success(0) },
-    /** 退会時に、サーバーにあるデータと端末の記録を消す。 */
+    /** 退会の本人確認の直後の証明を控え、続きをできるようにする。 */
+    private val prepareDeletion: suspend (UserId) -> Result<String> = { Result.success("") },
+    /** 退会時に、サーバーにあるデータを消す。 */
     private val eraseAccountData: suspend (UserId) -> Result<Unit> = { Result.success(Unit) },
+    /** 端末の記録とアカウント本体を消す。 */
+    private val deleteIdentity: suspend (UserId, String) -> Unit = { _, _ -> },
     /** 退会が途中で止まったとき、この端末をまた使えるように戻す。 */
     private val restoreAccess: suspend (UserId) -> Unit = {},
+    /** ログイン方法を足したあとに、証明へ端末の印を付け直す。 */
+    private val renewSession: suspend (UserId) -> Unit = {},
 ) : ViewModel() {
 
     val state = repository.state
@@ -155,6 +161,7 @@ class AuthViewModel(
                 .fold(onSuccess = { repository.linkGoogle(it) }, onFailure = { Result.failure(it) })
         else repository.linkProvider(activity, provider.firebaseId)
     }
+        .also { added -> if (added) currentUserId()?.let { renewSession(it) } }
 
     fun setMode(mode: AuthMode) {
         form = form.copy(mode = mode, password = "", passwordAgain = "")
@@ -298,10 +305,13 @@ class AuthViewModel(
         // ログイン直後でも、削除のたびに本人確認をする。
         // 確認と削除は一続きの処理にする。取り消したときや別の Google アカウントのときは、
         // 通知の登録を外す前に止める。
+        val owner = UserId(user.uid)
+        var proof = ""
         return attempt {
             verifiedAccountDeletion(
                 verify = {
-                    when {
+                    val confirmed =
+                        when {
                         AuthProvider.Google in user.providers ->
                             google
                                 .requestIdToken(activityContext)
@@ -322,6 +332,8 @@ class AuthViewModel(
                             repository.reauthenticateWithPassword(deletePassword)
                         else -> Result.failure(AuthException(AuthFailure.Unknown))
                     }
+                    if (confirmed.isFailure) confirmed
+                    else prepareDeletion(owner).map { proof = it }
                 },
                 eraseBackups = {
                     if (!eraseDriveBackup || driveBackupAccount == null) Result.success(Unit)
@@ -339,11 +351,11 @@ class AuthViewModel(
                             )
                 },
                 eraseData = {
-                    withTimeoutOrNull(ERASE_TIMEOUT_MS) { eraseAccountData(UserId(user.uid)) }
+                    withTimeoutOrNull(ERASE_TIMEOUT_MS) { eraseAccountData(owner) }
                         ?: Result.failure(AuthException(AuthFailure.DataNotErased))
                 },
-                delete = { repository.deleteAccount() },
-                restore = { restoreAccess(UserId(user.uid)) },
+                delete = { repository.deleteAccount { deleteIdentity(owner, proof) } },
+                restore = { restoreAccess(owner) },
             )
         }
             .also { if (it) forgetLocalMessages() }

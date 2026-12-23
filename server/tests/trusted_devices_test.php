@@ -25,7 +25,7 @@ final class FakeFirestore
         $path = parse_url($url, PHP_URL_PATH);
         $query = parse_url($url, PHP_URL_QUERY) ?? '';
         $relative = substr($path, strlen('/docs'));
-        if ($method === 'GET' && preg_match('~/(trustedDevices|oneTimeKeys|cryptoDevices|devices)$~', $relative)) {
+        if ($method === 'GET' && preg_match('~/(trustedDevices|oneTimeKeys|cryptoDevices|devices|guard)$~', $relative)) {
             $found = array_filter($this->documents, static fn(string $key): bool => str_starts_with($key, $relative . '/') && substr_count($key, '/') === substr_count($relative, '/') + 1, ARRAY_FILTER_USE_KEY);
             $rows = array_map(static fn(string $key, array $doc): array => ['name' => 'projects/p/databases/(default)/documents' . $key] + $doc, array_keys($found), array_values($found));
             if (str_contains($query, 'pageSize=1') && !str_contains($query, 'pageSize=100')) $rows = array_slice($rows, 0, 1);
@@ -179,6 +179,15 @@ unset($fake->documents['/users/u_pin/trustedDevices/DEV_PIN']['fields']['ed25519
 check($locked->check('u_pin', 'DEV_PIN', $curve, $ed2, $now) === false && !$locked->signingKeyKnown('u_pin', 'DEV_PIN'), '署名の鍵の記録が無い端末は通さず、送られた鍵を書き足しもしない');
 check($locked->pinSigningKey('u_pin', 'DEV_PIN', $ed1) && $locked->check('u_pin', 'DEV_PIN', $curve, $ed1, $now), '管理の道具で書き足せば通る');
 check(!$locked->pinSigningKey('u_pin', 'DEV_PIN', $ed2) && !$locked->check('u_pin', 'DEV_PIN', $curve, $ed2, $now), '記録のある鍵は差し替えられない');
+$locked->trust('u_pin', 'DEV_TWO', $other, $sign, $now);
+$locked->revoke('u_pin', 'DEV_TWO', $now);
+check(is_file(DeviceSession::revokedMark($lockDir, 'u_pin', 'DEV_TWO')) && !is_file(DeviceSession::revokedMark($lockDir, 'u_pin', 'DEV_PIN')), '取り消した端末にだけ、窓口で断る目印を置く');
+$locked->trust('u_pin', 'DEV_TWO', $other, $sign, $now);
+check(!is_file(DeviceSession::revokedMark($lockDir, 'u_pin', 'DEV_TWO')), 'メールで確認し直せば目印が外れる');
+check($locked->pinnedEmail('u_pin') === null, '送り先は、控えるまでは無い');
+$locked->pinEmail('u_pin', ''); check($locked->pinnedEmail('u_pin') === null, '空のアドレスは控えない');
+$locked->pinEmail('u_pin', 'first@example.invalid'); $locked->pinEmail('u_pin', 'second@example.invalid');
+check($locked->pinnedEmail('u_pin') === 'first@example.invalid', '一度控えた送り先は変えない');
 check(is_file($lockDir . '/' . hash('sha256', 'u_pin') . '.lock'), 'アカウント単位の排他ロックファイルを作る');
 foreach (glob($lockDir . '/*') ?: [] as $f) @unlink($f);
 @rmdir($lockDir);

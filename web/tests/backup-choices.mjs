@@ -45,7 +45,7 @@ async function account(destination) {
       const { auth, db } = await import("/app/src/firebase.ts");
       const { signInWithCredential, GoogleAuthProvider } = await import(deps.auth);
       const { doc, setDoc } = await import(deps.firestore);
-      const user = (await signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true })))).user;
+      const user = (await (await import('/app/tests/verifiedDevice.mjs')).whenAppVerifies(auth, signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true }))))).user;
       await setDoc(doc(db, "users", user.uid), {
         displayName: "Synthetic backup account",
         inviteCode: "SYNTHETIC",
@@ -156,7 +156,7 @@ try {
     const { auth } = await import("/app/src/firebase.ts");
     const { signOut, signInWithCredential, GoogleAuthProvider } = await import(deps.auth);
     await signOut(auth);
-    await signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true })));
+    await (await import('/app/tests/verifiedDevice.mjs')).whenAppVerifies(auth, signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true }))));
   }, deps);
   await fresh.page.getByRole("dialog", { name: "Rinowaの初期設定" }).waitFor();
   assert.equal(await fresh.page.locator(".app-shell").count(), 0);

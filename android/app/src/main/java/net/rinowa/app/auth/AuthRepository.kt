@@ -34,6 +34,7 @@ class AuthRepository(
     private val onDeleted: suspend (String) -> Unit = {},
     private val onDeleting: suspend (String) -> Unit = {},
     private val onDeleteFailed: suspend (String) -> Unit = {},
+    private val onSignedOut: () -> Unit = {},
 ) {
     private val scope = CoroutineScope(Dispatchers.IO)
 
@@ -108,14 +109,17 @@ class AuthRepository(
     /**
      * アカウントを消す。
      *
-     * サインインが最近でないと Firebase は拒否する。それは意図的で、机に置いた 解錠済みの端末だけで、何時間もあとに他人のアカウントを終わらせられては困る。 呼び出し側は
-     * [AuthFailure.NeedsRecentLogin] を受けたら、`reauthenticate` の どれかで本人確認をやり直して再試行する。
+     * 消すのはサーバー（[deleteIdentity]）。端末の合言葉と、たった今の本人確認の両方を求める。
+     * 机に置いた解錠済みの端末や、パスワードだけで、他人のアカウントを終わらせられては困る。
      */
-    suspend fun deleteAccount(): Result<Unit> = attempt {
+    suspend fun deleteAccount(deleteIdentity: suspend () -> Unit): Result<Unit> = attempt {
         val user = auth.currentUser ?: throw AuthException(AuthFailure.Unknown)
         retireAndDeleteAccount(
             mark = { onDeleting(user.uid) },
-            deleteIdentity = { user.delete().await() },
+            deleteIdentity = {
+                deleteIdentity()
+                auth.signOut()
+            },
             cancelMark = { onDeleteFailed(user.uid) },
             eraseLocal = { onDeleted(user.uid) },
             publishSignedOut = { publish(null) },
@@ -166,6 +170,7 @@ class AuthRepository(
         }
 
     private fun publish(user: FirebaseUser?) {
+        if (user == null) onSignedOut()
         if (user?.isEmailVerified == true)
             scope.launch {
                 runCatching { AccountMailClient.send(user, "complete") }

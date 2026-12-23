@@ -14,7 +14,8 @@ internal class DeviceTrustGate(
     private val verification: DeviceVerificationClient,
     private val device: String,
     private val curve: String,
-    private val ed25519: String = "",
+    private val ed25519: String,
+    private val proof: SignInProof,
 ) {
     val trust = MutableStateFlow(DeviceTrust.Checking)
 
@@ -22,23 +23,35 @@ internal class DeviceTrustGate(
     suspend fun ensure() {
         if (trust.value == DeviceTrust.Trusted) return
         if (withContext(Dispatchers.IO) { store.trusted(device, curve) }) {
-            trust.value = DeviceTrust.Trusted
+            trust.value = seal()
             return
         }
         trust.value = DeviceTrust.Checking
-        var issuedSecret = ""
         trust.value =
             try {
                 val reply = verification.statusWithSecret(device, curve, ed25519)
-                issuedSecret = reply.secret
-                if (reply.verified) DeviceTrust.Trusted else DeviceTrust.Needed
+                if (reply.verified) {
+                    remember(reply.secret)
+                    seal()
+                } else DeviceTrust.Needed
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 CryptoProblems.record("device/status", failure)
                 DeviceTrust.Failed
             }
-        if (trust.value == DeviceTrust.Trusted) remember(issuedSecret)
+    }
+
+    /** ログインの証明に、この端末の印を付ける。[sealSession] を参照。 */
+    private suspend fun seal(): DeviceTrust =
+        sealSession(proof, device, ::currentSecret) { verification.session(device, curve, it) }
+            .also {
+                if (it == DeviceTrust.Trusted) withContext(Dispatchers.IO) { store.rememberSession() }
+            }
+
+    /** 本人確認やログイン方法の追加で、証明が新しくなったあとに呼ぶ。 */
+    suspend fun renewSession() {
+        check(seal() == DeviceTrust.Trusted) { "device_session" }
     }
 
     private suspend fun remember(secret: String = "") =
@@ -62,7 +75,8 @@ internal class DeviceTrustGate(
     /** [recheck] と同じ。つながらないときは、確認済みのまま使い続けてよい。 */
     suspend fun describe(): Boolean {
         try {
-            return recheck()
+            // 圏外で開いた端末は、印をまだ確かめていない。ここで付ける。
+            return recheck() && seal() != DeviceTrust.Needed
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -100,8 +114,9 @@ internal class DeviceTrustGate(
             false
         }
 
-    suspend fun eraseAccountDevices(): Boolean =
-        verification.eraseAccountDevices(device, curve, currentSecret())
+    /** 退会の最後。[reauthenticated] は、本人確認の直後の証明。 */
+    suspend fun deleteAccount(reauthenticated: String) =
+        verification.deleteAccount(device, curve, currentSecret(), reauthenticated)
 
     /** 登録メールへコードを送らせる。返すのは次に送れるまでの秒数。 */
     suspend fun sendCode(): Int = verification.request(device, curve)
@@ -109,8 +124,8 @@ internal class DeviceTrustGate(
     suspend fun submitCode(code: String): CodeCheck {
         val reply = verification.verifyWithSecret(device, curve, code.trim(), ed25519)
         if (reply.result is CodeCheck.Verified) {
-            trust.value = DeviceTrust.Trusted
             remember(reply.secret)
+            trust.value = seal()
         }
         return reply.result
     }

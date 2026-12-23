@@ -31,7 +31,7 @@ export class DeviceVerificationError extends Error {
   }
 }
 
-async function call<T>(user: User, body: Record<string, string>): Promise<T> {
+async function call<T>(user: User, body: Record<string, string>, proof?: string): Promise<T> {
   // 通信が悪くても、起動をいつまでも止めない。
   const response = await fetch("/api/device-verify.php", {
     method: "POST",
@@ -40,7 +40,7 @@ async function call<T>(user: User, body: Record<string, string>): Promise<T> {
       ...(await appCheckHeaders()),
       "Content-Type": "application/json",
       "X-Requested-With": "XmlHttpRequest",
-      Authorization: `Bearer ${await user.getIdToken()}`,
+      Authorization: `Bearer ${proof ?? (await user.getIdToken())}`,
     },
     body: JSON.stringify(body),
   });
@@ -188,9 +188,19 @@ async function emulatorUnregisterPush(uid: string, device: string, curve: string
   return true;
 }
 
-async function emulatorEraseAllDevices(uid: string, device: string, curve: string, secret: string) {
+async function emulatorSession(uid: string, device: string, curve: string, secret: string) {
   if (!(await emulatorTrustedWithSecret(uid, device, curve, secret)))
     throw new DeviceVerificationError(403);
+  // エミュレータは、署名の無い JSON をそのまま受け付ける。
+  return JSON.stringify({ uid, claims: { device } });
+}
+
+async function emulatorDeleteAccount(uid: string, device: string, curve: string, secret: string, proof: string) {
+  if (!(await emulatorTrustedWithSecret(uid, device, curve, secret)))
+    throw new DeviceVerificationError(403);
+  const claims = JSON.parse(atob(proof.split(".")[1].replaceAll("-", "+").replaceAll("_", "/")));
+  if (claims.firebase?.sign_in_provider === "custom" || claims.auth_time < Date.now() / 1000 - 900)
+    throw new DeviceVerificationError(401);
   type DocRow = { name: string };
   const strip = (name: string) => name.split("/documents/")[1] ?? "";
   for (const col of ["cryptoDevices", "trustedDevices", "devices"]) {
@@ -208,7 +218,15 @@ async function emulatorEraseAllDevices(uid: string, device: string, curve: strin
       await emulatorRequest(rel, { method: "DELETE" });
     }
   }
-  return true;
+  const removed = await fetch(
+    `http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/${db.app.options.projectId}/accounts:delete`,
+    {
+      method: "POST",
+      headers: { Authorization: "Bearer owner", "Content-Type": "application/json" },
+      body: JSON.stringify({ localId: uid }),
+    },
+  );
+  if (!removed.ok) throw new DeviceVerificationError(removed.status);
 }
 
 // --- 本番 ------------------------------------------------------------------
@@ -263,22 +281,28 @@ export async function unregisterPushDevice(
   ).removed;
 }
 
-/** 退会時にサーバー管理下の端末鍵・信頼記録・通知登録をまとめて削除する。 */
-export async function eraseAccountDevices(
+/**
+ * この端末の印が入ったログインの証明（カスタムトークン）を受け取る。合言葉を持つ確認済みの端末にだけ渡される。
+ * パスワードで直接ログインした証明には印が無く、Rules もサーバーも断る。
+ */
+export async function openDeviceSession(user: User, device: string, curve25519: string, secret: string) {
+  if (emulated()) return emulatorSession(user.uid, device, curve25519, secret);
+  return (await call<{ token: string }>(user, { kind: "session", device, curve25519, secret })).token;
+}
+
+/**
+ * 退会の最後。端末の鍵・確認済みの記録・通知登録と、アカウント本体をサーバーが消す。
+ * [proof] は、たった今の本人確認で得た証明。合言葉と両方そろわないと消せない。
+ */
+export async function deleteAccount(
   user: User,
   device: string,
   curve25519: string,
-  secret = "",
+  secret: string,
+  proof: string,
 ) {
-  if (emulated()) return emulatorEraseAllDevices(user.uid, device, curve25519, secret);
-  return (
-    await call<{ erased: boolean }>(user, {
-      kind: "erase-account-devices",
-      device,
-      curve25519,
-      ...(secret ? { secret } : {}),
-    })
-  ).erased;
+  if (emulated()) return emulatorDeleteAccount(user.uid, device, curve25519, secret, proof);
+  await call(user, { kind: "delete-account", device, curve25519, secret }, proof);
 }
 
 /**

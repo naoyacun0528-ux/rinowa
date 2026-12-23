@@ -281,8 +281,11 @@ private fun AuthGate(
                             // 削除画面でドライブのバックアップを消すか選べるようにする。
                             { services.driveBackups?.connectedEmail() },
                             { services.driveBackups?.eraseAll() ?: Result.success(0) },
+                            services::prepareDeletion,
                             services::eraseAccountData,
+                            services::deleteIdentity,
                             services::restoreAccess,
+                            services::renewSession,
                         )
                     }
                 }

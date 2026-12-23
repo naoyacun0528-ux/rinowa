@@ -82,9 +82,13 @@ try {
   calls = respond(() => json({ removed: true }));
   assert.equal(await live.unregisterPushDevice(user, 'DEV', curve, 'web-123', secret), true);
   assert.deepEqual(calls[0].body, { kind: 'unregister-push', device: 'DEV', curve25519: curve, pushDevice: 'web-123', secret });
-  calls = respond(() => json({ erased: true }));
-  assert.equal(await live.eraseAccountDevices(user, 'DEV', curve, secret), true);
-  assert.deepEqual(calls[0].body, { kind: 'erase-account-devices', device: 'DEV', curve25519: curve, secret });
+  calls = respond(() => json({ token: 'minted' }));
+  assert.equal(await live.openDeviceSession(user, 'DEV', curve, secret), 'minted');
+  assert.deepEqual(calls[0].body, { kind: 'session', device: 'DEV', curve25519: curve, secret });
+  calls = respond(() => json({ deleted: true }));
+  await live.deleteAccount(user, 'DEV', curve, secret, 'fresh-proof');
+  assert.deepEqual(calls[0].body, { kind: 'delete-account', device: 'DEV', curve25519: curve, secret });
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer fresh-proof', '退会には、本人確認の直後の証明を使う');
   respond(() => json({ error: 'not_trusted' }, 403));
   assert.equal(await live.revokeDevice(user, 'DEV', curve, 'OLD', secret).then(() => 0, error => error.status), 403);
   console.log('PASS 端末の一覧・取り消し・通知解除・退会削除は、自分の端末ID・公開鍵・合言葉を添えて頼む');

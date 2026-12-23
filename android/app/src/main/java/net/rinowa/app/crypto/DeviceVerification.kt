@@ -72,6 +72,12 @@ internal class DeviceTrustStore(context: Context, private val owner: UserId) {
             .orEmpty()
     }
 
+    /** この端末の印の入った証明でログインしている。画面が、鍵を開く前に入れてよいかを見るための控え。 */
+    fun rememberSession() {
+        if (prefs.getBoolean(sessionKey(owner), false)) return
+        retirement.writeIfActive(owner) { prefs.edit().putBoolean(sessionKey(owner), true).apply() }
+    }
+
     /** 別の端末から取り消されたとき。次の起動からはサーバーに聞き直し、メールの確認に戻る。 */
     fun forget(device: String, curve: String) {
         check(prefs.edit().remove(key(device, curve)).remove(secretKey(device, curve)).commit())
@@ -80,17 +86,31 @@ internal class DeviceTrustStore(context: Context, private val owner: UserId) {
     companion object {
         private val SECRET_HEX = Regex("^[0-9a-f]{64}$")
 
-        /** この端末に、[owner] の確認済みの記録が残っているか。鍵を開く前に、画面の出し分けに使う。 */
-        fun hasTrustRecord(context: Context, owner: UserId): Boolean =
+        private fun sessionKey(owner: UserId) = "${owner.value}:session"
+
+        /**
+         * この端末に、[owner] の確認済みの記録が残っていて、いまのログインにも印が付いているか。
+         * 鍵を開く前に、画面の出し分けに使う。印が無いうちに入れると、どの会話も読めない。
+         */
+        fun hasTrustRecord(context: Context, owner: UserId): Boolean {
             // rename-ok: 上の prefs と同じファイル。
-            context.getSharedPreferences("rinowa_device_trust", Context.MODE_PRIVATE).all.any {
-                (key, value) ->
-                isTrustRecord(owner, key, value)
-            }
+            val all = context.getSharedPreferences("rinowa_device_trust", Context.MODE_PRIVATE).all
+            return all[sessionKey(owner)] == true && all.any { (key, value) -> isTrustRecord(owner, key, value) }
+        }
+
+        /** ログアウトした。次のログインの証明には、まだ印が無い。 */
+        fun forgetSessions(context: Context) {
+            // rename-ok: 上の prefs と同じファイル。
+            val prefs = context.getSharedPreferences("rinowa_device_trust", Context.MODE_PRIVATE)
+            val marks = prefs.all.keys.filter { it.endsWith(":session") }
+            if (marks.isEmpty()) return
+            prefs.edit().apply { marks.forEach(::remove) }.apply()
+        }
 
         fun isTrustRecord(owner: UserId, key: String, value: Any?): Boolean =
             value == true &&
                 key.startsWith("${owner.value}:") &&
+                key != sessionKey(owner) &&
                 !key.startsWith("${owner.value}:secret:")
     }
 }
@@ -168,7 +188,8 @@ class DeviceVerificationException(val status: Int, val retryAfter: Int = 0) :
 internal class DeviceVerificationClient(
     /** 一覧で見分けるための名前（機種名）。端末が名乗るだけで、確認には使わない。 */
     private val label: String = "",
-    private val send: suspend (JSONObject) -> Reply,
+    /** 2つ目は、いまのログインの代わりに使う証明（退会の本人確認）。普段は null。 */
+    private val send: suspend (JSONObject, String?) -> Reply,
 ) {
     class Reply(val status: Int, val retryAfter: Int, val body: JSONObject?)
 
@@ -214,9 +235,17 @@ internal class DeviceVerificationClient(
         call("unregister-push", device, curve, pushDevice = pushDevice, secret = secret)
             .optBoolean("removed")
 
-    /** 退会時にサーバー管理下の端末鍵・信頼記録・通知登録をまとめて削除する。 */
-    suspend fun eraseAccountDevices(device: String, curve: String, secret: String = ""): Boolean =
-        call("erase-account-devices", device, curve, secret = secret).optBoolean("erased")
+    /** この端末の印が入ったログインの証明。合言葉を持つ確認済みの端末にだけ渡される。 */
+    suspend fun session(device: String, curve: String, secret: String): String =
+        call("session", device, curve, secret = secret).getString("token")
+
+    /**
+     * 退会の最後。端末の鍵・確認済みの記録・通知登録と、アカウント本体をサーバーが消す。
+     * 合言葉と、たった今の本人確認（[reauthenticated]）の両方がそろわないと消せない。
+     */
+    suspend fun deleteAccount(device: String, curve: String, secret: String, reauthenticated: String) {
+        call("delete-account", device, curve, secret = secret, proof = reauthenticated)
+    }
 
     /** 登録メールへコードを送らせる。返すのは次に送れるまでの秒数。 */
     suspend fun request(device: String, curve: String): Int =
@@ -257,6 +286,7 @@ internal class DeviceVerificationClient(
         pushDevice: String? = null,
         named: Boolean = false,
         target: String? = null,
+        proof: String? = null,
     ): JSONObject {
         val body = JSONObject().put("kind", kind)
         device?.let { body.put("device", it) }
@@ -270,7 +300,7 @@ internal class DeviceVerificationClient(
             if (label.isNotEmpty()) body.put("label", label)
             body.put("platform", "android")
         }
-        val reply = send(body)
+        val reply = send(body, proof)
         if (reply.status !in 200..299 || reply.body == null) {
             throw DeviceVerificationException(reply.status, reply.retryAfter)
         }
@@ -283,8 +313,8 @@ internal class DeviceVerificationClient(
         private const val READ_MS = 15_000
 
         fun over(auth: FirebaseAuth) =
-            DeviceVerificationClient(label = deviceLabel(Build.MANUFACTURER, Build.MODEL)) { body ->
-                post(auth, body)
+            DeviceVerificationClient(label = deviceLabel(Build.MANUFACTURER, Build.MODEL)) { body, proof ->
+                post(auth, body, proof)
             }
 
         /** 「Google Pixel 8」のような名前。機種名がメーカー名で始まるなら重ねない。 */
@@ -298,10 +328,10 @@ internal class DeviceVerificationClient(
             }.take(40)
         }
 
-        private suspend fun post(auth: FirebaseAuth, body: JSONObject): Reply =
+        private suspend fun post(auth: FirebaseAuth, body: JSONObject, proof: String?): Reply =
             withContext(Dispatchers.IO) {
                 val token =
-                    auth.currentUser?.getIdToken(false)?.await()?.token
+                    proof ?: auth.currentUser?.getIdToken(false)?.await()?.token
                         ?: throw DeviceVerificationException(401)
                 val connection =
                     (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {

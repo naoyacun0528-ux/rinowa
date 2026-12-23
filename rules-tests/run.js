@@ -126,7 +126,12 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
   await setDoc(doc(db, 'appReleases', 'web'), { version: '3.0.7', revision: 'a'.repeat(20) });
 });
 
-const claims = {email_verified: true, firebase: {sign_in_provider: 'google.com'}};
+// 確認済みの端末の証明。サーバーが端末の印を入れて渡したもの。
+const claims = {device: 'SESSION', firebase: {sign_in_provider: 'custom'}};
+const seedSessions = () => testEnv.withSecurityRulesDisabled((ctx) =>
+  Promise.all([ALICE, BOB, MALLORY, 'uid_fake_admin'].map((who) =>
+    setDoc(doc(ctx.firestore(), 'users', who, 'trustedDevices', 'SESSION'), { revoked: false }))));
+await seedSessions();
 const alice = testEnv.authenticatedContext(ALICE, claims).firestore();
 const bob = testEnv.authenticatedContext(BOB, claims).firestore();
 const mallory = testEnv.authenticatedContext(MALLORY, claims).firestore();
@@ -141,7 +146,43 @@ await check('release collection cannot be listed or other release documents read
 await check('unverified password account cannot read its own conversation', () => assertFails(getDoc(doc(unverified, 'conversations', CONVERSATION, 'messages', 'msg1'))));
 await check('unverified password account cannot write its profile', () => assertFails(updateDoc(doc(unverified, 'users', ALICE), { displayName: 'not verified' })));
 await check('unverified password account cannot write backup settings', () => assertFails(setDoc(doc(unverified, 'users', ALICE, 'settings', 'backup'), { provider: 'google-drive', email: 'test@example.test', accountId: 'synthetic' })));
-await check('verified password account can read its own conversation', () => assertSucceeds(getDoc(doc(verified, 'conversations', CONVERSATION, 'messages', 'msg1'))));
+
+console.log('\nDEVICE PROOF');
+// パスワードを知っているだけの人。アカウントは合っているが、メールの確認を通っていない。
+await check('a password sign-in cannot read, leave, retract, empty the mailbox or delete the profile', async () => {
+  const room = doc(verified, 'conversations', CONVERSATION);
+  await assertFails(getDoc(room));
+  await assertFails(getDocs(query(collection(verified, 'conversations'), where('memberIds', 'array-contains', ALICE))));
+  await assertFails(updateDoc(room, { memberIds: [BOB], updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(room, 'messages', 'msg1'), { retractedAt: serverTimestamp(), retractedSeenBy: [], text: deleteField() }));
+  await assertFails(deleteDoc(doc(room, 'messages', 'msg1')));
+  await assertFails(getDocs(collection(verified, 'users', ALICE, 'toDevice')));
+  await assertFails(deleteDoc(doc(verified, 'users', ALICE)));
+  await assertFails(getDoc(doc(verified, 'users', ALICE, 'settings', 'app')));
+});
+const session = (token) => testEnv.authenticatedContext(ALICE, token).firestore();
+await check('only a server-issued proof naming a known, unrevoked device is accepted', async () => {
+  const read = (db) => getDoc(doc(db, 'conversations', CONVERSATION));
+  await assertSucceeds(read(session(claims)));
+  await assertFails(read(session({ firebase: { sign_in_provider: 'custom' } })));
+  await assertFails(read(session({ ...claims, device: 'UNKNOWN' })));
+  await assertFails(read(session({ ...claims, device: 5 })));
+  await assertFails(read(session({ device: 'SESSION', email_verified: true, firebase: { sign_in_provider: 'password' } })));
+});
+await check('revoking a device stops it at once, and it can still see why', async () => {
+  const mark = (revoked) => testEnv.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'users', ALICE, 'trustedDevices', 'LOST'), { revoked }));
+  const lost = session({ ...claims, device: 'LOST' });
+  await mark(false);
+  await assertSucceeds(getDoc(doc(lost, 'conversations', CONVERSATION)));
+  await mark(true);
+  await assertFails(getDoc(doc(lost, 'conversations', CONVERSATION)));
+  await assertSucceeds(getDoc(doc(lost, 'users', ALICE, 'trustedDevices', 'LOST')));
+  await assertFails(getDoc(doc(lost, 'users', BOB, 'trustedDevices', 'SESSION')));
+});
+await check('the pinned mail address is hidden from every client', async () => {
+  await assertFails(getDoc(doc(alice, 'users', ALICE, 'guard', 'email')));
+  await assertFails(setDoc(doc(alice, 'users', ALICE, 'guard', 'email'), { address: 'x@example.test' }));
+});
 
 console.log('\nMESSAGE BODIES');
 

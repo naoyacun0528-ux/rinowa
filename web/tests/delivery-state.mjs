@@ -13,7 +13,7 @@ try {
   await page.evaluate(async deps => {
     const { auth, db } = await import('/app/src/firebase.ts');
     if (!auth.emulatorConfig) throw Error('Emulator required');
-    const user = (await (async sdk => sdk.signInWithCredential(auth, sdk.GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true }))))(await import(deps.auth))).user;
+    const user = (await (async sdk => (await import('/app/tests/verifiedDevice.mjs')).asVerifiedDevice(auth, sdk.signInWithCredential(auth, sdk.GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true })))))(await import(deps.auth))).user;
     const sdk = await import(deps.firestore), room = `synthetic-delivery-${Date.now()}`;
     await sdk.setDoc(sdk.doc(db, 'conversations', room), { type: 'direct', title: 'Fixture', memberIds: [user.uid, 'synthetic-peer'], acceptedBy: [user.uid], createdAt: sdk.serverTimestamp(), updatedAt: sdk.serverTimestamp(), lastMessageAt: sdk.serverTimestamp(), lastMessage: null });
     window.fixture = { sdk, db, user, room };

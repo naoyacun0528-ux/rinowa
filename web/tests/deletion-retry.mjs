@@ -22,12 +22,16 @@ try {
     const { ensureErasable, eraseAccountData } = await import('/app/src/accountRemoval.ts');
     const { auth } = await import('/app/src/firebase.ts');
     await ensureErasable(window.engine);
-    await eraseAccountData(auth.currentUser, window.engine, 'ABCDEFGH');
+    await eraseAccountData(auth.currentUser, 'ABCDEFGH');
   });
+  // 端末の記録まで消えて、本体だけ残った状態も作る。
+  const forget = () => Promise.all(['cryptoDevices', 'trustedDevices'].map(path => fetch(`${store}/users/${owner.uid}/${path}/${owner.device}`, { method: 'DELETE', headers: admin })));
   await erase(owner.page);
+  await forget();
   await erase(owner.page);
+  await forget();
   for (const path of [`users/${owner.uid}`, `users/${owner.uid}/public/photo`, 'inviteCodes/ABCDEFGH']) assert((await read(path)).error, `${path} が残っている`);
-  for (const path of ['cryptoDevices', 'trustedDevices', 'settings', 'toDevice']) assert.deepEqual((await read(`users/${owner.uid}/${path}`)).documents || [], [], path);
+  for (const path of ['settings', 'toDevice']) assert.deepEqual((await read(`users/${owner.uid}/${path}`)).documents || [], [], path);
   assert.deepEqual((await read(`conversations/${chat}`)).fields.memberIds.arrayValue.values.map(v => v.stringValue), [peer.uid]);
   console.log('PASS erasing an account can be retried after it stopped halfway.');
 

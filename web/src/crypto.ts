@@ -44,6 +44,7 @@ import {
   type DocumentData,
   type QueryDocumentSnapshot,
 } from "firebase/firestore";
+import { signInWithCustomToken } from "firebase/auth";
 import { auth, db } from "./firebase";
 import { loadCryptoWasm } from "./cryptoWasm";
 import {
@@ -54,11 +55,13 @@ import {
   HistoryParts,
 } from "./historySync";
 import { pushSettings, savePushKeys } from "./pushStorage";
-import { keepListening, within } from "./resilience";
+import { keepListening, StalledError, within } from "./resilience";
 import {
+  DeviceVerificationError,
   checkDeviceStatus,
-  eraseAccountDevices,
+  deleteAccount,
   listDevices,
+  openDeviceSession,
   requestDeviceCode,
   revokeDevice,
   unregisterPushDevice,
@@ -192,7 +195,8 @@ export class WebCrypto {
     if (this.trustState === "trusted") return;
     try {
       if (localStorage.getItem(this.trustCacheKey()) === "1") {
-        this.trustState = "trusted";
+        this.trustState = await this.sealSession();
+        if (this.trustState !== "trusted") return;
         // 起動は待たせずに、サーバーの記録と見比べる。食い違いは watchRevocation が受け取る。
         this.recheck = this.recheckTrust().catch(() => true);
         return;
@@ -208,14 +212,46 @@ export class WebCrypto {
         this.identityCurve(),
         this.identityEd25519(),
       );
-      this.trustState = result.verified ? "trusted" : "needed";
       if (result.verified && result.secret) {
         await saveDeviceSecret(this.uid, this.device, this.identityCurve(), result.secret);
       }
+      this.trustState = result.verified ? await this.sealSession() : "needed";
     } catch {
       this.trustState = "failed";
     }
     if (this.trustState === "trusted") this.rememberTrust();
+  }
+  /**
+   * ログインの証明を、この端末の印が入ったものに替える。もう入っていれば何もしない。
+   *
+   * 印は証明を更新しても残るが、ログインし直したときと、退会などの本人確認のあとは消える。
+   * 印が無いと、Rules はこの端末の読み書きを全部断る。
+   */
+  private async sealSession(): Promise<"trusted" | "needed" | "failed"> {
+    const user = this.signedInUser();
+    let marked: unknown;
+    try {
+      marked = (await within(5000, user.getIdTokenResult())).claims.device;
+    } catch {
+      // 圏外などで証明を更新できない。前に替えてあれば印は残っているので、手元の情報で開く。
+      return "trusted";
+    }
+    if (marked === this.device) return "trusted";
+    const secret = await loadDeviceSecret(this.uid, this.device, this.identityCurve());
+    if (!secret) return "needed";
+    try {
+      const token = await openDeviceSession(user, this.device, this.identityCurve(), secret);
+      this.signedInUser();
+      await signInWithCustomToken(auth, token);
+      return "trusted";
+    } catch (error) {
+      // 403 は、取り消されたか、合言葉が違う。メールの確認からやり直せば戻れる。
+      return error instanceof DeviceVerificationError && error.status === 403 ? "needed" : "failed";
+    }
+  }
+  /** 本人確認やログイン方法の追加で、証明が新しくなったあとに呼ぶ。 */
+  async renewSession() {
+    if ((await this.sealSession()) !== "trusted") throw new Error("この端末の確認が必要です。アプリを開き直してください。");
   }
   private recheck: Promise<boolean> | null = null;
   /**
@@ -283,9 +319,10 @@ export class WebCrypto {
     const secret = await loadDeviceSecret(this.uid, this.device, this.identityCurve());
     return unregisterPushDevice(this.signedInUser(), this.device, this.identityCurve(), pushDevice, secret);
   }
-  async eraseAccountDevices() {
+  /** [proof] は、本人確認の直後の証明。 */
+  async deleteAccount(proof: string) {
     const secret = await loadDeviceSecret(this.uid, this.device, this.identityCurve());
-    return eraseAccountDevices(this.signedInUser(), this.device, this.identityCurve(), secret);
+    return deleteAccount(this.signedInUser(), this.device, this.identityCurve(), secret, proof);
   }
   /** 登録メールへコードを送らせる。返すのは次に送れるまでの秒数。 */
   sendDeviceCode() {
@@ -307,7 +344,8 @@ export class WebCrypto {
       if (result.secret) {
         await saveDeviceSecret(this.uid, this.device, this.identityCurve(), result.secret);
       }
-      this.trustState = "trusted";
+      this.trustState = await this.sealSession();
+      if (this.trustState !== "trusted") throw new StalledError();
       this.rememberTrust();
     }
     return result;
@@ -530,6 +568,7 @@ export class WebCrypto {
   /** 退会が途中で止まったとき、この端末をまた使えるように戻す。 */
   async restorePublished() {
     await this.recheckTrust();
+    await this.renewSession();
     this.identityPublished = false;
     await this.ensurePublished();
     // 消えたワンタイム鍵も作り直す。

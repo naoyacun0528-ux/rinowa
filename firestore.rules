@@ -29,10 +29,16 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // ログインしていて、しかもメールのコードで確認済みの端末からであること。
+    //
+    // パスワードや Google で直接ログインした証明からは、どのアカウントかしか分からない。それだけで通すと、
+    // パスワードを知っているだけの人が、会話から抜けたり、送ったものを取り消したりできてしまう。
+    // 確認済みの端末には、サーバーが端末IDの印（device）を入れた証明を渡す（server/DeviceSession.php）。
+    // 印を入れられるのはサーバーだけで、証明を更新しても残る。取り消された端末は、ここですぐに止まる。
     function signedIn() {
       return request.auth != null
-        && request.auth.token.firebase.sign_in_provider in ['password', 'google.com', 'apple.com', 'oidc.line']
-        && (request.auth.token.firebase.sign_in_provider != 'password' || request.auth.token.email_verified == true)
+        && request.auth.token.firebase.sign_in_provider == 'custom'
+        && get(trustedPath(request.auth.uid, request.auth.token.device)).data.get('revoked', false) == false
         && !suspended(request.auth.uid);
     }
 
@@ -271,8 +277,9 @@ service cloud.firestore {
 
       // メールのコードで確認済みの端末。本人は自分の端末の失効監視（get）だけでき、一覧と書き込みはサーバーだけ。
       // サーバーの資格情報は Rules を迂回できるので、そこから書く。
+      // signedIn() は使わない。取り消された端末が、取り消されたことを知るために読むため。
       match /trustedDevices/{deviceId} {
-        allow get: if signedIn() && userId == uid();
+        allow get: if request.auth != null && request.auth.uid == userId;
         allow list, write: if false;
       }
 

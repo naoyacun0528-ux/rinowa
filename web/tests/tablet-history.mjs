@@ -25,9 +25,11 @@ async function device(subject,tablet=false,delay=false){
  await p.evaluate(async({deps,subject,tablet})=>{
   if(tablet){Object.defineProperty(navigator,'platform',{configurable:true,value:'MacIntel'});Object.defineProperty(navigator,'maxTouchPoints',{configurable:true,value:5});}
   const {auth,db}=await import('/app/src/firebase.ts');if(!auth.emulatorConfig)throw Error('Local emulator required');window.fs=await import(deps.firestore);window.db=db;
-  const sdk=await import(deps.auth);window.user=(await sdk.signInWithCredential(auth,sdk.GoogleAuthProvider.credential(JSON.stringify({sub:subject,email:subject+'@example.test',email_verified:true})))).user;
+  const sdk=await import(deps.auth),signIn=sdk.signInWithCredential(auth,sdk.GoogleAuthProvider.credential(JSON.stringify({sub:subject,email:subject+'@example.test',email_verified:true})));
+  // タブレットは2台目。確認はこのあと画面でする。
+  if(tablet)await signIn;else await (await import('/app/tests/verifiedDevice.mjs')).asVerifiedDevice(auth,signIn);window.user=auth.currentUser;
   window.uid=window.user.uid;localStorage.setItem(`rinowa-setup-step:${window.uid}`,'done');
-  await window.fs.setDoc(window.fs.doc(db,'users',window.uid),{displayName:subject,inviteCode:'TABLETTEST'});
+  if(!tablet)await window.fs.setDoc(window.fs.doc(db,'users',window.uid),{displayName:subject,inviteCode:'TABLETTEST'});
   window.deps=deps;const {WebCrypto}=await import(deps.crypto);if(!tablet)window.engine=await WebCrypto.open(window.uid);
  },{deps,subject,tablet});return p;
 }

@@ -14,7 +14,6 @@ import { BACKUP_PASSWORD_HINT, validBackupPassword } from "./backupPassword";
 import { ThemeSettings } from "./ThemeSettings";
 import { useEffect, useState } from "react";
 import {
-  deleteUser,
   GoogleAuthProvider,
   OAuthProvider,
   linkWithPopup,
@@ -142,6 +141,7 @@ export function Account({
       if (providerId === "google.com")
         await linkWithCredential(user, await googleCredential());
       else await linkWithPopup(user, provider);
+      await engine?.renewSession();
       setProviders(user.providerData.map((value) => value.providerId));
       onError("ログイン方法を追加しました");
     } catch (error) {
@@ -366,10 +366,19 @@ export function Account({
           "本人確認を中止しました。アカウントは削除されていません。",
       );
     }
+    // 暗号の準備が無いと端末の記録を消せない。アカウントだけ先に消えると、もう誰にも消せなくなる。
+    if (!engine)
+      throw new Error("暗号の準備が終わっていません。少し待ってから、もう一度お試しください。アカウントは削除されていません。");
+    // 本人確認をすると、証明から端末の印が消える。確認の証明は最後の削除のために控え、印を付け直して続ける。
+    const fresh = await user.getIdToken();
+    await ensureErasable(engine);
+    await engine.renewSession();
+    const live = auth.currentUser;
+    if (live?.uid !== user.uid) throw new Error("ログインし直してください。アカウントは削除されていません。");
     if (eraseDrive) {
       // バックアップはログインが生きているうちにしか消せない。アカウントのデータより先に消す。
       try {
-        const session = driveSession(user.uid) || (await renewDriveSession(user));
+        const session = driveSession(user.uid) || (await renewDriveSession(live));
         if (!session) throw new Error("Googleドライブの許可を確認できません。");
         await deleteAllDrive(session.token);
       } catch (error) {
@@ -379,17 +388,15 @@ export function Account({
       }
     }
     // 失敗しうる外部との手続きは、データに触る前に済ませる。
-    // 暗号の準備が無いと端末の記録を消せない。アカウントだけ先に消えると、もう誰にも消せなくなる。
-    if (!engine)
-      throw new Error("暗号の準備が終わっていません。少し待ってから、もう一度お試しください。アカウントは削除されていません。");
-    await ensureErasable(engine);
-    await disconnectDrive(user);
+    await disconnectDrive(live);
     await disableNotifications(user.uid);
     await saveBackupSettings(user.uid, null);
     try {
-      await eraseAccountData(user, engine, profile?.inviteCode);
+      await eraseAccountData(live, profile?.inviteCode);
       prepareAccountErasure(user.uid);
-      await deleteUser(user);
+      await engine.deleteAccount(fresh);
+      // アカウントはもう無い。通信できなくても、手元のログインは終わる。
+      await signOut(auth);
     } catch (error) {
       cancelAccountErasure(user.uid);
       // 端末の記録だけ先に消えていると、このあと誰からも届かない。登録し直しておく。

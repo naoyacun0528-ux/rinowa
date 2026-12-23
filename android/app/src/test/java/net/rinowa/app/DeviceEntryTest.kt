@@ -50,6 +50,7 @@ class DeviceEntryTest {
         assertTrue(DeviceTrustStore.isTrustRecord(me, "me:DEVICE:curve", true))
         assertFalse(DeviceTrustStore.isTrustRecord(me, "me:DEVICE:curve", false))
         assertFalse(DeviceTrustStore.isTrustRecord(me, "me:secret:DEVICE:curve", "sealed"))
+        assertFalse(DeviceTrustStore.isTrustRecord(me, "me:session", true))
         assertFalse(DeviceTrustStore.isTrustRecord(me, "me2:DEVICE:curve", true))
         assertFalse(DeviceTrustStore.isTrustRecord(me, "other:DEVICE:curve", true))
     }

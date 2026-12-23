@@ -30,7 +30,7 @@ if ($kind === 'confirm') {
     echo json_encode(['verified' => true, 'welcomePending' => !$sent]); exit;
 }
 if (!in_array($kind, ['verify', 'complete'], true)) fail(400, 'bad_request');
-$uid = verifyIdToken(bearerToken(), true); apiAuthorized('account', $uid); $user = accountUser($uid);
+$uid = verifyIdToken(bearerToken(), true, true); apiAuthorized('account', $uid); $user = accountUser($uid);
 if ($kind === 'complete') { $sent = accountComplete($user); echo json_encode(['ok' => true, 'pending' => !$sent]); exit; }
 $retryAfter = null; $sent = accountVerify($user, $retryAfter);
 echo json_encode(['ok' => true, 'pending' => !$sent, 'retryAfter' => $retryAfter, 'alreadySent' => $sent && $retryAfter !== null]);

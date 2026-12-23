@@ -14,7 +14,7 @@ requirePost();
 // 独自ヘッダーは別サイトのページからは付けられない。
 requireSameSite(true);
 apiRate('device');
-$uid = verifyIdToken(bearerToken()); apiAuthorized('device', $uid);
+$uid = verifyIdToken(bearerToken(), false, true); apiAuthorized('device', $uid);
 
 try {
     $user = accountUser($uid);
@@ -36,14 +36,24 @@ try {
     if ($kind === 'status') {
         $checked = $trusted->checkWithSecret($uid, $device, $curve, $ed25519, time(), $label, $platform);
         $reply = ['verified' => $checked['verified']];
-        if ($checked['secret'] !== '') $reply['secret'] = $checked['secret'];
+        if ($checked['secret'] !== '') {
+            $reply['secret'] = $checked['secret'];
+            $trusted->pinEmail($uid, (string) ($user['email'] ?? ''));
+        }
         echo json_encode($reply); exit;
     }
-    // 端末の一覧・取り消し・通知登録解除・退会時の端末情報削除は、合言葉を持つ確認済み端末からだけ。
+    // 端末の印の入ったログインの証明・端末の一覧・取り消し・通知登録解除・退会は、合言葉を持つ確認済み端末からだけ。
     // パスワードや公開鍵（cryptoDevices）を知るだけの未確認端末に、本人の端末を締め出させない。
-    if ($kind === 'list' || $kind === 'revoke' || $kind === 'unregister-push' || $kind === 'erase-account-devices') {
+    if (in_array($kind, ['session', 'list', 'revoke', 'unregister-push', 'delete-account'], true)) {
         $secret = (string) ($input['secret'] ?? '');
         if (!$trusted->trusted($uid, $device, $curve, $secret)) fail(403, 'not_trusted');
+        if ($kind === 'session') {
+            $trusted->pinEmail($uid, (string) ($user['email'] ?? ''));
+            $key = json_decode((string) file_get_contents(SERVICE_KEY), true, 8, JSON_THROW_ON_ERROR);
+            $token = DeviceSession::token($uid, $device, $key, time());
+            $trusted->sessionOpened($uid, $device, time());
+            echo json_encode(['token' => $token]); exit;
+        }
         if ($kind === 'list') {
             $rows = array_map(static fn(array $row): array => $row + ['current' => $row['device'] === $device], $trusted->list($uid));
             echo json_encode(['devices' => $rows], JSON_UNESCAPED_UNICODE); exit;
@@ -53,11 +63,16 @@ try {
             if (!TrustedDevices::validPushDevice($pushDevice)) fail(400, 'bad_request');
             echo json_encode(['removed' => $trusted->unregisterPush($uid, $pushDevice)]); exit;
         }
-        if ($kind === 'erase-account-devices') {
+        if ($kind === 'delete-account') {
+            // 開いたままの端末を触った人には消させない。パスワードや Google で、たった今本人確認した証明を求める。
+            // 端末の印の証明は、開くだけで新しくなるので、本人確認の代わりにはならない。
+            $proof = verifyIdTokenClaims(bearerToken());
+            if ($proof['provider'] === 'custom' || $proof['authTime'] < time() - 900) fail(401, 'reauth_required');
             // 端末の記録が消えると、もうここへは来られない。Drive の接続を先に切る。
             DriveSessionStore::live()->disconnect($uid);
             $trusted->eraseAllDevices($uid);
-            echo json_encode(['erased' => true]); exit;
+            accountRequest('delete', ['localId' => $uid], true);
+            echo json_encode(['deleted' => true]); exit;
         }
         $target = (string) ($input['target'] ?? '');
         if (!DeviceVerification::validDevice($target)) fail(400, 'bad_request');
@@ -91,7 +106,7 @@ try {
     $verification = new DeviceVerification($secrets . '/device-verify', $key);
 
     if ($kind === 'request') {
-        $email = (string) ($user['email'] ?? '');
+        $email = $trusted->pinnedEmail($uid) ?? (string) ($user['email'] ?? '');
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) fail(409, 'no_email');
         // 連打は端末ごとの間隔制限で先に止め、メールの宛先上限は実際に送るときだけ使う。
         $issued = $verification->issue($uid, $device, $curve, time());

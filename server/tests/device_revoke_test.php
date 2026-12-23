@@ -16,6 +16,7 @@ mkdir($root, 0700);
 try {
     copy($source . '/device-verify.php', $root . '/device-verify.php');
     copy($source . '/DeviceVerification.php', $root . '/DeviceVerification.php');
+    copy($source . '/DeviceSession.php', $root . '/DeviceSession.php');
     copy($source . '/RequestHeaders.php', $root . '/RequestHeaders.php');
     copy($source . '/MailRecipientQuota.php', $root . '/MailRecipientQuota.php');
     file_put_contents($root . '/DriveSessionStore.php', '<?php final class DriveSessionStore { static function live(): self { return new self(); } function disconnect(string $uid): void { file_put_contents(__DIR__ . "/drive.log", $uid); } }');
@@ -29,10 +30,21 @@ try {
 <?php
 require_once __DIR__ . '/FileFirestore.php';
 function fail(int $status, string $code): never { http_response_code($status); echo json_encode(['error' => $code]); exit; }
-function verifyIdToken(string $jwt): string { return $jwt; }
-function accountUser(string $uid): array { return ['email' => 'owner@example.invalid', 'emailVerified' => true]; }
-function accountSend(string $email, string $subject, string $body): void {}
+const SERVICE_KEY = __DIR__ . '/service.json';
+function verifyIdToken(string $jwt): string { return explode('|', $jwt)[0]; }
+// 「利用者|ログイン方法|何秒前」を、検査済みの証明の代わりにする。
+function verifyIdTokenClaims(string $jwt): array { [$uid, $provider, $age] = explode('|', $jwt) + [1 => 'custom', 2 => '0']; return ['uid' => $uid, 'provider' => $provider, 'authTime' => time() - (int) $age]; }
+function accountUser(string $uid): array { return ['email' => getenv('EMAIL') ?: 'owner@example.invalid', 'emailVerified' => true]; }
+function accountSend(string $email, string $subject, string $body): void { file_put_contents(__DIR__ . '/mail.log', $email); }
+function accountRequest(string $action, array $input, bool $throw = false): array { file_put_contents(__DIR__ . '/account.log', $action . ':' . $input['localId']); return []; }
+function base64UrlEncode(string $input): string { return rtrim(strtr(base64_encode($input), '+/', '-_'), '='); }
 PHP);
+    // 6桁のコードの保存先と鍵も、試験用の場所にする。
+    file_put_contents($root . '/device-verify.php', str_replace("'/home/rinowa/rinowa-secrets'", '__DIR__', file_get_contents($root . '/device-verify.php')));
+    $rsa = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+    check($rsa !== false, '試験用の鍵を作れる');
+    openssl_pkey_export($rsa, $pem, null, getenv('OPENSSL_CONF') ? ['config' => getenv('OPENSSL_CONF')] : null);
+    file_put_contents($root . '/service.json', json_encode(['client_email' => 'svc@example.invalid', 'private_key' => $pem]));
     file_put_contents($root . '/api_guard.php', <<<'PHP'
 <?php
 function apiRate(string $endpoint): void {}
@@ -53,7 +65,7 @@ final class FileFirestore
         $query = parse_url($url, PHP_URL_QUERY) ?? '';
         $prefix = 'projects/p/databases/(default)/documents';
         $reply = [404, []];
-        if ($method === 'GET' && preg_match('~/(trustedDevices|oneTimeKeys|cryptoDevices|devices)$~', $path)) {
+        if ($method === 'GET' && preg_match('~/(trustedDevices|oneTimeKeys|cryptoDevices|devices|guard)$~', $path)) {
             $rows = [];
             foreach ($documents as $key => $doc)
                 if (str_starts_with($key, $path . '/') && substr_count($key, '/') === substr_count($path, '/') + 1) $rows[] = ['name' => $prefix . $key] + $doc;
@@ -87,8 +99,8 @@ require __DIR__ . '/device-verify.php';
 PHP);
 
     $store = $root . '/store.json';
-    $call = static function (string $uid, array $body) use ($root, $store): array {
-        $process = proc_open([PHP_BINARY, $root . '/run.php', $uid], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root, ['BODY' => json_encode($body), 'FAKE_STORE' => $store]);
+    $call = static function (string $uid, array $body, string $email = 'owner@example.invalid') use ($root, $store): array {
+        $process = proc_open([PHP_BINARY, $root . '/run.php', $uid], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root, ['BODY' => json_encode($body), 'FAKE_STORE' => $store, 'EMAIL' => $email] + getenv());
         fclose($pipes[0]); $output = stream_get_contents($pipes[1]); $errors = stream_get_contents($pipes[2]); fclose($pipes[1]); fclose($pipes[2]); proc_close($process);
         [$json, $status] = explode('|status=', $output) + [1 => '0'];
         if ($errors !== '') fwrite(STDERR, $errors);
@@ -160,12 +172,38 @@ PHP);
     check($status === 403 && isset($documents()['/users/u1/devices/push-phone']), '合言葉無しでは通知登録を消せない');
     [$status, $reply] = $call('u1', ['kind' => 'unregister-push', 'device' => 'PHONE', 'curve25519' => $phone, 'secret' => $phoneSecret, 'pushDevice' => 'push-phone']);
     check($status === 200 && $reply['removed'] === true && !isset($documents()['/users/u1/devices/push-phone']), '合言葉を持つ確認済み端末から通知登録を消せる');
-    [$status] = $call('u1', ['kind' => 'erase-account-devices', 'device' => 'PHONE', 'curve25519' => $phone]);
-    check($status === 403, '合言葉無しでは退会削除を呼べない');
-    [$status, $reply] = $call('u1', ['kind' => 'erase-account-devices', 'device' => 'PHONE', 'curve25519' => $phone, 'secret' => $phoneSecret]);
-    check($status === 200 && $reply['erased'] === true && !isset($documents()['/users/u1/cryptoDevices/PHONE']) && !isset($documents()['/users/u1/trustedDevices/PHONE']), '退会時に端末鍵と信頼記録をサーバー経由で一括削除できる');
+
+    // 端末の印の入った証明。
+    [$status] = $call('u1', ['kind' => 'session', 'device' => 'PHONE', 'curve25519' => $phone]);
+    check($status === 403, '合言葉無しでは証明を受け取れない');
+    [$status] = $call('u1', ['kind' => 'session', 'device' => 'TABLET', 'curve25519' => $tablet, 'secret' => $tabletSecret]);
+    check($status === 403, '取り消された端末は、元の合言葉でも証明を受け取れない');
+    [$status, $reply] = $call('u1', ['kind' => 'session', 'device' => 'PHONE', 'curve25519' => $phone, 'secret' => $phoneSecret]);
+    $minted = json_decode(base64_decode(strtr(explode('.', $reply['token'])[1], '-_', '+/')), true);
+    check($status === 200 && $minted['uid'] === 'u1' && $minted['claims'] === ['device' => 'PHONE'], '確認済みの端末は、自分の端末の印が入った証明を受け取る');
+
+    // 確認コードの送り先は、アカウントのアドレスを変えられても動かない。
+    check($documents()['/users/u1/guard/email']['fields']['address']['stringValue'] === 'owner@example.invalid', '最初の端末のときのアドレスを控える');
+    [$status] = $call('u1', ['kind' => 'request', 'device' => 'NEWONE', 'curve25519' => $stranger], 'attacker@example.invalid');
+    check($status === 200 && file_get_contents($root . '/mail.log') === 'owner@example.invalid', 'アドレスを変えられても、コードは元のアドレスに届く');
+    $call('u1', ['kind' => 'session', 'device' => 'PHONE', 'curve25519' => $phone, 'secret' => $phoneSecret], 'attacker@example.invalid');
+    check($documents()['/users/u1/guard/email']['fields']['address']['stringValue'] === 'owner@example.invalid', '確認済みの端末が開いても、送り先は変わらない');
+
+    // 退会。合言葉と、たった今の本人確認の両方が要る。
+    $delete = ['kind' => 'delete-account', 'device' => 'PHONE', 'curve25519' => $phone, 'secret' => $phoneSecret];
+    [$status] = $call('u1|password|10', array_diff_key($delete, ['secret' => 1]));
+    check($status === 403, 'パスワードだけでは退会できない');
+    [$status, $reply] = $call('u1|custom|10', $delete);
+    check($status === 401 && $reply['error'] === 'reauth_required', '端末の印だけでは退会できない');
+    [$status] = $call('u1|password|1000', $delete);
+    check($status === 401, '古い本人確認では退会できない');
+    check(isset($documents()['/users/u1/trustedDevices/PHONE']) && !is_file($root . '/account.log'), '断ったときは何も消えていない');
+    [$status, $reply] = $call('u1|google.com|10', $delete);
+    check($status === 200 && $reply['deleted'] === true && file_get_contents($root . '/account.log') === 'delete:u1', '両方そろえば、アカウント本体まで消える');
+    $left = array_filter(array_keys($documents()), static fn(string $key): bool => str_starts_with($key, '/users/u1/') && !str_contains($key, 'oneTimeKeys'));
+    check(array_values($left) === [], '端末鍵・信頼記録・通知登録・送り先の控えが残らない');
     check(file_get_contents($root . '/drive.log') === 'u1', '退会時に Google ドライブの接続も切る');
-    echo "PASS device revoke: list, revoke, push-unregister and account erase require per-device secret\n";
+    echo "PASS device revoke: list, revoke, push-unregister, session and deletion require per-device secret\n";
 } finally {
     $remove = function (string $path) use (&$remove): void {
         foreach (scandir($path) ?: [] as $name) {

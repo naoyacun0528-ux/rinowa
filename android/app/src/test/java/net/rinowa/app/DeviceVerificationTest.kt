@@ -14,7 +14,7 @@ class DeviceVerificationTest {
     private val curve = "A".repeat(43)
 
     private fun client(sent: MutableList<JSONObject> = mutableListOf(), reply: (JSONObject) -> Reply) =
-        DeviceVerificationClient { body ->
+        DeviceVerificationClient { body, _ ->
             sent += body
             reply(body)
         }
@@ -69,7 +69,7 @@ class DeviceVerificationTest {
     fun theNameTravelsWithStatusAndVerifyOnly() = runBlocking {
         val sent = mutableListOf<JSONObject>()
         val named =
-            DeviceVerificationClient(label = "Google Pixel 8") { body ->
+            DeviceVerificationClient(label = "Google Pixel 8") { body, _ ->
                 sent += body
                 ok("""{"verified":true,"ok":true}""")
             }
@@ -147,7 +147,7 @@ class DeviceVerificationTest {
                     "list" -> ok("""{"devices":[]}""")
                     "revoke" -> ok("""{"revoked":true}""")
                     "unregister-push" -> ok("""{"removed":true}""")
-                    "erase-account-devices" -> ok("""{"erased":true}""")
+                    "session" -> ok("""{"token":"minted"}""")
                     else -> ok("""{}""")
                 }
             }
@@ -170,8 +170,21 @@ class DeviceVerificationTest {
         assertEquals("push-uuid", sent[4].getString("pushDevice"))
         assertEquals(secret, sent[4].getString("secret"))
 
-        assertTrue(api.eraseAccountDevices("DEV", curve, secret))
-        assertEquals("erase-account-devices", sent[5].getString("kind"))
+        assertEquals("minted", api.session("DEV", curve, secret))
+        assertEquals("session", sent[5].getString("kind"))
         assertEquals(secret, sent[5].getString("secret"))
+    }
+
+    @Test
+    fun closingTheAccountUsesTheFreshProofInsteadOfTheCurrentSignIn() = runBlocking {
+        val proofs = mutableListOf<String?>()
+        val api =
+            DeviceVerificationClient { _, proof ->
+                proofs += proof
+                ok("""{"deleted":true,"token":"t"}""")
+            }
+        api.session("DEV", curve, "s")
+        api.deleteAccount("DEV", curve, "s", "fresh")
+        assertEquals(listOf(null, "fresh"), proofs)
     }
 }

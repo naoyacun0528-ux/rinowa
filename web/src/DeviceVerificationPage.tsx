@@ -83,7 +83,11 @@ export function DeviceVerificationPage({
         if (result.reason !== "wrong") setSent(false);
         setCode("");
       })
-      .catch((error) => setMessage(failure(error)))
+      .catch((error) => {
+        // コードは合っていて、そのあとの通信だけ失敗したとき。コードを入れ直させず、続きからやり直す。
+        setFailed(engine.trustState === "failed");
+        setMessage(failure(error));
+      })
       .finally(() => setBusy(false));
   };
 

@@ -15,8 +15,8 @@ import net.rinowa.app.core.model.UserId
  */
 internal class AccountDataErasure(private val db: FirebaseFirestore) {
 
-    /** @param eraseDevices 端末の鍵と通知の登録をサーバーで消す。ほかを消し終えてから呼ぶ。 */
-    suspend fun erase(me: UserId, eraseDevices: suspend () -> Unit) {
+    /** 端末の記録は残す。それを消すのは、アカウント本体と一緒にサーバーがする（[RinowaServices.deleteIdentity]）。 */
+    suspend fun erase(me: UserId) {
         val account = db.collection(RinowaDb.Users.COLLECTION).document(me.value)
         val chats =
             db.collection(RinowaDb.Conversations.COLLECTION)
@@ -52,7 +52,6 @@ internal class AccountDataErasure(private val db: FirebaseFirestore) {
             .document(RinowaDb.Users.PUBLIC_PHOTO_DOC)
             .delete()
             .await()
-        eraseDevices()
         account.delete().await()
     }
 

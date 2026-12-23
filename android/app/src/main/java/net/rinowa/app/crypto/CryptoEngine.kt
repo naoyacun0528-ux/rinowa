@@ -44,6 +44,7 @@ private constructor(
     private val trustStore: DeviceTrustStore,
     private val exchange: HistoryExchange,
     private val verification: DeviceVerificationClient,
+    private val proof: SignInProof,
     /** どの端末のどの依頼に答えたか。起きるたびに全部の鍵を送り直さないように残す。 */
     private val answered: android.content.SharedPreferences,
     /** 部屋の鍵を最後に作り直した時刻。[recreateRoomKeyDue] を参照。 */
@@ -104,7 +105,7 @@ private constructor(
 
     // 端末の確認（メールの認証コード）。暗号の処理とは別の、サーバーとのやり取りなので分けてある。
     private val gate =
-        DeviceTrustGate(trustStore, verification, nativeDeviceId, identityCurve, identityEd25519)
+        DeviceTrustGate(trustStore, verification, nativeDeviceId, identityCurve, identityEd25519, proof)
 
     /** メールのコードで確認済みか。確認済みの端末だけが鍵を公開でき、アプリに入れる。 */
     val trust: kotlinx.coroutines.flow.MutableStateFlow<DeviceTrust>
@@ -125,7 +126,9 @@ private constructor(
 
     suspend fun unregisterPush(pushDevice: String): Boolean = gate.unregisterPush(pushDevice)
 
-    suspend fun eraseAccountDevices(): Boolean = gate.eraseAccountDevices()
+    suspend fun renewSession() = gate.renewSession()
+
+    suspend fun deleteAccount(reauthenticated: String) = gate.deleteAccount(reauthenticated)
 
     suspend fun sendDeviceCode(): Int = gate.sendCode()
 
@@ -393,6 +396,7 @@ private constructor(
     /** 退会が途中で止まったとき、この端末をまた使えるように戻す。 */
     suspend fun restorePublished() {
         gate.recheck()
+        gate.renewSession()
         identityPublished = false
         ensurePublished()
         receive()
@@ -1097,6 +1101,7 @@ private constructor(
                         DeviceVerificationClient.over(
                             com.google.firebase.auth.FirebaseAuth.getInstance()
                         ),
+                        FirebaseSignInProof(com.google.firebase.auth.FirebaseAuth.getInstance()),
                         context.getSharedPreferences("rinowa_history_sent", Context.MODE_PRIVATE),
                         context.getSharedPreferences("rinowa_room_keys", Context.MODE_PRIVATE),
                     )

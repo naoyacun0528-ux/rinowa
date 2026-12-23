@@ -443,6 +443,7 @@ class RinowaApplication : Application() {
                                     retirement.cancel(UserId(uid))
                                 }
                             },
+                            onSignedOut = { net.rinowa.app.crypto.DeviceTrustStore.forgetSessions(this) },
                         ),
                     googleCredentials = GoogleCredentialClient(this),
                     users = users,

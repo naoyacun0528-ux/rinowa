@@ -24,7 +24,7 @@ try {
       const { signInWithCredential, GoogleAuthProvider } = await import(deps.auth);
       const { doc, setDoc } = await import(deps.firestore);
       const { WebCrypto } = await import('/app/src/crypto.ts');
-      const user = (await signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true })))).user;
+      const user = (await (await import('/app/tests/verifiedDevice.mjs')).asVerifiedDevice(auth, signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: crypto.randomUUID(), email: `${crypto.randomUUID()}@example.test`, email_verified: true }))))).user;
       await setDoc(doc(db, 'users', user.uid), { displayName: `Synthetic display ${index}`, inviteCode: 'SYNTHETIC' });
       localStorage.setItem(`rinowa-setup-step:${user.uid}`, 'done');
       window.engine = await WebCrypto.open(user.uid); await window.engine.ensureTrusted(); await window.engine.pump();

@@ -26,6 +26,28 @@ Android 0.23.3 / Web 3.2.3 から、**これまで使っていない端末でロ
   確認済みの端末IDに別の鍵を載せ替えて、なりすますことを許さない。
 - 鍵を公開できない端末は、どの会話の相手からも暗号化の宛先に選ばれず、履歴の鍵も受け取れない。
 
+## 端末の印の入ったログイン（0.32.0 / 3.10.0）
+
+鍵の公開を止めるだけでは足りなかった。パスワードで直接ログインした証明（ID トークン）からは、どのアカウントかしか
+分からず、確認していない端末からでも、会話から抜ける・取り消す・受信箱を空にすることができた。
+
+1. 端末は、確認のときにもらった合言葉を添えて、`device-verify.php` に `session` を頼む。
+2. サーバーは合言葉を確かめ、端末IDの印（`device`）を入れたカスタムトークンを作る（`server/DeviceSession.php`）。
+3. 端末はそれでログインし直す（Web `sealSession`、Android `DeviceSession.kt`）。印は証明を更新しても残る。
+4. Rules の `signedIn()` は、印があり、`trustedDevices` のその端末が取り消されていないことを、すべての読み書きで見る。
+   サーバーの窓口は `requireDevice()` で同じことを見る。取り消しは、サーバーに置く目印ですぐに効く。
+
+印が消えるのは、ログインし直したときと、退会やログイン方法の追加で本人確認をしたとき。どちらも、合言葉があれば
+自動で付け直す。合言葉が無い端末は、メールの確認からやり直す。証明を読めないとき（圏外）は、手元の情報で開く。
+
+退会は、合言葉と、15分以内にパスワードや Google で本人確認した証明の両方を求め、アカウント本体までサーバーが消す。
+
+**コードの送り先は、最初の端末のときのアドレスに固定する**（`users/{uid}/guard/email`。クライアントからは読めない）。
+パスワードを知っている人は、Firebase に頼んでアカウントのアドレスを変えられるため。
+
+印の無い証明で使えるのは、登録のメール（`account-mail.php`）、端末の確認（`device-verify.php`）、自分が停止中か・
+自分の端末が取り消されたかを読むことだけ。
+
 ## 公開時の移行
 
 この仕組みを入れる前から使っている端末は、確認を求めない。`tools/trust-existing-devices.php` を
@@ -69,7 +91,8 @@ Rules を切り替えたあとにもう一度動かし、間に新しくでき�
 ## 試験
 
 - サーバー: `server/tests/device_verification_test.php`（発行・照合・失効・回数制限）、
-  `server/tests/trusted_devices_test.php`（最初の端末・2台目・鍵の違い・照合パターン）。
+  `server/tests/trusted_devices_test.php`（最初の端末・2台目・鍵の違い・照合パターン・送り先の固定）、
+  `server/tests/api_security_test.php`（印の無い証明・取り消した端末を断る）。
 - Rules: `web/tests/security-rules.mjs`、`rules-tests/run.js`（確認前は公開できない、載せ替えを拒否、
   クライアントは記録を書けない）。
 - Web: `web/tests/device-verification.mjs`（通信）、`web/tests/history-security.mjs`（2台目は確認前は鍵を公開できず、
@@ -77,4 +100,6 @@ Rules を切り替えたあとにもう一度動かし、間に新しくでき�
   エミュレータではサーバーの代わりに同じ判定を再現し、コードは `000000`。
 - 取り消し: `server/tests/device_revoke_test.php`（窓口を本物のまま動かし、未確認・別アカウント・自分自身からは取り消せないこと、
   鍵が消えること、取り消された端末が確認に戻ること）。
+- 印の入ったログイン: `web/tests/impostor.mjs`（パスワードだけでは何もできない）、`device-session.mjs`（入り直し・更新・取り消し）、
+  `setup-deletion.mjs`（画面からの退会）、Android `SealSessionTest`。
 - Android: `DeviceVerificationTest`（通信の読み取り・一覧・取り消し・機種名）。

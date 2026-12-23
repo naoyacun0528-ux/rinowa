@@ -35,12 +35,12 @@ export async function ensureErasable(engine: WebCrypto) {
 }
 
 /**
- * サーバーにある、このアカウントのデータを消す。最後にアカウント本体を消すのは呼び出し側。
+ * サーバーにある、このアカウントのデータを消す。このあと呼び出し側が engine.deleteAccount で本体まで消す。
  *
  * 途中で止まっても、もう一度押せば続きから終わる。すでに無いものは、無いままで成功とみなす。
- * 端末の記録は最後のほうで消す。先に消すと、残りを消す資格が無くなる。
+ * 端末の記録とアカウント本体は、最後にサーバーが一緒に消す。先に消すと、残りを消す資格が無くなる。
  */
-export async function eraseAccountData(user: User, engine: WebCrypto, inviteCode?: string) {
+export async function eraseAccountData(user: User, inviteCode?: string) {
   // 一覧は分けて読み込んでいる。まだ表示していない会話からも抜ける必要がある。
   const chats = await getDocsFromServer(
     query(collection(db, "conversations"), where("memberIds", "array-contains", user.uid)),
@@ -66,7 +66,5 @@ export async function eraseAccountData(user: User, engine: WebCrypto, inviteCode
     }
   }
   await deleteDoc(doc(db, "users", user.uid, "public", "photo"));
-  // 端末鍵・信頼記録・通知登録はサーバー経由で一括削除する（未確認端末からの直接削除は Rules で禁止）。
-  await engine.eraseAccountDevices();
   await deleteDoc(doc(db, "users", user.uid));
 }

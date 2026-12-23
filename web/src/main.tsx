@@ -93,7 +93,9 @@ import { DeviceVerificationPage } from "./DeviceVerificationPage";
 function App() {
   const session = useAuthorizedAccount();
   const authUser = session.account,
-    user = session.user;
+    user = session.user,
+    // 端末の確認が済み、Firestore を読み書きできるログイン。
+    member = session.member;
   const suspended = useSuspended(authUser?.uid);
   const [config, setConfig] = useState(defaultClientConfig);
   const [emailAction, setEmailAction] = useState(
@@ -115,7 +117,7 @@ function App() {
   // 新しい端末は、メールの認証コードを確認するまでここに留まり、アプリには入れない。
   const [gateEngine, setGateEngine] = useState<WebCrypto | null>(null);
   const admitRef = useRef<((engine: WebCrypto) => void) | null>(null);
-  const recoveryReady = useBackupSetupReady(user?.uid, cryptoEngine);
+  const recoveryReady = useBackupSetupReady(member?.uid, cryptoEngine);
   const [finishedSetupOwner, setFinishedSetupOwner] = useState<string | null>(
     null,
   );
@@ -420,23 +422,6 @@ function App() {
     let alive = true;
     let opened: WebCrypto | undefined;
     let stopRevocation: (() => void) | undefined;
-    setProfile(null);
-    // サーバーの返事を待たず、保存済みのプロフィールをすぐ描く。
-    void getDocFromCache(people(user.uid))
-      .then((item) => {
-        if (alive && item.exists()) setProfile(item.data() as Profile);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (alive)
-          void ensureProfile(user)
-            .then((p) => {
-              if (alive) setProfile(p);
-            })
-            .catch((e) => {
-              if (alive) setError(displayError(e));
-            });
-      });
     const admit = (engine: WebCrypto) => {
       setGateEngine(null);
       setCryptoEngine(engine);
@@ -480,9 +465,34 @@ function App() {
   }, [user?.uid]);
 
   useEffect(() => {
-    if (!user) return;
+    setProfile(null);
+    if (!member) return;
+    let alive = true;
+    // サーバーの返事を待たず、保存済みのプロフィールをすぐ描く。
+    void getDocFromCache(people(member.uid))
+      .then((item) => {
+        if (alive && item.exists()) setProfile(item.data() as Profile);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive)
+          void ensureProfile(member)
+            .then((p) => {
+              if (alive) setProfile(p);
+            })
+            .catch((e) => {
+              if (alive) setError(displayError(e));
+            });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [member?.uid]);
+
+  useEffect(() => {
+    if (!member) return;
     return watchChatList({
-      user,
+      user: member,
       chatPager,
       setPeerNames,
       setChats,
@@ -490,7 +500,7 @@ function App() {
       setChatPages,
       setError,
     });
-  }, [user?.uid]);
+  }, [member?.uid]);
 
   useEffect(() => {
     if (!current || !user) {

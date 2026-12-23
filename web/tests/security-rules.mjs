@@ -9,18 +9,20 @@ const env = await initializeTestEnvironment({ projectId: 'rinowa-audit-fixture',
 let checks = 0;
 async function allowed(operation) { await assertSucceeds(operation); checks++; }
 async function denied(operation) { await assertFails(operation); checks++; }
-const context = (uid, provider = 'google.com', verified = true) => env.authenticatedContext(uid, {
-  email_verified: verified, firebase: { sign_in_provider: provider },
+const context = (uid, provider = 'custom', device = 'SESSION') => env.authenticatedContext(uid, {
+  email_verified: true, firebase: { sign_in_provider: provider }, ...(device && { device }),
 }).firestore();
 try {
   await env.clearFirestore();
   const alice = context('alice'), bob = context('bob'), outsider = context('outsider');
+  await env.withSecurityRulesDisabled(admin => Promise.all(['alice', 'bob', 'outsider', 'verified', 'denied'].map(who =>
+    setDoc(doc(admin.firestore(), 'users', who, 'trustedDevices', 'SESSION'), { revoked: false }))));
   const profile = { displayName: 'Synthetic', inviteCode: 'SYNTHETIC', createdAt: serverTimestamp() };
-  for (const provider of ['google.com', 'apple.com', 'oidc.line', 'password'])
-    await allowed(setDoc(doc(context('verified-' + provider, provider), 'users', 'verified-' + provider), profile));
-  for (const [provider, verified] of [['anonymous', true], ['custom', true], ['facebook.com', true], ['password', false]]) {
-    const db = context('denied-' + provider, provider, verified);
-    await denied(setDoc(doc(db, 'users', 'denied-' + provider), profile));
+  await allowed(setDoc(doc(context('verified'), 'users', 'verified'), profile));
+  // どのログイン方法でも、端末の印の無い証明では何もできない。
+  for (const [provider, device] of [['google.com'], ['apple.com'], ['oidc.line'], ['password'], ['anonymous'], ['custom', ''], ['custom', 'OTHER']]) {
+    const db = context('denied', provider, device);
+    await denied(setDoc(doc(db, 'users', 'denied'), profile));
     await denied(getDoc(doc(db, 'users', 'alice')));
   }
   await denied(getDoc(doc(env.unauthenticatedContext().firestore(), 'users', 'alice')));

@@ -1,7 +1,7 @@
-// パスワードだけを知っている人が、メールの確認を通さない端末から、本人の名前でメッセージを読ませられないこと。
-// Rules は「書いたのが本人のアカウントか」までしか見られない。どの端末かは、受け取る側が確かめる。
+// パスワードだけを知っている人が、メールの確認を通さない端末から、何もできないこと。
+// 1つ目の壁は Rules（端末の印の無い証明を断る）、2つ目は受け取る側（公開されていない鍵の封筒を開かない）。
 import { browserExecutable } from './browser.mjs';
-import { admin, base, engineDevice, store } from './accounts.mjs';
+import { admin, base, engineDevice, put, seedRoom, store, str } from './accounts.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
@@ -22,10 +22,47 @@ try {
     window.engine = await WebCrypto.open(window.owner);
     await window.engine.ensureTrusted();
     if (window.engine.trustState === 'trusted') throw Error('確認なしで通ってしまった');
+    window.auth = a;
     // 自分の鍵の公開は Rules に断られる。断られたことを無視して進む、改造した端末を真似る。
     window.engine.upload = async () => JSON.stringify({ one_time_key_counts: { signed_curve25519: 50 } });
     return window.engine.device;
   }, victim.email);
+
+  // 本人が確認済みの端末で書いたものを、触ってみる。
+  const target = `impostor-target-${Date.now()}`;
+  await seedRoom(target, { members: [victim.uid, peer.uid] });
+  await put(`users/${victim.uid}`, { displayName: str('本人') });
+  const sent = await victim.page.evaluate(async ({ target, members }) => {
+    const { fs, db, engine, owner } = window;
+    return (await fs.addDoc(fs.collection(db, 'conversations', target, 'messages'), {
+      senderId: owner, kind: 'enc', ciphertext: await engine.encrypt(target, members, 'x'), sentAt: fs.serverTimestamp(), reactions: {},
+    })).id;
+  }, { target, members: [victim.uid, peer.uid] });
+  const outcomes = await page.evaluate(async ({ target, sent, peer }) => {
+    const { fs, db, owner } = window, room = fs.doc(db, 'conversations', target), message = fs.doc(room, 'messages', sent);
+    const attempts = {
+      会話の一覧を読む: () => fs.getDocsFromServer(fs.query(fs.collection(db, 'conversations'), fs.where('memberIds', 'array-contains', owner))),
+      会話から抜ける: () => fs.updateDoc(room, { memberIds: fs.arrayRemove(owner), updatedAt: fs.serverTimestamp() }),
+      取り消す: () => fs.updateDoc(message, { retractedAt: fs.serverTimestamp(), retractedSeenBy: [], ciphertext: fs.deleteField() }),
+      消す: () => fs.deleteDoc(message),
+      受信箱を見る: () => fs.getDocsFromServer(fs.collection(db, 'users', owner, 'toDevice')),
+      封筒を置く: () => fs.addDoc(fs.collection(db, 'users', peer, 'toDevice'), { senderId: owner, eventType: 'm.room.encrypted', body: '{}', createdAt: fs.serverTimestamp() }),
+      プロフィールを消す: () => fs.deleteDoc(fs.doc(db, 'users', owner)),
+    };
+    const result = {};
+    for (const [name, attempt] of Object.entries(attempts)) result[name] = await attempt().then(() => '通った', error => error.code);
+    return result;
+  }, { target, sent, peer: peer.uid });
+  for (const [name, outcome] of Object.entries(outcomes)) assert.equal(outcome, 'permission-denied', name);
+  assert.equal(await page.evaluate(() => window.engine.deleteAccount('x.e30.x').then(() => '通った', error => error.status)), 403, '退会もできない');
+  console.log('PASS a password alone cannot read, leave, retract, delete or close the account.');
+
+  // ここから先は、1つ目の壁が破られたとしても、の試験。印だけを与える（公開鍵は合わないので、公開はできないまま）。
+  await put(`users/${victim.uid}/trustedDevices/${device}`, { curve25519: str('other'), curvePattern: str('other'), ed25519Pattern: str('other'), revoked: { booleanValue: false } });
+  await page.evaluate(async device => {
+    const { auth } = await import('/app/src/firebase.ts');
+    await window.auth.signInWithCustomToken(auth, JSON.stringify({ uid: window.owner, claims: { device } }));
+  }, device);
 
   const room = `impostor-${Date.now()}`, members = [victim.uid, peer.uid];
   const seal = (from, text) => from.evaluate(({ room, members, text }) => window.engine.encrypt(room, members, text), { room, members, text });

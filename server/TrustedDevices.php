@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/DeviceSession.php';
+
 /**
  * メールのコードで確認済みの端末の記録。`users/{uid}/trustedDevices/{端末ID}` に、公開鍵とともに置く。
  *
@@ -151,6 +153,8 @@ final class TrustedDevices
         if ($label !== '') $fields['label'] = ['stringValue' => $label];
         if ($platform !== '') $fields['platform'] = ['stringValue' => $platform];
         $this->patch($uid, $device, $fields);
+        $mark = $this->revokedMark($uid, $device);
+        if ($mark !== null && is_file($mark) && !unlink($mark)) throw new RuntimeException('trusted_devices_unavailable');
         return $secret;
     }
 
@@ -223,6 +227,9 @@ final class TrustedDevices
                 'revoked' => ['booleanValue' => true],
                 'revokedAt' => ['timestampValue' => gmdate('Y-m-d\TH:i:s\Z', $now)],
             ]);
+            // ログインの証明は残るので、このサーバーの窓口で断るための目印も置く。
+            $mark = $this->revokedMark($uid, $device);
+            if ($mark !== null && !touch($mark)) throw new RuntimeException('trusted_devices_unavailable');
             // 失効済みでもここは通す。前回が途中で落ちていれば、やり直しで消し切る。
             // 公開鍵が先。これが消えれば、ほかの端末はもう会話の鍵を渡さない。
             // ワンタイム鍵は親を消しても残るので別に消す。数が多く、時間がかかるのはこちら。
@@ -232,6 +239,39 @@ final class TrustedDevices
             $this->deleteCollection($keys . '/oneTimeKeys');
             return !$already;
         });
+    }
+
+    /** 印の入った証明を渡した時刻。どの端末が使い始めたかを知るために残す。 */
+    public function sessionOpened(string $uid, string $device, int $now): void
+    {
+        $this->patch($uid, $device, ['sessionAt' => ['timestampValue' => gmdate('Y-m-d\TH:i:s\Z', $now)]]);
+    }
+
+    /**
+     * 確認コードの送り先を、いまのアドレスに固定する。固定済みなら変えない。
+     *
+     * パスワードを知っている人は、Firebase のアカウントのアドレスを自分のものに変えられる。送り先がそれに
+     * 付いていくと、新しい端末を足すためのコードが、その人に届いてしまう。
+     */
+    public function pinEmail(string $uid, string $email): void
+    {
+        if ($email === '' || $this->pinnedEmail($uid) !== null) return;
+        [$status] = ($this->http)('PATCH', $this->guard($uid) . '?updateMask.fieldPaths=address', ['fields' => ['address' => ['stringValue' => $email]]]);
+        if ($status !== 200) throw new RuntimeException('trusted_devices_unavailable');
+    }
+
+    /** 固定した送り先。まだ無ければ null。クライアントからは読めない場所にある。 */
+    public function pinnedEmail(string $uid): ?string
+    {
+        [$status, $reply] = ($this->http)('GET', $this->guard($uid), null);
+        if ($status === 404) return null;
+        if ($status !== 200) throw new RuntimeException('trusted_devices_unavailable');
+        return $reply['fields']['address']['stringValue'] ?? null;
+    }
+
+    private function guard(string $uid): string
+    {
+        return $this->base . '/users/' . rawurlencode($uid) . '/guard/email';
     }
 
     /** この端末の通知登録（FCM トークン）をサーバー経由で消す。 */
@@ -264,6 +304,7 @@ final class TrustedDevices
             }
             $this->deleteCollection($userRoot . '/trustedDevices');
             $this->deleteCollection($userRoot . '/devices');
+            $this->deleteCollection($userRoot . '/guard');
         });
     }
 
@@ -335,6 +376,19 @@ final class TrustedDevices
         return $this->checkWithSecret($uid, $device, $curve, $ed25519, $now, $label, $platform)['verified'];
     }
 
+    /** 錠と、取り消しの目印を置く場所。試験では空のことがある。 */
+    private function stateDir(): string
+    {
+        if ($this->lockDir !== '') return $this->lockDir;
+        return defined('DEVICE_MARKS') && defined('FIRESTORE') && $this->base === FIRESTORE ? DEVICE_MARKS : '';
+    }
+
+    private function revokedMark(string $uid, string $device): ?string
+    {
+        $dir = $this->stateDir();
+        return $dir === '' ? null : DeviceSession::revokedMark($dir, $uid, $device);
+    }
+
     /**
      * @template T
      * @param callable(): T $operation
@@ -342,10 +396,7 @@ final class TrustedDevices
      */
     private function withAccountLock(string $uid, callable $operation): mixed
     {
-        $dir = $this->lockDir;
-        if ($dir === '' && defined('FIRESTORE') && $this->base === FIRESTORE) {
-            $dir = '/home/rinowa/rinowa-secrets/trusted-locks';
-        }
+        $dir = $this->stateDir();
         if ($dir === '') return $operation();
         if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
             throw new RuntimeException('trusted_devices_unavailable');
